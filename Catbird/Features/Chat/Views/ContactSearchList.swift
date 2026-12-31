@@ -336,16 +336,16 @@ struct ContactSearchList: View {
         AsyncProfileImage(
           url: participant.avatarURL, displayName: participant.displayName, handle: participant.handle,
           size: AvatarSize.md, did: participant.id)
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Space.xs) {
           if let displayName = participant.displayName {
             Text(verbatim: displayName)
               .appFont(AppTextRole.callout)
-              .foregroundColor(.primary)
+              .foregroundStyle(.primary)
               .lineLimit(1)
           }
           Text(verbatim: "@\(participant.handle)")
             .appFont(AppTextRole.caption)
-            .foregroundColor(.secondary)
+            .foregroundStyle(.secondary)
             .lineLimit(1)
           Group {
             if isChecking {
@@ -355,7 +355,7 @@ struct ContactSearchList: View {
             }
           }
           .appFont(AppTextRole.caption)
-          .foregroundColor(.secondary)
+          .foregroundStyle(.secondary)
         }
         Spacer()
         if isChecking {

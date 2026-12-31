@@ -19,6 +19,11 @@ let package = Package(
       name: "CatbirdSharedIntents",
       type: .static,
       targets: ["CatbirdSharedIntents"]
+    ),
+    .library(
+      name: "CatbirdSharedUI",
+      type: .static,
+      targets: ["CatbirdSharedUI"]
     )
   ],
   targets: [
@@ -29,6 +34,10 @@ let package = Package(
     .target(
       name: "CatbirdSharedIntents",
       dependencies: ["CatbirdShared"]
+    ),
+    .target(
+      name: "CatbirdSharedUI",
+      dependencies: []
     ),
     .testTarget(
       name: "CatbirdSharedTests",

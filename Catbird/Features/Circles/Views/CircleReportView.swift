@@ -17,7 +17,7 @@ struct CircleReportView: View {
   let circle: CircleSummary
 
   @Environment(AppState.self) var appState
-  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.dismiss) private var dismiss
   @Environment(\.webAuthenticationSession) var webAuthenticationSession
 
@@ -55,14 +55,14 @@ struct CircleReportView: View {
     circle = story.circle
   }
 
-  private var heading: Text {
+  private var subjectKindTitle: Text {
     isStory
-      ? Text(
-        "Report a story in Circle \"\(circle.name)\".",
-        comment: "Heading at the top of the Circle story report sheet — %1$@ is the Circle name.")
-      : Text(
-        "Report a post in Circle \"\(circle.name)\".",
-        comment: "Heading at the top of the Circle post report sheet — %1$@ is the Circle name.")
+      ? Text("Circle Story", comment: "Metadata-only content type label when reporting a Circle story.")
+      : Text("Circle Post", comment: "Metadata-only content type label when reporting a Circle post.")
+  }
+
+  private var subjectKindSymbol: String {
+    isStory ? "circle.dashed" : "text.bubble"
   }
 
   var body: some View {
@@ -139,32 +139,30 @@ struct CircleReportView: View {
       }
     }
   }
+}
 
+extension CircleReportView {
   private var reportFormView: some View {
     Form {
       Section {
-        heading
-          .appFont(AppTextRole.subheadline)
-        Label(CatbirdModeration.whatIsShared, systemImage: "lock")
-          .appFont(AppTextRole.subheadline)
-          .foregroundStyle(.secondary)
+        subjectContextCard
+      } header: {
+        Text("Reported Item", comment: "Section header for metadata-only reported Circle item summary.")
       }
 
       Section("Reason") {
-        Picker("Reason", selection: $selectedReason) {
-          Text("Harassment / Abuse").tag(CircleReportReason.abuse)
-          Text("Spam").tag(CircleReportReason.spam)
-          Text("Other Violation").tag(CircleReportReason.other)
+        ForEach(Self.reportReasonOptions, id: \.reason) { option in
+          reasonRow(for: option)
         }
-        .pickerStyle(.inline)
-        .accessibilityLabel("Report reason")
       }
 
       if let errorMessage {
         Section {
-          Text(errorMessage)
-            .appFont(AppTextRole.caption)
-            .foregroundStyle(theme.semantic(.danger))
+          CatbirdNotice(
+            tone: .error,
+            message: Text(errorMessage)
+          )
+          .catbirdNoticeRow()
         }
       }
     }
@@ -172,6 +170,94 @@ struct CircleReportView: View {
     .scrollContentBackground(.hidden)
     .themedGroupedBackground(appState.themeManager, appSettings: appState.appSettings)
   }
+
+  private var subjectContextCard: some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      HStack(spacing: Space.sm) {
+        Image(systemName: subjectKindSymbol)
+          .appFont(AppTextRole.headline)
+          .foregroundStyle(catbirdTheme.accentText)
+          .accessibilityHidden(true)
+
+        VStack(alignment: .leading, spacing: Space.hairline) {
+          subjectKindTitle
+            .appFont(AppTextRole.subheadline.weight(.semibold))
+            .foregroundStyle(catbirdTheme.text(.primary))
+          Text(circle.name)
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(catbirdTheme.text(.secondary))
+            .lineLimit(1)
+        }
+
+        Spacer(minLength: Space.xs)
+
+        if circle.isEncrypted {
+          CatbirdBadge("End-to-end encrypted", systemImage: "lock.fill", tone: .success)
+        }
+      }
+
+      Label(CatbirdModeration.whatIsShared, systemImage: "lock.shield")
+        .appFont(AppTextRole.caption)
+        .foregroundStyle(catbirdTheme.text(.secondary))
+        .fixedSize(horizontal: false, vertical: true)
+    }
+    .padding(.vertical, Space.xs)
+    .accessibilityElement(children: .combine)
+  }
+
+  private func reasonRow(for option: CircleReportReasonOption) -> some View {
+    let isSelected = selectedReason == option.reason
+    return Button {
+      selectedReason = option.reason
+    } label: {
+      HStack(spacing: Space.md) {
+        VStack(alignment: .leading, spacing: Space.hairline) {
+          Text(option.title)
+            .appFont(AppTextRole.subheadline.weight(.medium))
+            .foregroundStyle(catbirdTheme.text(.primary))
+          Text(option.subtitle)
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(catbirdTheme.text(.secondary))
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        Spacer(minLength: Space.sm)
+        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+          .appFont(AppTextRole.title3)
+          .foregroundStyle(isSelected ? catbirdTheme.accentChrome : catbirdTheme.text(.tertiary))
+          .accessibilityHidden(true)
+      }
+      .frame(minHeight: ControlHeight.minHitTarget)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(isSelected ? .isSelected : [])
+    .accessibilityLabel(option.title)
+    .accessibilityHint(option.subtitle)
+  }
+
+  private struct CircleReportReasonOption {
+    let reason: CircleReportReason
+    let title: LocalizedStringKey
+    let subtitle: LocalizedStringKey
+  }
+
+  private static let reportReasonOptions: [CircleReportReasonOption] = [
+    CircleReportReasonOption(
+      reason: .abuse,
+      title: "Harassment / Abuse",
+      subtitle: "Targeted harassment, threats, or abusive behavior in this Circle."
+    ),
+    CircleReportReasonOption(
+      reason: .spam,
+      title: "Spam",
+      subtitle: "Unwanted repetitive posts, scams, or deceptive links."
+    ),
+    CircleReportReasonOption(
+      reason: .other,
+      title: "Other Violation",
+      subtitle: "Another safety or community policy concern."
+    )
+  ]
 
   private var notSent: String {
     String(

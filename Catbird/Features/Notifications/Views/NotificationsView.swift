@@ -964,11 +964,13 @@ struct NotificationCard: View, Equatable {
   private func styledActorText(for author: AppBskyActorDefs.ProfileView?, bodyFont: Font) -> Text {
     var actorText = Text(actorDisplayName(for: author)).font(bodyFont.bold())
     if let author,
-       let badge = VerificationBadge.inlineText(
-         for: author.verification,
-         did: author.did,
-         hideBadges: appState.preferencesManager.hideVerificationBadges
-       ) {
+      let badge = VerificationBadge.inlineText(
+        for: author.verification,
+        did: author.did,
+        hideBadges: appState.preferencesManager.hideVerificationBadges,
+        theme: theme
+      )
+    {
       actorText = actorText + Text(verbatim: " ") + badge
     }
     return actorText

@@ -117,7 +117,7 @@
         MainActor.assumeIsolated {
           guard let self else { return }
           let previous = self.session.selectedConvoId
-          self.session.handleMLSConversationLeftNotification(note)
+          self.session.handleMLSConversationLeftNotification(note, appState: self.appState)
           if previous != nil, self.session.selectedConvoId == nil {
             self.returnToConversationList()
           }

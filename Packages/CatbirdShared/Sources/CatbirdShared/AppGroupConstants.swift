@@ -23,6 +23,7 @@ public enum AppGroupConstants: Sendable {
     public static let knownAccountDIDs = "knownAccountDIDs"
     public static let notificationWidgetData = "notificationWidgetData"
     public static let incomingSharedDraft = "incoming_shared_draft"
+    public static let incomingSharedDraftQueue = "incoming_shared_draft_queue"
     public static let feedWidgetData = "feedWidgetData"
     public static let feedWidgetTimelineConfig = "widgetData_timeline"
     public static let pinnedFeedsPrefix = "pinnedFeeds"
@@ -42,11 +43,17 @@ public enum AppGroupConstants: Sendable {
   public enum ProfileCache: Sendable {
     public static let databaseFilename = ContainerPaths.profileCacheDatabase
     public static let tableName = "cached_profiles"
+
+    /// Canonical file URL for `<AppGroup>/profile_cache.db`, or `nil` if the App Group container is unavailable.
+    public static var databaseURL: URL? {
+      AppGroupConstants.containerURL?.appendingPathComponent(databaseFilename)
+    }
   }
 }
 
 extension AppGroupConstants.ProfileCache {
   public typealias Columns = AppGroupProfileCacheColumns
+  public typealias SQL = ProfileCacheSQL
 }
 
 /// SQLite column names for the shared `profile_cache.db` `cached_profiles` table.

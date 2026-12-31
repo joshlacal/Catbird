@@ -63,6 +63,36 @@ struct ChatInboxStateRowStyle: ViewModifier {
   }
 }
 
+/// Compact footer row shown when loading older Bluesky chats fails while pages remain.
+struct ChatInboxPaginationFailureRow: View {
+  @Environment(\.catbirdTheme) private var theme
+  let onRetry: () -> Void
+
+  var body: some View {
+    VStack(spacing: Space.sm) {
+      Text(
+        "Couldn’t load more chats",
+        comment: "Inline message when loading older conversations fails"
+      )
+      .appFont(AppTextRole.footnote)
+      .foregroundStyle(self.theme.text(.secondary))
+
+      Button(
+        String(
+          localized: "Try Again",
+          comment: "Button title to retry loading older conversations"
+        ),
+        action: self.onRetry
+      )
+      .buttonStyle(.catbird(.tonal, size: .sm))
+      .accessibilityIdentifier("chat.inbox.paginationRetry")
+    }
+    .frame(maxWidth: .infinity)
+    .padding(.vertical, Space.md)
+    .padding(.horizontal, Space.lg)
+  }
+}
+
 // MARK: - Shared Inbox Notice Banners
 
 /// Shared inline notice banners for the chat inbox across iOS `ChatConversationListView`

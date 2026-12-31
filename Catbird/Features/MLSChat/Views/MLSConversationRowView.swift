@@ -9,11 +9,13 @@ struct MLSConversationRowView: View {
   let recentMemberChange: MemberChangeInfo?
   let unreadCount: Int
   var lastMessage: MLSLastMessagePreview? = nil
+  var isPinned: Bool = false
+  var isManuallyUnread: Bool = false
 
   @Environment(AppState.self) private var appState
   @Environment(\.catbirdTheme) private var theme
 
-  private var hasUnread: Bool { unreadCount > 0 }
+  private var hasUnread: Bool { unreadCount > 0 || isManuallyUnread }
 
   private var lastMessageSenderName: String {
     guard let lastMessage else { return "" }
@@ -61,6 +63,8 @@ struct MLSConversationRowView: View {
       isEncrypted: true,
       isMuted: conversation.isMuted,
       unreadCount: unreadCount,
+      isPinned: isPinned,
+      isManuallyUnread: isManuallyUnread,
       date: conversation.lastMessageAt,
       draftText: draftText,
       hasFailedSend: hasFailedSend,

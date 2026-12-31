@@ -159,3 +159,10 @@ final class PinnedDetailPaneState {
     self.pinnedAuthorHandle = nil
   }
 }
+
+#if os(macOS)
+  extension EnvironmentValues {
+    /// Dismisses the root route of `MacOSPinnedDetailColumn` when docking a thread with an empty substack path.
+    @Entry var dismissPinnedDetailRoot: (@MainActor () -> Void)?
+  }
+#endif

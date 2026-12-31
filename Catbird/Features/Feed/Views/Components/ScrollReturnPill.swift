@@ -174,7 +174,7 @@
           }
           .opacity(1 - offer.pullFade)
           .id(offer.presentationID)
-          .transition(.scale(scale: 0.9).combined(with: .opacity))
+          .catbirdTransition(.scale(scale: 0.9).combined(with: .opacity))
         }
       }
       // Keep intrinsic height at FAB.circleSize so dismissing does not collapse the hosting

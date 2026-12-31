@@ -382,7 +382,7 @@ struct ActionButtonsView: View {
       }
 
     }
-    .font(isBig ? .title3 : .callout)
+    .appFont(isBig ? AppTextRole.title3 : AppTextRole.callout)
     .frame(height: isBig ? 54 : 45)
     .padding(.leading, ActionButtonsView.baseUnit)
     .padding(.trailing, ActionButtonsView.baseUnit * 4)
@@ -428,7 +428,7 @@ struct ActionButtonsView: View {
   }
 
   private var repostLabel: some View {
-    HStack(spacing: 4) {
+    HStack(spacing: Space.xs) {
       Image(systemName: "arrow.2.squarepath")
         .appFont(Font.TextStyle.callout)
         .fontWeight(isBig ? .medium : .semibold)
@@ -594,7 +594,7 @@ struct InteractionButtonLabel: View {
   }
 
   var body: some View {
-    HStack(spacing: 4) {
+    HStack(spacing: Space.xs) {
       Image(systemName: iconName)
         .appFont(Font.TextStyle.callout)
         .fontWeight(isBig ? .medium : .semibold)

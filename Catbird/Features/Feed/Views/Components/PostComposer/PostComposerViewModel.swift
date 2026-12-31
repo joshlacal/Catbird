@@ -135,13 +135,13 @@ final class PostComposerViewModel {
     LiveReplyPermissionPreflightFetcher()
   
   // MARK: - Thumbnail Cache
-  
-  /// Cache for uploaded thumbnail blobs by URL
-  var thumbnailCache: [String: Blob] = [:]
-  /// In-flight link-card thumbnail uploads keyed by resolved URL, so submit awaits an upload
-  /// that started when the card was selected instead of starting a second one. An entry is
-  /// removed when its upload finishes, so a failed upload is tried again.
-  @ObservationIgnored var thumbnailUploadTasks: [String: Task<Blob?, Never>] = [:]
+
+  /// Cache for uploaded thumbnail blobs scoped by posting account DID and resolved URL.
+  var thumbnailCache: [ThumbnailCacheKey: Blob] = [:]
+  /// In-flight link-card thumbnail uploads keyed by posting account DID and resolved URL, so
+  /// submit awaits an upload that started when the card was selected instead of starting a
+  /// second one. An entry is removed when its upload finishes, so a failed upload is tried again.
+  @ObservationIgnored var thumbnailUploadTasks: [ThumbnailCacheKey: Task<Blob?, Never>] = [:]
   
   // MARK: - Mention Properties
   
@@ -249,12 +249,22 @@ final class PostComposerViewModel {
   /// Draft files this editor created before its composition had a claim (the first save of a
   /// new editor). They join the composition's files once it is claimed.
   @ObservationIgnored private var unclaimedDraftImageFiles: Set<String> = []
+  /// Bounded background hydration task launched by `restoreDraftState`.
+  @ObservationIgnored private var draftMediaHydrationTask: Task<Void, Never>?
+  /// Attachment IDs registered with `mediaPreviewLoads` by the current draft hydration pass.
+  @ObservationIgnored private var draftMediaHydrationIDs: Set<UUID> = []
+  /// In-flight off-main draft file writes enqueued by non-blocking autosaves for uncached bytes.
+  @ObservationIgnored private var pendingDraftImageWriteTasks: [UUID: (revision: UInt64, task: Task<Void, Never>)] = [:]
+  /// In-flight off-main existence checks enqueued by non-blocking autosaves for cached draft files.
+  @ObservationIgnored private var draftImageExistenceChecks: [UUID: (urlString: String, task: Task<Void, Never>)] = [:]
   
   #if DEBUG
   @ObservationIgnored
   var thumbnailDownloadForTesting: (@Sendable (URL) async throws -> (Data, URLResponse))?
   @ObservationIgnored
   var imageBlobUploadForTesting: (@Sendable (Data, String) async throws -> Blob)?
+    @ObservationIgnored var alternateClientResolverForTesting: (@Sendable (String) async throws -> ATProtoClient)?
+    @ObservationIgnored var clientBlobUploadForTesting: (@Sendable (ATProtoClient, Data, String) async throws -> Blob)?
   @ObservationIgnored
   var mentionSearchForTesting: (@Sendable (String) async throws -> AppBskyActorDefs.ProfileViewBasic?)?
   @ObservationIgnored
@@ -274,7 +284,8 @@ final class PostComposerViewModel {
   /// to app.bsky.embed.gallery; at or below it the legacy images embed is kept
   /// so older clients can still render the post.
   let legacyImagesEmbedMax = 4
-  let maxAltTextLength = 1000
+  nonisolated static let maxAltTextLength = 2000
+  var maxAltTextLength: Int { Self.maxAltTextLength }
   let maxCharacterCount = 300
   
   // MARK: - Computed Properties
@@ -400,8 +411,7 @@ final class PostComposerViewModel {
       selectedPostingAccount = account
     }
     if previousDID != activePostingAccount.did {
-      // Blobs uploaded for link card thumbnails belong to the uploading repo's PDS.
-      thumbnailCache.removeAll()
+      handlePostingAccountDidChange(from: previousDID)
     }
     runReplyPermissionPreflight()
   }
@@ -447,20 +457,6 @@ final class PostComposerViewModel {
     }
   }
 
-  /// Returns the ATProtoClient for `activePostingAccount` (active client for primary,
-  /// isolated DID-pinned client for an alternate account).
-  func resolveActivePostingClient() async throws -> ATProtoClient {
-    if isPostingAsAlternateAccount {
-      return try await MultiAccountSessionClientProvider.shared.client(
-        for: activePostingAccount.did
-      )
-    }
-    guard let client = appState.atProtoClient else {
-      throw AuthError.clientNotInitialized
-    }
-    return client
-  }
-  
   // MARK: - Circle Destination and Submission State
 
   private(set) var destination: CircleDestination = .public
@@ -727,9 +723,14 @@ final class PostComposerViewModel {
   }
 
   /// Flushes the body and captures its ownership before any asynchronous work.
-  func captureEditingSnapshot() -> ComposerEditingSnapshot? {
-    guard !Task.isCancelled, let editingSession, let editingClaim, ownsEditingDraft,
-          editingSession.update(serializedDraftForCurrentContent(), claim: editingClaim) else { return nil }
+  func captureEditingSnapshot(allowSynchronousImageWrite: Bool = true) -> ComposerEditingSnapshot? {
+    guard
+      !Task.isCancelled, let editingSession, let editingClaim, ownsEditingDraft,
+      editingSession.update(
+        serializedDraftForCurrentContent(allowSynchronousImageWrite: allowSynchronousImageWrite),
+        claim: editingClaim
+      )
+    else { return nil }
     return editingSession.snapshot()
   }
 
@@ -739,12 +740,16 @@ final class PostComposerViewModel {
   }
 
   /// Keep identical media references when the editor body has not changed.
-  private func serializedDraftForCurrentContent() -> PostComposerDraft {
+  private func serializedDraftForCurrentContent(
+    allowSynchronousImageWrite: Bool = true
+  ) -> PostComposerDraft {
     let content = editingContent()
     if content == serializedEditingContent, let draft = serializedEditingDraft { return draft }
-    let draft = saveDraftState()
-    serializedEditingContent = editingContent()
-    serializedEditingDraft = draft
+    let draft = saveDraftState(allowSynchronousImageWrite: allowSynchronousImageWrite)
+    if allowSynchronousImageWrite || pendingDraftImageWriteTasks.isEmpty {
+      serializedEditingContent = editingContent()
+      serializedEditingDraft = draft
+    }
     return draft
   }
 
@@ -775,7 +780,7 @@ final class PostComposerViewModel {
     guard !Task.isCancelled, !isSubmissionActive,
           expectedClaim == nil || expectedClaim == editingClaim,
           ownsEditingDraft else { return }
-    _ = captureEditingSnapshot()
+    _ = captureEditingSnapshot(allowSynchronousImageWrite: false)
   }
 
   var hasMeaningfulDraftContent: Bool {
@@ -1165,15 +1170,19 @@ final class PostComposerViewModel {
     }
   }
   
-  func saveDraftState() -> PostComposerDraft {
+  func saveDraftState(allowSynchronousImageWrite: Bool = true) -> PostComposerDraft {
     updateCurrentThreadEntry()
     let rootQuote = isThreadMode && currentThreadIndex != 0 ? threadEntries.first?.quotedPost : quotedPost
     let rootQuoteURI = threadEntries.first?.draftQuotedPostURI ?? rootQuote?.uri.uriString()
     let rootQuoteCID = threadEntries.first?.draftQuotedPostCID ?? rootQuote?.cid.string
     let rules = effectiveDraftInteractionRules()
-    let imageFiles = persistDraftImageFiles()
+    let imageFiles = persistDraftImageFiles(allowSynchronousWrite: allowSynchronousImageWrite)
     let codableMedia: (MediaItem) -> CodableMediaItem = { item in
-      CodableMediaItem(from: item, persistedImageURLString: DraftImageFile.urlString(for: item, in: imageFiles))
+      CodableMediaItem(
+        from: item,
+        persistedImageURLString: DraftImageFile.urlString(for: item, in: imageFiles),
+        allowSynchronousImageWrite: allowSynchronousImageWrite
+      )
     }
     return PostComposerDraft(
       postText: postText,
@@ -1262,19 +1271,114 @@ final class PostComposerViewModel {
     }
   }
 
-  /// Returns the draft file for an image's current bytes, hashing and writing them only when
-  /// this attachment has no file yet or its bytes changed (crop or edit).
-  private func draftImageURLString(for item: MediaItem) -> String? {
+  /// Returns the draft file for an image's current bytes, verifying that it still exists on disk
+  /// so files removed by cleanup are rewritten. Explicit saves check and rewrite inline;
+  /// non-blocking autosaves verify existence off `@MainActor` and queue a rewrite through
+  /// `enqueueDraftImageWrite` if the file is missing.
+  private func draftImageURLString(for item: MediaItem, allowSynchronousWrite: Bool) -> String? {
     guard let data = item.rawData else { return nil }
-    if let file = draftImageFiles[item.id], file.data == data, file.exists { return file.urlString }
+    if let file = draftImageFiles[item.id], file.data == data {
+      if allowSynchronousWrite {
+        if file.exists { return file.urlString }
+      } else {
+        enqueueDraftImageExistenceCheck(for: item, file: file)
+        return file.urlString
+      }
+    }
+    guard allowSynchronousWrite else {
+      enqueueDraftImageWrite(for: item, data: data)
+      return item.rawImageURL?.absoluteString
+    }
     guard let file = CodableMediaItem.writeImageData(data) else { return nil }
     rememberDraftImageFile(file, for: item.id, data: data, claim: editingClaim)
     return file.urlString
   }
 
+  /// Verifies off `@MainActor` that a cached draft file is still on disk, queueing an off-main
+  /// rewrite through `enqueueDraftImageWrite` when cleanup removed it.
+  private func enqueueDraftImageExistenceCheck(for item: MediaItem, file: DraftImageFile) {
+    let id = item.id
+    if pendingDraftImageWriteTasks[id]?.revision == item.rawDataRevision {
+      return
+    }
+    if draftImageExistenceChecks[id]?.urlString == file.urlString {
+      return
+    }
+    draftImageExistenceChecks[id]?.task.cancel()
+    let data = file.data
+    let context = mediaLoadContext()
+    let task = Task { @MainActor [weak self] in
+      let exists = await Task.detached(priority: .utility) {
+        guard !Task.isCancelled else { return true }
+        return file.exists
+      }.value
+      guard let self else { return }
+      if self.draftImageExistenceChecks[id]?.urlString == file.urlString {
+        self.draftImageExistenceChecks[id] = nil
+      }
+      guard
+        !Task.isCancelled, !exists, self.ownsMediaLoadDraft(context),
+        self.draftImageFiles[id]?.urlString == file.urlString,
+        self.draftImageFiles[id]?.data == data,
+        let current = self.attachmentHoldingBytes(id: id, data: data)
+      else { return }
+      self.enqueueDraftImageWrite(for: current, data: data)
+    }
+    draftImageExistenceChecks[id] = (urlString: file.urlString, task: task)
+  }
+
+  /// Writes uncached attachment bytes off `@MainActor`, then populates `draftImageFiles` and
+  /// schedules a follow-up save so periodic autosave never blocks the main thread.
+  private func enqueueDraftImageWrite(for item: MediaItem, data: Data) {
+    let id = item.id
+    let revision = item.rawDataRevision
+    draftImageExistenceChecks.removeValue(forKey: id)?.task.cancel()
+    if let existing = pendingDraftImageWriteTasks[id], existing.revision == revision {
+      return
+    }
+    pendingDraftImageWriteTasks[id]?.task.cancel()
+    let context = mediaLoadContext()
+    let task = Task { @MainActor [weak self, weak session = editingSession] in
+      let file = await Task.detached(priority: .userInitiated) {
+        guard !Task.isCancelled else { return nil as DraftImageWrite? }
+        return CodableMediaItem.writeImageData(data)
+      }.value
+      guard let self else {
+        Self.releaseUnusedDraftImageFile(file, session: session)
+        return
+      }
+      if self.pendingDraftImageWriteTasks[id]?.revision == revision {
+        self.pendingDraftImageWriteTasks[id] = nil
+      }
+      guard
+        !Task.isCancelled, self.ownsMediaLoadDraft(context),
+        self.attachmentHoldingBytes(id: id, data: data) != nil,
+        let file
+      else {
+        self.releaseUnusedDraftImageFile(file)
+        return
+      }
+      self.rememberDraftImageFile(file, for: id, data: data, claim: context.claim)
+      self.serializedEditingContent = nil
+      self.serializedEditingDraft = nil
+      self.saveDraftIfNeeded(claim: context.claim)
+    }
+    pendingDraftImageWriteTasks[id] = (revision: revision, task: task)
+  }
+
+  private func attachmentHoldingBytes(id: UUID, data: Data) -> MediaItem? {
+    if let item = mediaItems.first(where: { $0.id == id && $0.rawData == data }) { return item }
+    if let videoItem, videoItem.id == id, videoItem.rawData == data { return videoItem }
+    for entry in threadEntries {
+      if let item = entry.mediaItems.first(where: { $0.id == id && $0.rawData == data }) { return item }
+      if let videoItem = entry.videoItem, videoItem.id == id, videoItem.rawData == data { return videoItem }
+    }
+    return nil
+  }
+
   /// Writes a file for each attachment whose current bytes have none, and drops entries for
   /// removed attachments so their bytes are not kept alive.
-  private func persistDraftImageFiles() -> [UUID: DraftImageFile] {
+  private func persistDraftImageFiles(allowSynchronousWrite: Bool) -> [UUID: DraftImageFile] {
     var items = mediaItems + [videoItem].compactMap { $0 }
     for entry in threadEntries {
       items += entry.mediaItems + [entry.videoItem].compactMap { $0 }
@@ -1282,20 +1386,9 @@ final class PostComposerViewModel {
     let liveIDs = Set(items.map(\.id))
     draftImageFiles = draftImageFiles.filter { liveIDs.contains($0.key) }
     for item in items {
-      _ = draftImageURLString(for: item)
+      _ = draftImageURLString(for: item, allowSynchronousWrite: allowSynchronousWrite)
     }
     return draftImageFiles
-  }
-
-  /// A restored image was just read from its content-named draft file, so the first save
-  /// after a restore reuses that file instead of hashing the bytes again.
-  private func rememberRestoredDraftImageFiles() {
-    let restored = mediaItems + threadEntries.flatMap(\.mediaItems)
-    for item in restored {
-      guard let data = item.rawData, let url = item.rawImageURL, url.isFileURL,
-            url.lastPathComponent.hasPrefix("draft_image_") else { continue }
-      draftImageFiles[item.id] = DraftImageFile(data: data, urlString: url.absoluteString)
-    }
   }
 
   /// Cancels pending text and link-card passes and in-flight thumbnail uploads.
@@ -1370,8 +1463,8 @@ final class PostComposerViewModel {
 
     poll = draft.poll
     postText = draft.postText
-    mediaItems = draft.mediaItems.map { $0.toMediaItem() }
-    videoItem = draft.videoItem?.toMediaItem()
+    mediaItems = draft.mediaItems.map { $0.toMediaItemPlaceholder() }
+    videoItem = draft.videoItem?.toMediaItemPlaceholder()
     pendingAudioURL = draft.pendingAudioURLString.flatMap(URL.init(string:))
     pendingAudioThreadEntryID = pendingAudioURL == nil ? nil : draft.pendingAudioThreadEntryID
     selectedGif = draft.selectedGif
@@ -1379,7 +1472,7 @@ final class PostComposerViewModel {
     selectedLabels = draft.selectedLabels
     outlineTags = draft.outlineTags
     threadEntries = draft.threadEntries.enumerated().map { index, codableEntry in
-      var entry = codableEntry.toThreadEntry()
+      var entry = codableEntry.toThreadEntryPlaceholder()
       // Legacy drafts stored languages only at top-level; preserve them on entries that predate per-entry storage.
       if codableEntry.selectedLanguages == nil, !draft.selectedLanguages.isEmpty {
         entry.selectedLanguages = draft.selectedLanguages
@@ -1391,7 +1484,7 @@ final class PostComposerViewModel {
       return entry
     }
     if threadEntries.isEmpty { threadEntries = [ThreadEntry()] }
-    rememberRestoredDraftImageFiles()
+    draftImageFiles.removeAll()
     isThreadMode = draft.isThreadMode
     currentThreadIndex = min(max(0, draft.currentThreadIndex), threadEntries.count - 1)
     let activeEntry = threadEntries[currentThreadIndex]
@@ -1465,6 +1558,9 @@ final class PostComposerViewModel {
       }
     }
 
+    // Hydrate restored image attachments off the main actor with bounded concurrency.
+    startDraftMediaHydration()
+
     // If the restored draft contains a video URL but no thumbnail yet, generate it now
     if let restoredVideo = videoItem, restoredVideo.image == nil, restoredVideo.rawVideoURL != nil {
       logger.debug("PostComposerViewModel: Loading video thumbnail for restored draft")
@@ -1480,8 +1576,184 @@ final class PostComposerViewModel {
     }
   }
 
+  private struct DraftMediaHydrationTarget: Sendable {
+    let id: UUID
+    let url: URL
+    let isGifConversion: Bool
+    let hasVideoURL: Bool
+  }
+
+  /// Awaits any in-flight background draft media hydration started by `restoreDraftState`.
+  func awaitDraftMediaHydration() async {
+    await draftMediaHydrationTask?.value
+  }
+
+  private func ownsDraftMediaHydration(_ context: MediaLoadContext) -> Bool {
+    guard
+      context.generation == draftRestorationGeneration,
+      context.accountDID == appState.userDID
+    else { return false }
+    if let expectedClaim = context.claim {
+      guard expectedClaim == editingClaim else { return false }
+    }
+    return editingSession == nil || ownsEditingDraft
+  }
+
+  private func collectDraftMediaHydrationTargets() -> [DraftMediaHydrationTarget] {
+    var seenIDs = Set<UUID>()
+    var targets: [DraftMediaHydrationTarget] = []
+    func collect(_ item: MediaItem) {
+      guard let url = item.rawImageURL, seenIDs.insert(item.id).inserted else { return }
+      targets.append(
+        DraftMediaHydrationTarget(
+          id: item.id,
+          url: url,
+          isGifConversion: item.isGifConversion,
+          hasVideoURL: item.rawVideoURL != nil
+        )
+      )
+    }
+    for item in mediaItems { collect(item) }
+    if let videoItem { collect(videoItem) }
+    for entry in threadEntries {
+      for item in entry.mediaItems { collect(item) }
+      if let entryVideo = entry.videoItem { collect(entryVideo) }
+    }
+    return targets
+  }
+
+  private func beginDraftMediaHydrationLoads(
+    for targets: [DraftMediaHydrationTarget]
+  ) -> [UUID: MediaPreviewLoadAttempt] {
+    var attemptsByID: [UUID: MediaPreviewLoadAttempt] = [:]
+    attemptsByID.reserveCapacity(targets.count)
+    for target in targets {
+      attemptsByID[target.id] = mediaPreviewLoads.begin(for: target.id)
+      draftMediaHydrationIDs.insert(target.id)
+    }
+    return attemptsByID
+  }
+
+  private func startDraftMediaHydration() {
+    let hydrationTargets = collectDraftMediaHydrationTargets()
+    guard !hydrationTargets.isEmpty else { return }
+    let context = mediaLoadContext()
+    let hydrationAttempts = beginDraftMediaHydrationLoads(for: hydrationTargets)
+
+    let maxConcurrentHydrations = 4
+    draftMediaHydrationTask = Task { @MainActor [weak self] in
+      await withTaskGroup(of: (DraftMediaHydrationTarget, CodableMediaItem.HydratedImage?).self) { group in
+        var nextIndex = 0
+        func enqueueNext() {
+          guard nextIndex < hydrationTargets.count else { return }
+          let target = hydrationTargets[nextIndex]
+          nextIndex += 1
+          group.addTask {
+            let hydrated = await CodableMediaItem.hydrateImage(
+              from: target.url,
+              isGifConversion: target.isGifConversion,
+              hasVideoURL: target.hasVideoURL
+            )
+            return (target, hydrated)
+          }
+        }
+        for _ in 0..<min(maxConcurrentHydrations, hydrationTargets.count) {
+          enqueueNext()
+        }
+        for await (target, hydrated) in group {
+          guard !Task.isCancelled, let self, self.ownsDraftMediaHydration(context) else {
+            group.cancelAll()
+            return
+          }
+          if let attempt = hydrationAttempts[target.id] {
+            self.applyHydratedDraftMedia(
+              target: target,
+              attempt: attempt,
+              hydrated: hydrated,
+              context: context
+            )
+          }
+          enqueueNext()
+        }
+      }
+      if let self, self.draftRestorationGeneration == context.generation {
+        self.draftMediaHydrationTask = nil
+        self.draftMediaHydrationIDs.removeAll()
+      }
+    }
+  }
+
+  private func applyHydratedDraftMedia(
+    target: DraftMediaHydrationTarget,
+    attempt: MediaPreviewLoadAttempt,
+    hydrated: CodableMediaItem.HydratedImage?,
+    context: MediaLoadContext
+  ) {
+    draftMediaHydrationIDs.remove(target.id)
+    guard
+      mediaPreviewLoads.finish(attempt, for: target.id),
+      ownsDraftMediaHydration(context)
+    else { return }
+
+    func update(_ item: inout MediaItem) -> Bool {
+      guard item.id == target.id else { return false }
+      // Never overwrite newer bytes if the attachment was replaced while hydrating.
+      guard item.rawData == nil else {
+        item.isLoading = false
+        return false
+      }
+      if let hydrated {
+        item.rawData = hydrated.data
+        if let preview = hydrated.preview {
+          item.applyPreview(preview)
+        }
+      }
+      item.isLoading = false
+      return hydrated != nil
+    }
+
+    var applied = false
+    if let index = mediaItems.firstIndex(where: { $0.id == target.id }) {
+      applied = update(&mediaItems[index]) || applied
+    }
+    if var currentVideo = videoItem, currentVideo.id == target.id {
+      applied = update(&currentVideo) || applied
+      videoItem = currentVideo
+    }
+    for entryIndex in threadEntries.indices {
+      if let index = threadEntries[entryIndex].mediaItems.firstIndex(where: { $0.id == target.id }) {
+        applied = update(&threadEntries[entryIndex].mediaItems[index]) || applied
+      }
+      if var entryVideo = threadEntries[entryIndex].videoItem, entryVideo.id == target.id {
+        applied = update(&entryVideo) || applied
+        threadEntries[entryIndex].videoItem = entryVideo
+      }
+    }
+
+    if applied, let hydrated,
+      target.url.isFileURL, target.url.lastPathComponent.hasPrefix("draft_image_")
+    {
+      draftImageFiles[target.id] = DraftImageFile(data: hydrated.data, urlString: target.url.absoluteString)
+      LiveDraftMediaReferences.recordMutation()
+    }
+  }
+
   private func invalidateDraftRestoration() {
     draftRestorationGeneration = UUID()
+    draftMediaHydrationTask?.cancel()
+    draftMediaHydrationTask = nil
+    for id in draftMediaHydrationIDs {
+      mediaPreviewLoads.cancel(for: id)
+    }
+    draftMediaHydrationIDs.removeAll()
+    for entry in pendingDraftImageWriteTasks.values {
+      entry.task.cancel()
+    }
+    pendingDraftImageWriteTasks.removeAll()
+    for entry in draftImageExistenceChecks.values {
+      entry.task.cancel()
+    }
+    draftImageExistenceChecks.removeAll()
     parentRestoreFailed = false
     parentRestorationTask?.cancel()
     parentRestorationTask = nil
@@ -1838,6 +2110,16 @@ final class PostComposerViewModel {
       _ = editingSession?.unregisterLiveDraftProvider(editorID: editingPresentationID, claim: editingClaim)
       _ = editingSession?.releaseEditor(editingPresentationID, claim: editingClaim)
     }
+    draftMediaHydrationTask?.cancel()
+    draftMediaHydrationTask = nil
+    for entry in pendingDraftImageWriteTasks.values {
+      entry.task.cancel()
+    }
+    pendingDraftImageWriteTasks.removeAll()
+    for entry in draftImageExistenceChecks.values {
+      entry.task.cancel()
+    }
+    draftImageExistenceChecks.removeAll()
     parentRestorationTask?.cancel()
     circleConfirmationTask?.cancel()
     circleCapabilityWaitTask?.cancel()

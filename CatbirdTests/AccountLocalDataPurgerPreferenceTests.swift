@@ -65,6 +65,9 @@ struct AccountLocalDataPurgerPreferenceTests {
     let routePreference = CopilotRoutePreference(defaults: defaults)
     for account in [accountA, accountB] {
       ChatSmartReplyPreference.setAllowsEncryptedChats(true, for: account, in: defaults)
+      ComposerLanguagePreference.setDefaultLanguage("ja", for: account, in: defaults)
+      RecentLanguagesStore.save(["ja", "en"], for: account, in: defaults)
+      RepositorySearchHistoryStore.save(["catbird", "atproto"], for: account, in: defaults)
       routePreference.setRoute(.onDevice, for: account)
       settings.setShowThreadSummarizePill(true, for: account)
       settings.setShowComposerWritingTools(false, for: account)
@@ -158,6 +161,12 @@ struct AccountLocalDataPurgerPreferenceTests {
     await fixture.purge(accountA, scope: .rebuildableCachesOnly)
 
     #expect(ChatSmartReplyPreference.allowsEncryptedChats(for: accountA, in: fixture.defaults))
+    #expect(ComposerLanguagePreference.defaultLanguage(for: accountA, in: fixture.defaults) == "ja")
+    #expect(RecentLanguagesStore.load(for: accountA, in: fixture.defaults) == ["ja", "en"])
+    #expect(
+      RepositorySearchHistoryStore.load(for: accountA, in: fixture.defaults)
+        == ["catbird", "atproto"]
+    )
     #expect(routePreference.storedRoute(for: accountA) == .onDevice)
     #expect(settings.showThreadSummarizePill(for: accountA))
     #expect(!settings.showComposerWritingTools(for: accountA))
@@ -176,6 +185,9 @@ struct AccountLocalDataPurgerPreferenceTests {
     await fixture.purge(accountA, scope: .allLocalData)
 
     #expect(!ChatSmartReplyPreference.allowsEncryptedChats(for: accountA, in: fixture.defaults))
+    #expect(ComposerLanguagePreference.defaultLanguage(for: accountA, in: fixture.defaults) == nil)
+    #expect(RecentLanguagesStore.load(for: accountA, in: fixture.defaults).isEmpty)
+    #expect(RepositorySearchHistoryStore.load(for: accountA, in: fixture.defaults).isEmpty)
     #expect(routePreference.storedRoute(for: accountA) == nil)
     #expect(!settings.showThreadSummarizePill(for: accountA))
     #expect(settings.showComposerWritingTools(for: accountA))
@@ -183,6 +195,12 @@ struct AccountLocalDataPurgerPreferenceTests {
     #expect(settings.lastFeedVisitDate(for: accountA) == nil)
 
     #expect(ChatSmartReplyPreference.allowsEncryptedChats(for: accountB, in: fixture.defaults))
+    #expect(ComposerLanguagePreference.defaultLanguage(for: accountB, in: fixture.defaults) == "ja")
+    #expect(RecentLanguagesStore.load(for: accountB, in: fixture.defaults) == ["ja", "en"])
+    #expect(
+      RepositorySearchHistoryStore.load(for: accountB, in: fixture.defaults)
+        == ["catbird", "atproto"]
+    )
     #expect(routePreference.storedRoute(for: accountB) == .onDevice)
     #expect(settings.showThreadSummarizePill(for: accountB))
     #expect(!settings.showComposerWritingTools(for: accountB))

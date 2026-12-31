@@ -11,11 +11,21 @@
   /// Independent navigation column for the pinned detail pane on macOS (`>= 800pt`).
   struct MacOSPinnedDetailColumn: View {
     @Environment(AppState.self) private var appState
+    @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
     @Environment(\.catbirdTheme) private var theme
 
     let pinnedRoot: CatbirdRoute
     let pinnedState: PinnedDetailPaneState
     let onReplaceFromPrimary: (() -> Void)?
+
+    @MainActor
+    static func dismissPinnedRoot(
+      pinnedState: PinnedDetailPaneState,
+      sceneContext: SceneNavigationContext?
+    ) {
+      pinnedState.unpin()
+      sceneContext?.isDetailPanePinned = pinnedState.isPinned
+    }
 
     var body: some View {
       let substackBinding = pinnedState.pinnedSubstackPathBinding
@@ -29,6 +39,9 @@
             appState: appState
           )
           .modifier(CatbirdRouteDestinationModifier(appState: appState, path: substackBinding))
+        }
+        .environment(\.dismissPinnedDetailRoot) {
+          Self.dismissPinnedRoot(pinnedState: pinnedState, sceneContext: sceneContext)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
@@ -80,7 +93,7 @@
         }
 
         Button {
-          pinnedState.unpin()
+          Self.dismissPinnedRoot(pinnedState: pinnedState, sceneContext: sceneContext)
         } label: {
           Image(systemName: "pin.slash")
             .appFont(AppTextRole.subheadline)
