@@ -272,7 +272,7 @@ final class CircleStoryViewerModel {
       case .failure(let error):
         // Not kept, so that coming back tries again.
         self.loads[story.id] = nil
-        let failure = error as? CircleStoryError ?? .network
+        let failure = error as? CircleStoryError ?? .couldNotLoad
         self.phase = .failed(failure)
         // One that can never be opened must not keep its ring unseen.
         if failure == .postedBeforeYouCouldRead || failure == .unverifiable {
