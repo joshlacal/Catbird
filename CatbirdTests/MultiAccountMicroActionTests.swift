@@ -271,6 +271,39 @@ struct MultiAccountMicroActionTests {
   }
 }
 
+// MARK: - Isolated Engagement Store Eviction
+
+extension MultiAccountMicroActionTests {
+  @Test("IsolatedCrossAccountEngagementStore clears only the departed account and normalizes DIDs")
+  func isolatedEngagementStoreClear() async throws {
+    let store = IsolatedCrossAccountEngagementStore()
+    let accountA = "did:plc:engage-clear-a"
+    let accountB = "did:plc:engage-clear-b"
+    let postURI = "at://did:plc:author1/app.bsky.feed.post/3kpost1"
+    let likeURIA = try ATProtocolURI(uriString: "at://\(accountA)/app.bsky.feed.like/rkeyA")
+    let likeURIB = try ATProtocolURI(uriString: "at://\(accountB)/app.bsky.feed.like/rkeyB")
+
+    await store.setEngagement(
+      CrossAccountViewerEngagement(likeURI: likeURIA, repostURI: nil),
+      for: " \(accountA) ",
+      postURI: postURI
+    )
+    await store.setEngagement(
+      CrossAccountViewerEngagement(likeURI: likeURIB, repostURI: nil),
+      for: accountB,
+      postURI: postURI
+    )
+
+    #expect(await store.engagement(for: accountA, postURI: postURI)?.likeURI == likeURIA)
+    await store.clear(accountDID: "\n\(accountA)\t")
+    #expect(await store.engagement(for: accountA, postURI: postURI) == nil)
+    #expect(await store.engagement(for: accountB, postURI: postURI)?.likeURI == likeURIB)
+
+    await store.clear(accountDID: accountB)
+    #expect(await store.engagement(for: accountB, postURI: postURI) == nil)
+  }
+}
+
 // MARK: - Fixture Builders
 
 extension MultiAccountMicroActionTests {

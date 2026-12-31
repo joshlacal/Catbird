@@ -33,7 +33,7 @@ struct UnifiedMessageReactions: View {
           } animation: { _ in
             Motion.resolved(.emphasis, reduceMotion: reduceMotion)
           }
-          .transition(.scale(scale: 0.5).combined(with: .opacity))
+          .catbirdTransition(.scale(scale: 0.5).combined(with: .opacity))
           .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
           .contentShape(Rectangle())
           // Exclusive recognition prevents lifting a long press from also toggling.

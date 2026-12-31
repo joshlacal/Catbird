@@ -4,7 +4,7 @@ extension CircleKeyManager {
   /// What sealing a story needs from the server. Settles the owner's member
   /// list first, as posting does, so the same problems are reported.
   func storyAudience(circle: CircleSummary) async throws -> CircleStoryAudience {
-    try await serialized {
+    try await serialized(circle: circle) {
       try self.requireOwner(circle)
       let view = try await self.serverView(circle)
       let latest = try await self.prepareOwnerPosting(

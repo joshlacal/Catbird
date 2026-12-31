@@ -70,7 +70,7 @@ struct ExternalMediaPreferencesView: View {
     @ViewBuilder
     private func providerRow(for provider: ExternalMediaProvider) -> some View {
         HStack {
-            VStack(alignment: .leading, spacing: 2) {
+      VStack(alignment: .leading, spacing: Space.hairline) {
                 Text(provider.displayName)
                     .appFont(AppTextRole.body)
                 Text(provider.hostDescription)

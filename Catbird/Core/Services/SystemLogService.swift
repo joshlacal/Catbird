@@ -164,21 +164,6 @@ final class SystemLogService {
     }.value
   }
 
-  /// Export logs as text
-  func exportLogsAsText() -> String {
-    let formatter = DateFormatter()
-    formatter.dateStyle = .short
-    formatter.timeStyle = .medium
-    
-    return logEntries.map { entry in
-      let timestamp = formatter.string(from: entry.timestamp)
-      let level = entry.level.displayName
-      let category = entry.category
-      let message = entry.message
-      return "[\(timestamp)] [\(level)] [\(category)] \(message)"
-    }.joined(separator: "\n")
-  }
-  
   // MARK: - Private Methods
   
   private func fetchLogEntries() async throws -> [LogEntry] {
@@ -323,16 +308,6 @@ enum LogLevel: String, CaseIterable, Hashable, Sendable {
     case .notice: return String(localized: "Notice", comment: "System log severity level label.")
     case .error: return String(localized: "Error", comment: "System log severity level label.")
     case .fault: return String(localized: "Fault", comment: "System log severity level label.")
-    }
-  }
-  
-  var color: Color {
-    switch self {
-    case .debug: return .gray
-    case .info: return .blue
-    case .notice: return .green
-    case .error: return .orange
-    case .fault: return .red
     }
   }
   

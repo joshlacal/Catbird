@@ -15,7 +15,7 @@
 				<key>NSExtensionActivationSupportsFileURLWithMaxCount</key>
 				<integer>0</integer>
 				<key>NSExtensionActivationSupportsImageWithMaxCount</key>
-				<integer>4</integer>
+				<integer>20</integer>
 				<key>NSExtensionActivationSupportsMovieWithMaxCount</key>
 				<integer>1</integer>
 			</dict>

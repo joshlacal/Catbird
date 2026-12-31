@@ -12,7 +12,7 @@ import Foundation
 import OSLog
 import Petrel
 
-enum MultiAccountSessionError: LocalizedError, Sendable {
+enum MultiAccountSessionError: LocalizedError, Sendable, Equatable {
   case accountUnavailable(did: String)
   case clientCreationFailed(did: String)
 
@@ -33,13 +33,29 @@ enum MultiAccountSessionError: LocalizedError, Sendable {
 }
 
 actor MultiAccountSessionClientProvider {
+  typealias ActiveClientLookup = @Sendable (String) async -> ATProtoClient?
+  typealias ClientFactory = @Sendable (String) async throws -> ATProtoClient
+
   static let shared = MultiAccountSessionClientProvider()
 
-  private let logger = Logger(subsystem: "blue.catbird", category: "MultiAccountSessionClient")
+  private static let logger = Logger(subsystem: "blue.catbird", category: "MultiAccountSessionClient")
+  private let activeClientLookup: ActiveClientLookup
+  private let clientFactory: ClientFactory
   private var pinnedClientsByDID: [String: ATProtoClient] = [:]
   private var inFlightByDID: [String: Task<ATProtoClient, Error>] = [:]
+  private var invalidationEpochByDID: [String: UInt64] = [:]
 
-  init() {}
+  init(
+    activeClientLookup: @escaping ActiveClientLookup = { did in
+      await MultiAccountSessionClientProvider.defaultActiveAppClient(matching: did)
+    },
+    clientFactory: @escaping ClientFactory = { did in
+      try await MultiAccountSessionClientProvider.defaultMakePinnedGatewayClient(for: did)
+    }
+  ) {
+    self.activeClientLookup = activeClientLookup
+    self.clientFactory = clientFactory
+  }
 
   /// Returns the active AppState's client when `did` matches the active account, or an
   /// isolated DID-pinned gateway ATProtoClient for an authenticated secondary account.
@@ -49,7 +65,7 @@ actor MultiAccountSessionClientProvider {
       throw MultiAccountSessionError.accountUnavailable(did: did)
     }
 
-    if let activeClient = await activeAppClient(matching: trimmedDID) {
+    if let activeClient = await activeClientLookup(trimmedDID) {
       return activeClient
     }
 
@@ -57,22 +73,73 @@ actor MultiAccountSessionClientProvider {
       return cached
     }
 
+    let startEpoch = invalidationEpochByDID[trimmedDID] ?? 0
+
     if let inFlight = inFlightByDID[trimmedDID] {
-      return try await inFlight.value
+      return try await awaitBootstrap(
+        inFlight,
+        did: trimmedDID,
+        startEpoch: startEpoch
+      )
     }
 
+    let factory = clientFactory
     let bootstrap = Task {
-      try await self.makePinnedGatewayClient(for: trimmedDID)
+      try await factory(trimmedDID)
     }
     inFlightByDID[trimmedDID] = bootstrap
-    defer { inFlightByDID.removeValue(forKey: trimmedDID) }
+    defer {
+      if inFlightByDID[trimmedDID] == bootstrap {
+        inFlightByDID.removeValue(forKey: trimmedDID)
+      }
+    }
 
-    let created = try await bootstrap.value
-    pinnedClientsByDID[trimmedDID] = created
+    return try await awaitBootstrap(
+      bootstrap,
+      did: trimmedDID,
+      startEpoch: startEpoch
+    )
+  }
+
+  /// Evicts any cached pinned client and cancels any in-flight bootstrap for `accountDID`.
+  func invalidate(accountDID: String) {
+    let trimmedDID = accountDID.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedDID.isEmpty else { return }
+    invalidationEpochByDID[trimmedDID, default: 0] &+= 1
+    inFlightByDID.removeValue(forKey: trimmedDID)?.cancel()
+    pinnedClientsByDID.removeValue(forKey: trimmedDID)
+  }
+
+  private func awaitBootstrap(
+    _ task: Task<ATProtoClient, Error>,
+    did: String,
+    startEpoch: UInt64
+  ) async throws -> ATProtoClient {
+    let created: ATProtoClient
+    do {
+      created = try await task.value
+    } catch {
+      if isInvalidated(did: did, startEpoch: startEpoch) {
+        throw MultiAccountSessionError.accountUnavailable(did: did)
+      }
+      throw error
+    }
+
+    guard !Task.isCancelled,
+      !isInvalidated(did: did, startEpoch: startEpoch)
+    else {
+      throw MultiAccountSessionError.accountUnavailable(did: did)
+    }
+
+    pinnedClientsByDID[did] = created
     return created
   }
 
-  private func activeAppClient(matching did: String) async -> ATProtoClient? {
+  private func isInvalidated(did: String, startEpoch: UInt64) -> Bool {
+    (invalidationEpochByDID[did] ?? 0) != startEpoch
+  }
+
+  private static func defaultActiveAppClient(matching did: String) async -> ATProtoClient? {
     await MainActor.run {
       guard let active = AppStateManager.shared.lifecycle.appState,
         active.userDID == did,
@@ -85,7 +152,7 @@ actor MultiAccountSessionClientProvider {
     }
   }
 
-  private func makePinnedGatewayClient(for did: String) async throws -> ATProtoClient {
+  private static func defaultMakePinnedGatewayClient(for did: String) async throws -> ATProtoClient {
     #if targetEnvironment(simulator)
       let accessGroup: String? = nil
     #else
