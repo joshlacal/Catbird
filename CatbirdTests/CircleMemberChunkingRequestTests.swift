@@ -9,10 +9,11 @@
 
 import CatbirdMLSCore
 import Foundation
-@testable import Petrel
 import PetrelCatbird
 import Testing
+
 @testable import Catbird
+@testable import Petrel
 
 @Suite("Circle member request chunking", .serialized)
 struct CircleMemberChunkingRequestTests {
@@ -251,9 +252,11 @@ final class CircleMemberChunkingURLProtocol: URLProtocol, @unchecked Sendable {
   }
 
   private func respondJSON(url: URL, data: Data) {
-    guard let response = HTTPURLResponse(
-      url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"]
-    ) else {
+    guard
+      let response = HTTPURLResponse(
+        url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"]
+      )
+    else {
       client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
       return
     }
