@@ -3,19 +3,23 @@
 
   // MARK: - Feed Post Language Line View
 
-  /// The line under a post written in a language the reader may not read. It mirrors `Post`'s language
-  /// name, which is plain text, and its "Translate from" button, which has a globe in front.
-  ///
-  /// The view only offers the translation. Tapping it hands the post to the SwiftUI row, which owns the
-  /// translation session, the translated text and "Show original".
+  /// What a post written in another language shows under its text: the language's name, or a
+  /// "Translate from" button behind a globe. Once the reader translates the post, the original words
+  /// stand above the button, which then goes back to them. A translation that failed says why below it.
   final class FeedPostLanguageLineView: UIView {
     private let iconView = UIImageView()
     private let label = UILabel()
+    private var originalLabel: UILabel?
+    private var errorBackground: UIView?
+    private var errorLabel: UILabel?
     private var currentIconFont: UIFont?
     private var appliedText: NSAttributedString?
-    private var offersTranslation = false
+    private var content: NativeFeedRowLanguageLineContent?
+    private var typography: FeedRowTypography?
     private var lastLaidOutBounds: CGSize = .zero
     private var needsContentLayout = false
+    /// Where the globe and its words are, inside this view.
+    private var lineFrame: CGRect = .zero
 
     var onTranslate: (() -> Void)?
 
@@ -25,6 +29,10 @@
 
     // periphery:ignore - verified by FeedPostLanguageLineTests.
     var iconViewForTesting: UIImageView { iconView }
+    // periphery:ignore - verified by FeedPostLanguageLineTests.
+    var originalLabelForTesting: UILabel? { originalLabel }
+    // periphery:ignore - verified by FeedPostLanguageLineTests.
+    var errorLabelForTesting: UILabel? { errorLabel }
 
     override init(frame: CGRect) {
       super.init(frame: frame)
@@ -49,35 +57,72 @@
       if appliedText !== content.attributedText {
         appliedText = content.attributedText
         label.attributedText = content.attributedText
-        accessibilityLabel = content.attributedText.string
-      }
-      if offersTranslation != content.offersTranslation {
-        offersTranslation = content.offersTranslation
         needsContentLayout = true
       }
+      if self.content?.showsGlobe != content.showsGlobe { needsContentLayout = true }
+      self.content = content
+      self.typography = typography
+      accessibilityLabel = content.accessibilityLabel
+      accessibilityValue = content.accessibilityValue
       // A plain language name takes no touches, so a tap on it opens the post like the text above it.
-      isUserInteractionEnabled = offersTranslation
-      accessibilityTraits = offersTranslation ? .button : .staticText
-      iconView.isHidden = !offersTranslation
-      if offersTranslation {
-        configureIcon(textColor: Self.textColor(of: content.attributedText), typography: typography)
-      }
+      isUserInteractionEnabled = content.isButton
+      accessibilityTraits = content.isButton ? .button : .staticText
+      iconView.isHidden = !content.showsGlobe
+      if content.showsGlobe { configureIcon(color: content.globeColor, typography: typography) }
+      configureOriginal(content.originalText)
+      configureError(content.errorText, fill: content.errorFill)
       if needsContentLayout { setNeedsLayout() }
     }
 
-    private func configureIcon(textColor: UIColor?, typography: FeedRowTypography) {
+    private func configureIcon(color: UIColor, typography: FeedRowTypography) {
       if currentIconFont !== typography.translateLabel {
         currentIconFont = typography.translateLabel
         iconView.image = NativeRowSymbolCache.image(
           systemName: "globe", font: typography.translateLabel, scale: .small)
         needsContentLayout = true
       }
-      if iconView.tintColor !== textColor { iconView.tintColor = textColor }
+      if iconView.tintColor !== color { iconView.tintColor = color }
     }
 
-    private static func textColor(of text: NSAttributedString) -> UIColor? {
-      guard text.length > 0 else { return nil }
-      return text.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor
+    private func configureOriginal(_ text: NSAttributedString?) {
+      if originalLabel == nil, text != nil {
+        let label = Self.makeLabel()
+        addSubview(label)
+        originalLabel = label
+      }
+      guard let originalLabel else { return }
+      Self.apply(text, to: originalLabel) { needsContentLayout = true }
+    }
+
+    private func configureError(_ text: NSAttributedString?, fill: UIColor?) {
+      if errorLabel == nil, text != nil {
+        let background = UIView()
+        background.applyCatbirdCornerRadius(.sm)
+        let label = Self.makeLabel()
+        addSubview(background)
+        addSubview(label)
+        errorBackground = background
+        errorLabel = label
+      }
+      guard let errorLabel, let errorBackground else { return }
+      Self.apply(text, to: errorLabel) { needsContentLayout = true }
+      errorBackground.isHidden = text == nil
+      errorBackground.backgroundColor = fill
+    }
+
+    private static func makeLabel() -> UILabel {
+      let label = UILabel()
+      label.numberOfLines = 0
+      label.isAccessibilityElement = false
+      return label
+    }
+
+    private static func apply(_ text: NSAttributedString?, to label: UILabel, onChange: () -> Void) {
+      let isHidden = text == nil
+      guard label.isHidden != isHidden || label.attributedText != text else { return }
+      label.attributedText = text
+      label.isHidden = isHidden
+      onChange()
     }
 
     func prepareForReuse() {
@@ -86,19 +131,30 @@
 
     override func layoutSubviews() {
       super.layoutSubviews()
-      guard needsContentLayout || bounds.size != lastLaidOutBounds else { return }
+      guard needsContentLayout || bounds.size != lastLaidOutBounds, let content, let typography else { return }
       needsContentLayout = false
       lastLaidOutBounds = bounds.size
 
-      guard offersTranslation, let icon = iconView.image else {
-        if label.frame != bounds { label.frame = bounds }
+      let layout = FeedRowLayoutEngine.languageLineLayout(
+        content.layoutInput, width: bounds.width, typography: typography, scale: max(traitCollection.displayScale, 1))
+      lineFrame = layout.lineFrame
+      if let frame = layout.originalFrame { originalLabel?.frame = frame }
+      if let frame = layout.errorFrame {
+        errorBackground?.frame = frame
+        let padding = FeedRowMetrics.translationErrorPadding
+        errorLabel?.frame = frame.insetBy(dx: padding, dy: padding)
+      }
+
+      guard content.showsGlobe, let icon = iconView.image else {
+        if label.frame != lineFrame { label.frame = lineFrame }
         return
       }
       let iconFrame = CGRect(
-        x: 0, y: (bounds.height - icon.size.height) / 2, width: icon.size.width, height: icon.size.height)
+        x: 0, y: lineFrame.midY - icon.size.height / 2, width: icon.size.width, height: icon.size.height)
       if iconView.frame != iconFrame { iconView.frame = iconFrame }
       let textX = iconFrame.maxX + FeedRowMetrics.translateIconSpacing
-      let labelFrame = CGRect(x: textX, y: 0, width: max(0, bounds.width - textX), height: bounds.height)
+      let labelFrame = CGRect(
+        x: textX, y: lineFrame.minY, width: max(0, lineFrame.width - textX), height: lineFrame.height)
       if label.frame != labelFrame { label.frame = labelFrame }
     }
 
@@ -108,11 +164,11 @@
     var effectiveHitTargetBounds: CGRect {
       let words = label.textRect(forBounds: label.frame, limitedToNumberOfLines: 0)
       let width = max(ControlHeight.minHitTarget, words.maxX)
-      let missingHeight = max(0, ControlHeight.minHitTarget - bounds.height)
+      let missingHeight = max(0, ControlHeight.minHitTarget - lineFrame.height)
       let bottomPad = min(missingHeight / 2, FeedRowMetrics.languageLineBottom)
       return CGRect(
-        x: bounds.minX, y: bounds.minY - (missingHeight - bottomPad), width: width,
-        height: bounds.height + missingHeight)
+        x: bounds.minX, y: lineFrame.minY - (missingHeight - bottomPad), width: width,
+        height: lineFrame.height + missingHeight)
     }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
@@ -125,7 +181,7 @@
     }
 
     override func accessibilityActivate() -> Bool {
-      guard offersTranslation, let onTranslate else { return false }
+      guard content?.isButton == true, let onTranslate else { return false }
       onTranslate()
       return true
     }

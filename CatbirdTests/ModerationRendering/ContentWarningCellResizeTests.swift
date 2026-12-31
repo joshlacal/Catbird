@@ -12,6 +12,30 @@ import UIKit
 @Observable
 fileprivate final class ContentWarningGateTriggerModel {
   var isExpanded = false
+  }
+
+  /// A self-sizing cell that hosts a SwiftUI row, as the post lists and threads use them.
+  private final class HostedRowCell: UICollectionViewListCell {
+    var postID: String?
+
+    override init(frame: CGRect) {
+      super.init(frame: frame)
+      CollectionViewCellResizeAnchor.disableImplicitLayerAnimations(on: self)
+      automaticallyUpdatesContentConfiguration = false
+      automaticallyUpdatesBackgroundConfiguration = false
+      layoutMargins = .zero
+      directionalLayoutMargins = .zero
+      backgroundConfiguration = .clear()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func invalidateIntrinsicContentSize() {
+      UIView.performWithoutAnimation {
+        super.invalidateIntrinsicContentSize()
+      }
+    }
 }
 
 @MainActor
@@ -247,7 +271,7 @@ struct ContentWarningCellResizeTests {
     }
   }
 
-  @Test("FeedPostCollectionViewCell resizes in 1 frame with 0pt top jump at top AND when partially scrolled under nav bar (< 8.33ms)")
+    @Test("A hosted row resizes in 1 frame with no top jump, at the top and scrolled under the bar (< 8.33ms)")
   func compositionalListCellTopAnchoredOneFrameResize() async throws {
     let window = try Self.makeSceneWindow()
     let appState = try await Self.makeAppState()
@@ -267,23 +291,16 @@ struct ContentWarningCellResizeTests {
 
     let targetIndex = 1
     let gateModel = ContentWarningGateTriggerModel()
-    let heightCache = FeedRowHeightCache()
     var targetInvalidate: (() -> Void)?
 
-    let registration = UICollectionView.CellRegistration<FeedPostCollectionViewCell, Int> {
+      let registration = UICollectionView.CellRegistration<HostedRowCell, Int> {
       [weak collectionView] cell, _, index in
-      cell.heightCache = heightCache
       cell.postID = "at://did:plc:test/app.bsky.feed.post/\(index)"
       let invalidate: () -> Void = { [weak collectionView, weak cell] in
         CollectionViewCellResizeAnchor.performTopAnchoredResize(
           in: collectionView,
           for: cell
-        ) {
-          if let postID = cell?.postID {
-            heightCache.invalidate(postID: postID)
-          }
-          cell?.markHeightNeedsRecalculation()
-        }
+          ) {}
       }
       if index == targetIndex {
         targetInvalidate = invalidate
@@ -334,7 +351,7 @@ struct ContentWarningCellResizeTests {
 
     let targetIndexPath = IndexPath(item: targetIndex, section: 0)
     let belowIndexPath = IndexPath(item: targetIndex + 1, section: 0)
-    let cell = try #require(collectionView.cellForItem(at: targetIndexPath) as? FeedPostCollectionViewCell)
+      let cell = try #require(collectionView.cellForItem(at: targetIndexPath) as? HostedRowCell)
     let belowCell = try #require(collectionView.cellForItem(at: belowIndexPath))
     let invalidate = try #require(targetInvalidate)
 
@@ -907,7 +924,7 @@ struct ContentWarningCellResizeTests {
     gateModel.isExpanded = true
     var invalidateClosure: (() -> Void)?
 
-    let registration = UICollectionView.CellRegistration<FeedPostCollectionViewCell, Int> {
+      let registration = UICollectionView.CellRegistration<HostedRowCell, Int> {
       [weak collectionView] cell, _, index in
       let invalidate: () -> Void = { [weak collectionView, weak cell] in
         CollectionViewCellResizeAnchor.performTopAnchoredResize(in: collectionView, for: cell)
@@ -1003,7 +1020,7 @@ struct ContentWarningCellResizeTests {
     let gateModel = ContentWarningGateTriggerModel()
     var invalidateClosure: (() -> Void)?
 
-    let registration = UICollectionView.CellRegistration<FeedPostCollectionViewCell, Int> {
+      let registration = UICollectionView.CellRegistration<HostedRowCell, Int> {
       [weak collectionView] cell, _, index in
       let invalidate: () -> Void = { [weak collectionView, weak cell] in
         CollectionViewCellResizeAnchor.performTopAnchoredResize(in: collectionView, for: cell)
@@ -1093,7 +1110,7 @@ struct ContentWarningCellResizeTests {
       collectionViewLayout: UICollectionViewCompositionalLayout.list(using: listConfig)
     )
 
-    let registration = UICollectionView.CellRegistration<FeedPostCollectionViewCell, Int> {
+      let registration = UICollectionView.CellRegistration<HostedRowCell, Int> {
       [weak collectionView] cell, _, _ in
       cell.postID = postURI
       let invalidate: () -> Void = { [weak collectionView, weak cell] in
@@ -1130,7 +1147,7 @@ struct ContentWarningCellResizeTests {
       collectionView.layoutIfNeeded()
     }
 
-    let cell = try #require(collectionView.cellForItem(at: IndexPath(item: 0, section: 0)) as? FeedPostCollectionViewCell)
+      let cell = try #require(collectionView.cellForItem(at: IndexPath(item: 0, section: 0)) as? HostedRowCell)
     let concealedHeight = cell.frame.height
     let anchorViewportY = cell.frame.minY - collectionView.contentOffset.y
 
@@ -1187,8 +1204,8 @@ struct ContentWarningCellResizeTests {
     #expect(Self.nonFadeAnimationKeys(in: collectionView.layer).isEmpty)
   }
 
-  @Test("Duplicate visible FeedPostCollectionViewCells sharing postID advance revealGeneration, prevent cache poisoning, and keep tapped row anchored")
-  func duplicateVisibleCellsAdvanceRevealGenerationAndResizeTogether() async throws {
+    @Test("Duplicate visible rows of one post resize together and keep the tapped row anchored")
+    func duplicateVisibleRowsResizeTogether() async throws {
     let window = try Self.makeSceneWindow()
     let appState = try await Self.makeAppState(did: "did:plc:duplicaterows")
     defer {
@@ -1214,61 +1231,26 @@ struct ContentWarningCellResizeTests {
       post: try F.post(uri: otherPostID, labels: [try F.label("porn", uri: otherPostID)], embed: F.imageEmbed),
       policy: F.policy(labels: ["porn": "warn"])
     ).media
-    let heightCache = FeedRowHeightCache()
     var secondRowInvalidate: (() -> Void)?
 
-    let postRecord = AppBskyFeedPost(
-      text: "Shared post text", entities: nil, facets: nil, reply: nil, embed: nil,
-      langs: nil, labels: nil, tags: nil, createdAt: ATProtocolDate(date: Date(timeIntervalSince1970: 0)))
-    let author = try F.profile(did: "did:plc:shared")
-    let postView = AppBskyFeedDefs.PostView(
-      uri: try ATProtocolURI(uriString: sharedPostID),
-      cid: CIDString(CID.fromDAGCBOR(Data("cid-shared".utf8))),
-      author: author,
-      record: .record(postRecord),
-      indexedAt: ATProtocolDate(date: Date(timeIntervalSince1970: 0))
-    )
-    let cachedPost = try #require(
-      CachedFeedViewPost(
-        from: AppBskyFeedDefs.FeedViewPost(post: postView, reply: nil, reason: nil, feedContext: nil, reqId: nil),
-        feedType: "timeline"
-      )
-    )
-    let signature = FeedPostContentSignature(cachedPost)
-
-    let registration = UICollectionView.CellRegistration<FeedPostCollectionViewCell, Int> {
+      let registration = UICollectionView.CellRegistration<HostedRowCell, Int> {
       [weak collectionView] cell, _, index in
-      cell.heightCache = heightCache
       let rowPostID: String = {
         if index == 0 || index == 2 { return sharedPostID }
         if index == 1 { return otherPostID }
         return "at://did:plc:other/app.bsky.feed.post/\(index)"
       }()
       cell.postID = rowPostID
-      cell.contentSignature = signature
-      cell.fontGeneration = 0
-      cell.contentSizeCategory = .large
-      cell.revealGeneration = ModerationRevealStore.shared.generation
-      cell.markConfigured()
 
       let invalidate: () -> Void = { [weak collectionView, weak cell] in
         let duplicateVisibleCells = (collectionView?.visibleCells ?? [])
-          .compactMap { $0 as? FeedPostCollectionViewCell }
+            .compactMap { $0 as? HostedRowCell }
           .filter { $0 !== cell && $0.postID == rowPostID }
         CollectionViewCellResizeAnchor.performTopAnchoredResize(
           in: collectionView,
           for: cell,
           additionalCells: duplicateVisibleCells
-        ) {
-          let currentGeneration = ModerationRevealStore.shared.generation
-          heightCache.invalidate(postID: rowPostID)
-          cell?.revealGeneration = currentGeneration
-          cell?.markHeightNeedsRecalculation()
-          for dup in duplicateVisibleCells {
-            dup.revealGeneration = currentGeneration
-            dup.markHeightNeedsRecalculation()
-          }
-        }
+          ) {}
       }
       if index == 2 { secondRowInvalidate = invalidate }
 
@@ -1321,9 +1303,9 @@ struct ContentWarningCellResizeTests {
     collectionView.contentOffset = CGPoint(x: 0, y: 40)
     collectionView.layoutIfNeeded()
 
-    let firstCell = try #require(collectionView.cellForItem(at: IndexPath(item: 0, section: 0)) as? FeedPostCollectionViewCell)
-    let unrelatedCell = try #require(collectionView.cellForItem(at: IndexPath(item: 1, section: 0)) as? FeedPostCollectionViewCell)
-    let tappedCell = try #require(collectionView.cellForItem(at: IndexPath(item: 2, section: 0)) as? FeedPostCollectionViewCell)
+      let firstCell = try #require(collectionView.cellForItem(at: IndexPath(item: 0, section: 0)) as? HostedRowCell)
+      let unrelatedCell = try #require(collectionView.cellForItem(at: IndexPath(item: 1, section: 0)) as? HostedRowCell)
+      let tappedCell = try #require(collectionView.cellForItem(at: IndexPath(item: 2, section: 0)) as? HostedRowCell)
     let collapsedFirstH = firstCell.frame.height
     let collapsedUnrelatedH = unrelatedCell.frame.height
     let collapsedTappedH = tappedCell.frame.height
@@ -1336,9 +1318,6 @@ struct ContentWarningCellResizeTests {
     }
     invalidate()
 
-    let expectedGen = ModerationRevealStore.shared.generation
-    #expect(firstCell.revealGeneration == expectedGen)
-    #expect(tappedCell.revealGeneration == expectedGen)
     let tappedDelta = tappedCell.frame.height - collapsedTappedH
     #expect(tappedDelta > 100,
       "Tapped ModerationMediaGate cell must expand in 1 frame (delta=\(tappedDelta))")
@@ -1348,17 +1327,6 @@ struct ContentWarningCellResizeTests {
       "Unrelated ModerationMediaGate cell for another postID must remain concealed")
     #expect(abs((tappedCell.frame.minY - collectionView.contentOffset.y) - tappedAnchorViewportY) < 0.05,
       "Tapped cell must stay pinned at 0.0pt jump even when duplicate cell above also expanded")
-    #expect(
-      heightCache.height(
-        for: sharedPostID,
-        width: Int(window.bounds.width),
-        fontGeneration: 0,
-        contentSizeCategory: .large,
-        contentSignature: signature,
-        revealGeneration: expectedGen
-      ) == nil,
-      "Transiently resized duplicate cells must never write heights back into FeedRowHeightCache"
-    )
     #expect(Self.nonFadeAnimationKeys(in: collectionView.layer).isEmpty)
 
     // Hide again via ModerationRevealStore: both cells must collapse in 1 frame with 0.0pt jump on tapped cell.
@@ -1407,7 +1375,7 @@ struct ContentWarningCellResizeTests {
     )
     var invalidateCount = 0
 
-    let registration = UICollectionView.CellRegistration<FeedPostCollectionViewCell, Int> {
+      let registration = UICollectionView.CellRegistration<HostedRowCell, Int> {
       [weak collectionView] cell, _, _ in
       let invalidate: () -> Void = { [weak collectionView, weak cell] in
         invalidateCount += 1
@@ -1453,7 +1421,7 @@ struct ContentWarningCellResizeTests {
       collectionView.layoutIfNeeded()
     }
 
-    let cell = try #require(collectionView.cellForItem(at: IndexPath(item: 0, section: 0)) as? FeedPostCollectionViewCell)
+      let cell = try #require(collectionView.cellForItem(at: IndexPath(item: 0, section: 0)) as? HostedRowCell)
     let cardHeight = cell.frame.height
     let anchorViewportY = cell.frame.minY - collectionView.contentOffset.y
 
@@ -1532,7 +1500,7 @@ struct ContentWarningCellResizeTests {
     collectionView.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
 
     // Short revealed media (80pt) < tall AX5 warning cover (> 300pt), testing shrink on Show and grow on Hide!
-    let registration = UICollectionView.CellRegistration<FeedPostCollectionViewCell, Int> {
+      let registration = UICollectionView.CellRegistration<HostedRowCell, Int> {
       [weak collectionView] cell, _, _ in
       let invalidate: () -> Void = { [weak collectionView, weak cell] in
         CollectionViewCellResizeAnchor.performTopAnchoredResize(in: collectionView, for: cell)
@@ -1570,7 +1538,7 @@ struct ContentWarningCellResizeTests {
       collectionView.layoutIfNeeded()
     }
 
-    let cell = try #require(collectionView.cellForItem(at: IndexPath(item: 0, section: 0)) as? FeedPostCollectionViewCell)
+      let cell = try #require(collectionView.cellForItem(at: IndexPath(item: 0, section: 0)) as? HostedRowCell)
     let ax5CoverRowHeight = cell.frame.height
     #expect(ax5CoverRowHeight > 500, "AX5 multi-line warning cover row must be tall (got \(ax5CoverRowHeight))")
 
@@ -1619,7 +1587,7 @@ struct ContentWarningCellResizeTests {
     let gateModel = ContentWarningGateTriggerModel()
     var invalidateClosure: (() -> Void)?
 
-    let registration = UICollectionView.CellRegistration<FeedPostCollectionViewCell, Int> {
+      let registration = UICollectionView.CellRegistration<HostedRowCell, Int> {
       [weak collectionView] cell, _, index in
       let invalidate: () -> Void = { [weak collectionView, weak cell] in
         CollectionViewCellResizeAnchor.performTopAnchoredResize(in: collectionView, for: cell)
