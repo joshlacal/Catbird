@@ -329,7 +329,7 @@ struct MacOSChatSidebar: View {
       }
       )
   }
-}
+  }
 
   extension MacOSChatSidebar {
     @ViewBuilder
