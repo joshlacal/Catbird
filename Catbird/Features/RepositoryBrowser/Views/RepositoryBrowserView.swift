@@ -58,7 +58,7 @@ struct RepositoryBrowserView: View {
         NavigationStack {
             mainViewContent
                 .navigationTitle("Repository Browser")
-                .modifier(RepositoryLargeTitleDisplayModeModifier())
+        .modifier(RepositoryLargeTitleDisplayModeModifier())
                 .toolbar {
                     toolbarItems
                 }
@@ -284,14 +284,14 @@ struct RepositoryBrowserView: View {
 
             if viewModel?.isLoading == true {
                 Section {
-                    HStack(spacing: Space.sm) {
+          HStack(spacing: Space.sm) {
                         ProgressView()
                             .progressViewStyle(CircularProgressViewStyle())
-                        Text("Loading repositories…")
-                            .appFont(AppTextRole.body)
-                            .foregroundStyle(theme.text(.secondary))
+            Text("Loading repositories…")
+              .appFont(AppTextRole.body)
+              .foregroundStyle(theme.text(.secondary))
                     }
-                    .padding(Space.lg)
+          .padding(Space.lg)
                 }
             }
         }
@@ -303,27 +303,27 @@ struct RepositoryBrowserView: View {
     // MARK: - Empty State View
 
     private var emptyStateView: some View {
-        VStack(spacing: Space.xl) {
+    VStack(spacing: Space.xl) {
             Image(systemName: "archivebox")
-                .appFont(AppTextRole.title1)
-                .foregroundStyle(theme.text(.tertiary))
+        .appFont(AppTextRole.title1)
+        .foregroundStyle(theme.text(.tertiary))
 
             Text("No Repository Data")
-                .appFont(AppTextRole.title2.weight(.semibold))
-                .foregroundStyle(theme.text(.primary))
+        .appFont(AppTextRole.title2.weight(.semibold))
+        .foregroundStyle(theme.text(.primary))
 
             Text("No repository data found. Create backup CAR files from your account in Settings, or parse existing backup files to explore your data.")
-                .appFont(AppTextRole.subheadline)
+        .appFont(AppTextRole.subheadline)
                 .multilineTextAlignment(.center)
-                .foregroundStyle(theme.text(.secondary))
+        .foregroundStyle(theme.text(.secondary))
 
             if let docsURL = URL(string: "https://atproto.com/guides/data-repos") {
                 Link("Learn About Repositories", destination: docsURL)
                     .buttonStyle(.catbird(.tonal))
             }
         }
-        .padding(Space.screenMargin)
-        .catbirdMeasure(.prose)
+    .padding(Space.screenMargin)
+    .catbirdMeasure(.prose)
     }
 }
 
@@ -332,37 +332,37 @@ struct RepositoryBrowserView: View {
 private struct RepositoryRowView: View {
     let repository: RepositoryData
     let onTap: () -> Void
-    @Environment(\.catbirdTheme) private var theme
+  @Environment(\.catbirdTheme) private var theme
 
     var body: some View {
         Button(action: onTap) {
-            VStack(alignment: .leading, spacing: Space.sm) {
+      VStack(alignment: .leading, spacing: Space.sm) {
                 HStack {
-                    VStack(alignment: .leading, spacing: Space.xs) {
+          VStack(alignment: .leading, spacing: Space.xs) {
                         Text(verbatim: repository.userHandle)
                             .appFont(AppTextRole.headline)
-                            .foregroundStyle(theme.text(.primary))
+              .foregroundStyle(theme.text(.primary))
 
                         Text(verbatim: repository.userDID)
-                            .appFont(AppTextRole.caption.monospaced())
-                            .foregroundStyle(theme.text(.secondary))
+              .appFont(AppTextRole.caption.monospaced())
+              .foregroundStyle(theme.text(.secondary))
                             .lineLimit(1)
-                            .truncationMode(.middle)
+              .truncationMode(.middle)
                     }
 
                     Spacer()
 
-                    VStack(alignment: .trailing, spacing: Space.xs) {
+          VStack(alignment: .trailing, spacing: Space.xs) {
                         RepositoryStatusBadge(status: repository.parsingStatus)
 
                         Text(repository.parsingAgeDescription)
                             .appFont(AppTextRole.caption)
-                            .foregroundStyle(theme.text(.secondary))
+              .foregroundStyle(theme.text(.secondary))
                     }
                 }
 
                 // Statistics row
-                HStack(spacing: Space.lg) {
+        HStack(spacing: Space.lg) {
                     StatisticView(label: "Posts", value: repository.postCount.formatted(.number))
                     StatisticView(label: "Success Rate", value: repository.successRate)
                     StatisticView(label: "Confidence", value: repository.parsingConfidenceScore.formatted(.percent.precision(.fractionLength(1))))
@@ -371,14 +371,14 @@ private struct RepositoryRowView: View {
 
                     if repository.hasMediaReferences {
                         Image(systemName: "photo")
-                            .foregroundStyle(theme.accentChrome)
+              .foregroundStyle(theme.accentChrome)
                     }
                 }
                 .appFont(AppTextRole.caption)
             }
-            .padding(.vertical, Space.xs)
+      .padding(.vertical, Space.xs)
         }
-        .buttonStyle(.plain)
+    .buttonStyle(.plain)
     }
 }
 
@@ -387,50 +387,50 @@ private struct RepositoryRowView: View {
 private struct BackupRowView: View {
     let backup: BackupData
     let onTap: () -> Void
-    @Environment(\.catbirdTheme) private var theme
+  @Environment(\.catbirdTheme) private var theme
 
     var body: some View {
         Button(action: onTap) {
-            VStack(alignment: .leading, spacing: Space.sm) {
+      VStack(alignment: .leading, spacing: Space.sm) {
                 HStack {
-                    VStack(alignment: .leading, spacing: Space.xs) {
+          VStack(alignment: .leading, spacing: Space.xs) {
                         Text(verbatim: backup.userHandle)
                             .appFont(AppTextRole.headline)
-                            .foregroundStyle(theme.text(.primary))
+              .foregroundStyle(theme.text(.primary))
 
                         Text(verbatim: backup.userDID)
-                            .appFont(AppTextRole.caption.monospaced())
-                            .foregroundStyle(theme.text(.secondary))
+              .appFont(AppTextRole.caption.monospaced())
+              .foregroundStyle(theme.text(.secondary))
                             .lineLimit(1)
-                            .truncationMode(.middle)
+              .truncationMode(.middle)
                     }
 
                     Spacer()
 
-                    VStack(alignment: .trailing, spacing: Space.xs) {
+          VStack(alignment: .trailing, spacing: Space.xs) {
                         RepositoryStatusBadge(status: .notStarted)
 
                         Text(formatBackupAge(backup.createdDate))
                             .appFont(AppTextRole.caption)
-                            .foregroundStyle(theme.text(.secondary))
+              .foregroundStyle(theme.text(.secondary))
                     }
                 }
 
                 // Backup info row
-                HStack(spacing: Space.lg) {
+        HStack(spacing: Space.lg) {
                     StatisticView(label: "Size", value: ByteCountFormatter.string(fromByteCount: backup.fileSize, countStyle: .file))
                     StatisticView(label: "Status", value: backup.status?.rawValue.capitalized ?? String(localized: "Unknown", comment: "Fallback backup status label when status is unknown."))
 
                     Spacer()
 
                     Image(systemName: "archivebox")
-                        .foregroundStyle(theme.semantic(.warning))
+            .foregroundStyle(theme.semantic(.warning))
                 }
                 .appFont(AppTextRole.caption)
             }
-            .padding(.vertical, Space.xs)
+      .padding(.vertical, Space.xs)
         }
-        .buttonStyle(.plain)
+    .buttonStyle(.plain)
     }
 
     private func formatBackupAge(_ date: Date) -> String {
@@ -445,16 +445,16 @@ private struct BackupRowView: View {
 private struct StatisticView: View {
     let label: LocalizedStringResource
     let value: String
-    @Environment(\.catbirdTheme) private var theme
+  @Environment(\.catbirdTheme) private var theme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.hairline) {
+    VStack(alignment: .leading, spacing: Space.hairline) {
             Text(verbatim: value)
-                .appFont(AppTextRole.caption.weight(.semibold).monospacedDigits())
-                .foregroundStyle(theme.text(.primary))
+        .appFont(AppTextRole.caption.weight(.semibold).monospacedDigits())
+        .foregroundStyle(theme.text(.primary))
             Text(label)
                 .appFont(AppTextRole.caption2)
-                .foregroundStyle(theme.text(.secondary))
+        .foregroundStyle(theme.text(.secondary))
         }
     }
 }
@@ -497,7 +497,7 @@ private struct FilterSheetView: View {
                 }
             }
             .navigationTitle("Filter Options")
-            .modifier(RepositoryInlineTitleDisplayModeModifier())
+      .modifier(RepositoryInlineTitleDisplayModeModifier())
             .toolbar {
                 ToolbarItem(placement: .automatic) {
                     Button("Reset") {
@@ -523,7 +523,7 @@ private struct ExportSheetView: View {
     let onExport: (URL) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.catbirdTheme) private var theme
+  @Environment(\.catbirdTheme) private var theme
     @State private var selectedFormat: ExportFormat = .json
     @State private var isExporting = false
 
@@ -531,7 +531,7 @@ private struct ExportSheetView: View {
         NavigationStack {
             exportFormContent
                 .navigationTitle("Export Data")
-                .modifier(RepositoryInlineTitleDisplayModeModifier())
+        .modifier(RepositoryInlineTitleDisplayModeModifier())
                 .toolbar {
                     exportToolbarItems
                 }
@@ -550,7 +550,7 @@ private struct ExportSheetView: View {
     @ViewBuilder
     private var repositoryInfoSection: some View {
         Section("Repository") {
-            VStack(alignment: .leading, spacing: Space.xs) {
+      VStack(alignment: .leading, spacing: Space.xs) {
                 Text(verbatim: repository.userHandle)
                     .appFont(AppTextRole.headline)
                 repositoryStatsText
@@ -563,8 +563,8 @@ private struct ExportSheetView: View {
             "\(repository.postCount) posts, \(repository.connectionCount) connections",
             comment: "Summary of repository contents in export sheet. First placeholder is post count, second is connection count."
         )
-            .appFont(AppTextRole.caption.monospacedDigits())
-            .foregroundStyle(theme.text(.secondary))
+    .appFont(AppTextRole.caption.monospacedDigits())
+    .foregroundStyle(theme.text(.secondary))
     }
 
     @ViewBuilder
@@ -579,23 +579,23 @@ private struct ExportSheetView: View {
     @ViewBuilder
     private func exportFormatRow(for format: ExportFormat) -> some View {
         HStack {
-            VStack(alignment: .leading, spacing: Space.hairline) {
+      VStack(alignment: .leading, spacing: Space.hairline) {
                 Text(verbatim: format.rawValue)
-                    .appFont(AppTextRole.body.weight(.medium))
-                    .foregroundStyle(theme.text(.primary))
+          .appFont(AppTextRole.body.weight(.medium))
+          .foregroundStyle(theme.text(.primary))
                 Text(format.description)
                     .appFont(AppTextRole.caption)
-                    .foregroundStyle(theme.text(.secondary))
+          .foregroundStyle(theme.text(.secondary))
             }
 
             Spacer()
 
             if selectedFormat == format {
                 Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(theme.accentChrome)
+          .foregroundStyle(theme.accentChrome)
             }
         }
-        .frame(minHeight: ControlHeight.minHitTarget)
+    .frame(minHeight: ControlHeight.minHitTarget)
         .contentShape(Rectangle())
         .onTapGesture {
             selectedFormat = format
@@ -606,11 +606,11 @@ private struct ExportSheetView: View {
     private var exportProgressSection: some View {
         if viewModel.isExporting {
             Section("Export Progress") {
-                VStack(spacing: Space.sm) {
+        VStack(spacing: Space.sm) {
                     ProgressView(value: viewModel.exportProgress)
-                    Text("Exporting data…")
+          Text("Exporting data…")
                         .appFont(AppTextRole.caption)
-                        .foregroundStyle(theme.text(.secondary))
+            .foregroundStyle(theme.text(.secondary))
                 }
             }
         }

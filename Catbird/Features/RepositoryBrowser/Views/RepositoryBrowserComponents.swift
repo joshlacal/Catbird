@@ -225,23 +225,23 @@ struct RepositoryRawDataView: View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: Space.lg) {
-          CatbirdNotice(
-            tone: .warning,
-            message: Text("Raw CBOR data for debugging purposes only")
-          )
+            CatbirdNotice(
+              tone: .warning,
+              message: Text("Raw CBOR data for debugging purposes only")
+            )
 
           VStack(alignment: .leading, spacing: Space.sm) {
             Text(
               "CBOR Data (\(rawCBORData.count) bytes)",
               comment: "Section header showing raw CBOR payload size in bytes."
             )
-            .appFont(AppTextRole.headline.monospacedDigits())
+              .appFont(AppTextRole.headline.monospacedDigits())
 
             Text(verbatim: rawCBORData.map { String(format: "%02x", $0) }.joined(separator: " "))
               .appFont(AppTextRole.caption.monospaced())
-              .foregroundStyle(theme.text(.primary))
+                .foregroundStyle(theme.text(.primary))
               .padding(Space.lg)
-              .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
               .background(theme.surface(.card))
               .catbirdClip(.sm)
           }
@@ -253,20 +253,20 @@ struct RepositoryRawDataView: View {
 
               Text(verbatim: section.content)
                 .appFont(AppTextRole.caption.monospaced())
-                .foregroundStyle(theme.text(.primary))
+                  .foregroundStyle(theme.text(.primary))
                 .padding(Space.lg)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                  .frame(maxWidth: .infinity, alignment: .leading)
                 .background(theme.surface(.card))
                 .catbirdClip(.sm)
             }
           }
         }
         .padding(Space.lg)
-        .catbirdMeasure(.prose)
+          .catbirdMeasure(.prose)
       }
-      .background(theme.surface(.canvas))
+        .background(theme.surface(.canvas))
       .navigationTitle("Raw Data")
-      .modifier(RepositoryInlineTitleDisplayModeModifier())
+        .modifier(RepositoryInlineTitleDisplayModeModifier())
       .toolbar {
         ToolbarItem(placement: .automatic) {
           Button("Done") {
@@ -327,9 +327,9 @@ struct RepositoryInlineTitleDisplayModeModifier: ViewModifier {
 struct RepositoryLargeTitleDisplayModeModifier: ViewModifier {
   func body(content: Content) -> some View {
     #if os(iOS)
-    content.toolbarTitleDisplayMode(.large)
+      content.toolbarTitleDisplayMode(.large)
     #else
-    content
+      content
     #endif
   }
 }

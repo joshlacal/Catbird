@@ -926,21 +926,24 @@ enum PostTypeFilter: String, CaseIterable {
     case .quotes:
       return String(localized: "Quotes", comment: "Timeline filter option showing only quote posts.")
     case .withMedia:
-      return String(localized: "With Media", comment: "Timeline filter option showing only posts containing media attachments.")
+      return String(
+        localized: "With Media",
+        comment: "Timeline filter option showing only posts containing media attachments."
+      )
     }
   }
 }
 
 #if DEBUG
-#Preview {
-  let sampleRepository = RepositoryRecord(
-    backupRecordID: UUID(),
-    userDID: "did:plc:example",
-    userHandle: "alice.bsky.social",
-    originalCarSize: 1_024_000
-  )
+  #Preview {
+    let sampleRepository = RepositoryRecord(
+      backupRecordID: UUID(),
+      userDID: "did:plc:example",
+      userHandle: "alice.bsky.social",
+      originalCarSize: 1_024_000
+    )
 
-  return RepositoryTimelineView(repository: sampleRepository)
-    .modelContainer(for: [RepositoryRecord.self, ParsedPost.self], inMemory: true)
-}
+    return RepositoryTimelineView(repository: sampleRepository)
+      .modelContainer(for: [RepositoryRecord.self, ParsedPost.self], inMemory: true)
+  }
 #endif

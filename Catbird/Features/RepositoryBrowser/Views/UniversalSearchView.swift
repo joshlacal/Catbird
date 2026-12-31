@@ -821,7 +821,7 @@ private struct SearchResultTypeHeader: View {
 
         Text(
           "\(type.displayName) (\(count.formatted(.number)))",
-          comment: "Section header for a category of repository search results. First placeholder is the category name, second is the formatted count."
+          comment: "Search results section header. First placeholder is category name, second is formatted count."
         )
         .appFont(AppTextRole.caption.weight(.medium).monospacedDigits())
         .textCase(.uppercase)
@@ -953,7 +953,7 @@ private struct AdvancedSearchView: View {
           VStack(alignment: .leading, spacing: Space.sm) {
             Text(
               "Confidence Threshold: \(viewModel.confidenceThreshold.formatted(.percent.precision(.fractionLength(0))))",
-              comment: "Slider label for minimum parse confidence filter in advanced repository search. Placeholder is a formatted percentage."
+              comment: "Minimum parse confidence slider label. Placeholder is a formatted percentage."
             )
             .appFont(AppTextRole.caption.monospacedDigits())
 
@@ -1134,7 +1134,10 @@ enum SearchResultType: String, CaseIterable {
     case .post:
       return String(localized: "Posts", comment: "Repository search filter option showing post records.")
     case .connection:
-      return String(localized: "Connections", comment: "Repository search filter option showing social connection records.")
+      return String(
+        localized: "Connections",
+        comment: "Repository search filter option showing social connection records."
+      )
     case .media:
       return String(localized: "Media", comment: "Repository search filter option showing media records.")
     case .profile:
@@ -1232,18 +1235,18 @@ enum SearchSortOrder: String, CaseIterable {
 }
 
 #if DEBUG
-#Preview {
-  let sampleRepository = RepositoryRecord(
-    backupRecordID: UUID(),
-    userDID: "did:plc:example",
-    userHandle: "alice.bsky.social",
-    originalCarSize: 1024000
-  )
-
-  return RepositoryUniversalSearchView(repository: sampleRepository)
-    .modelContainer(
-      for: [RepositoryRecord.self, ParsedPost.self, ParsedConnection.self, ParsedMedia.self, ParsedProfile.self],
-      inMemory: true
+  #Preview {
+    let sampleRepository = RepositoryRecord(
+      backupRecordID: UUID(),
+      userDID: "did:plc:example",
+      userHandle: "alice.bsky.social",
+      originalCarSize: 1_024_000
     )
-}
+
+    return RepositoryUniversalSearchView(repository: sampleRepository)
+      .modelContainer(
+        for: [RepositoryRecord.self, ParsedPost.self, ParsedConnection.self, ParsedMedia.self, ParsedProfile.self],
+        inMemory: true
+      )
+  }
 #endif

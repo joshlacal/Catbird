@@ -665,15 +665,15 @@ enum ConnectionSortOrder: String, CaseIterable {
 }
 
 #if DEBUG
-#Preview {
-  let sampleRepository = RepositoryRecord(
-    backupRecordID: UUID(),
-    userDID: "did:plc:example",
-    userHandle: "alice.bsky.social",
-    originalCarSize: 1_024_000
-  )
+  #Preview {
+    let sampleRepository = RepositoryRecord(
+      backupRecordID: UUID(),
+      userDID: "did:plc:example",
+      userHandle: "alice.bsky.social",
+      originalCarSize: 1_024_000
+    )
 
-  return RepositoryConnectionsView(repository: sampleRepository)
-    .modelContainer(for: [RepositoryRecord.self, ParsedConnection.self], inMemory: true)
-}
+    return RepositoryConnectionsView(repository: sampleRepository)
+      .modelContainer(for: [RepositoryRecord.self, ParsedConnection.self], inMemory: true)
+  }
 #endif
