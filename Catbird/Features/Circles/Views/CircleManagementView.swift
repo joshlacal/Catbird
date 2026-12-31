@@ -664,9 +664,9 @@ struct CircleManagementView: View {
       guard activeViewModel === model else { return }
       if model.circle.isEncrypted, !(await authorizeEncryption(for: model)) { return }
       guard activeViewModel === model, appStateManager.lifecycle.userDID == model.userDID else { return }
-      let skipped = (try? await model.addMembers(dids: dids, includeMissedPosts: includeMissedPosts)) ?? []
+      _ = try? await model.addMembers(dids: dids, includeMissedPosts: includeMissedPosts)
       guard activeViewModel === model, appStateManager.lifecycle.userDID == model.userDID else { return }
-      ineligibleAddMessages = skipped
+      ineligibleAddMessages = model.lastIneligibleAddMessages
       await reloadMemberList(for: model)
     }
   }

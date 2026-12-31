@@ -1735,6 +1735,29 @@ struct EncryptedCircleManagementTests {
     #expect(model.state == .complete)
   }
 
+  @Test func batchAddMembersPreservesSkippedMessagesAndFailureStateWhenServiceThrows() async throws {
+    let harness = H()
+    try await harness.seedV1()
+    await harness.setMembers([H.bob])
+    await harness.crypto.setExclusions([H.dave.didString(): "no published Labyrinth epoch"])
+    await harness.transport.setFailingAdds([H.carol.didString()])
+
+    let model = harness.model(H.encryptedCircle)
+    model.members = [H.bob]
+    model.knownHandles[H.dave.didString()] = "dave.test"
+
+    await #expect(throws: CircleError.upstreamUnavailable) {
+      try await model.addMembers(dids: [H.carol, H.dave])
+    }
+
+    let expectedSkipped = [CircleManagementCopy.ineligibleMember(handle: "dave.test")]
+    #expect(model.lastIneligibleAddMessages == expectedSkipped)
+    let expectedFailure = CircleError.upstreamUnavailable.userFacingMessage(
+      action: String(localized: "add this member", comment: "Action phrase when adding a member to a Circle fails")
+    )
+    #expect(model.state == .failed(message: expectedFailure))
+  }
+
   @Test func batchAddMembersEnforces150MemberCapAcrossBatch() async throws {
     let harness = H()
     let model = harness.model(H.plaintextCircle)

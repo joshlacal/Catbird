@@ -236,6 +236,9 @@ final class CircleManagementViewModel {
   /// Handles for DIDs the view knows (picker selections, hydrated roster), used
   /// in ineligible-member copy; the DID is shown otherwise.
   var knownHandles: [String: String] = [:]
+  /// Messages for members skipped as ineligible during the most recent `addMembers`
+  /// call, preserved even when the subsequent service call fails.
+  private(set) var lastIneligibleAddMessages: [String] = []
   /// The dry run shown before an upgrade is confirmed.
   private(set) var upgradeEligibility: CircleUpgradeEligibility?
   private var upgradeEligibilityDetail: String?
@@ -580,6 +583,7 @@ final class CircleManagementViewModel {
   /// accounts together, and refreshes owner state once.
   @discardableResult
   func addMembers(dids: [DID], includeMissedPosts: Bool = false) async throws -> [String] {
+    lastIneligibleAddMessages = []
     guard canManageMembers else {
       let error = CircleError.notAuthorized
       state = .failed(message: error.userFacingMessage())
@@ -596,6 +600,7 @@ final class CircleManagementViewModel {
     }
 
     let (toAdd, skippedMessages) = try await resolveEligibleMembersForAdd(uniqueDIDs)
+    lastIneligibleAddMessages = skippedMessages
     guard !toAdd.isEmpty else { return skippedMessages }
 
     let existingDIDStrings = Set(members.map { $0.didString() })
