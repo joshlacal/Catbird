@@ -2167,90 +2167,90 @@ struct LoginView: View {
         }
     }
 
-    private func startSignup(pdsURL: URL) {
-        logger.info("Starting signup with PDS URL: \(pdsURL.absoluteString)")
-        reauthenticationTargetDID = nil
-        // New accounts get the welcome flow once they're signed in; existing accounts don't.
-        NewAccountOnboardingMarker.markSignupStarted()
-        
-        // Cancel any existing authentication task
-        authenticationTask?.cancel()
-        
-        // Update state
-        isLoggingIn = true
-        error = nil
-        
-        // Create and store the authentication task
-        authenticationTask = Task { @MainActor in
-            do {
-                // Get auth URL for signup
-                let authURL = try await appStateManager.authentication.startSignUp(pdsURL: pdsURL)
+  private func startSignup(pdsURL: URL) {
+    logger.info("Starting signup with PDS URL: \(pdsURL.absoluteString)")
+    reauthenticationTargetDID = nil
 
-                // Check for cancellation after getting auth URL
-                try Task.checkCancellation()
+    // Remember this browser attempt until signed-in startup can bind it to its new account.
+    // Cancellation or failure must leave later sign-ins alone. A successful callback may
+    // already have handed off to startup even if the task is then cancelled.
+    let signupStartedAt = NewAccountOnboardingMarker.markSignupStarted()
 
-                // Open web authentication session
-                do {
-                    let callbackURL = try await webAuthenticationSession.authenticateCatbird(
-                        using: authURL,
-                        callbackRoute: .oauthCallback,
-                        preferredBrowserSession: .ephemeral
-                    )
+    // Cancel any existing authentication task
+    authenticationTask?.cancel()
 
-                    // Check for cancellation after web authentication
-                    try Task.checkCancellation()
+    // Update state
+    isLoggingIn = true
+    error = nil
 
-                    logger.info("Signup authentication session completed successfully")
+    // Create and store the authentication task
+    authenticationTask = Task { @MainActor in
+      var signedIn = false
+      defer { NewAccountOnboardingMarker.finishAttempt(startedAt: signupStartedAt, signedIn: signedIn) }
+      do {
+        // Get auth URL for signup
+        let authURL = try await appStateManager.authentication.startSignUp(pdsURL: pdsURL)
 
-                    // Process callback
-                    try await appStateManager.authentication.handleGatewayCallback(callbackURL)
+        // Check for cancellation after getting auth URL
+        try Task.checkCancellation()
 
-                    // Check for cancellation after callback processing
-                    try Task.checkCancellation()
+        // Open web authentication session
+        do {
+          let callbackURL = try await webAuthenticationSession.authenticateCatbird(
+            using: authURL, callbackRoute: .oauthCallback, preferredBrowserSession: .ephemeral)
 
-                    // Success is handled via onChange of authState
+          // Check for cancellation after web authentication
+          try Task.checkCancellation()
 
-                } catch let authSessionError as ASWebAuthenticationSessionError {
-                    await appStateManager.authentication.cancelGatewayOAuthFlow()
-                    // User cancelled authentication
-                    logger.notice("Signup was cancelled by user: \(authSessionError._nsError.localizedDescription)")
-                    // Only set authenticationCancelled for explicit user cancellation
-                    authenticationCancelled = true
-                    isLoggingIn = false
-                    // Reset auth state to prevent getting stuck
-                    appStateManager.authentication.resetError()
-                } catch {
-                    // Other authentication errors (including timeout)
-                    logger.error("Signup authentication error: \(error.localizedDescription)")
-                    
-                    // Don't show authenticationCancelled for errors, use error state instead
-                    self.error = AuthenticationManager.userFacingMessage(for: error)
-                    authenticationCancelled = false
-                    isLoggingIn = false
-                }
-                
-            } catch {
-                // Error starting signup flow (including timeout and cancellation)
-                logger.error("Error starting signup: \(error.localizedDescription)")
-                
-                // Check for specific cancellation errors
-                let isCancellationError = error is CancellationError ||
-                    (error as NSError).code == NSURLErrorCancelled ||
-                    error.localizedDescription.contains("cancelled") ||
-                    error.localizedDescription.contains("canceled")
-                
-                // Don't show cancellation errors as user-facing errors
-                if !isCancellationError {
-                    self.error = AuthenticationManager.userFacingMessage(for: error)
-                }
-                
-                isLoggingIn = false
-            }
-            
-            // Clean up the task reference
-            authenticationTask = nil
+          logger.info("Signup authentication session completed successfully")
+
+          // Process callback
+          try await appStateManager.authentication.handleGatewayCallback(callbackURL)
+          signedIn = true
+
+          // Check for cancellation after callback processing
+          try Task.checkCancellation()
+
+          // Success is handled via onChange of authState
+
+        } catch let authSessionError as ASWebAuthenticationSessionError {
+          await appStateManager.authentication.cancelGatewayOAuthFlow()
+          logger.notice("Signup was cancelled by user: \(authSessionError._nsError.localizedDescription)")
+          // Only set authenticationCancelled for explicit user cancellation
+          authenticationCancelled = true
+          isLoggingIn = false
+          // Reset auth state to prevent getting stuck
+          appStateManager.authentication.resetError()
+        } catch {
+          logger.error("Signup authentication error: \(error.localizedDescription)")
+
+          // Don't show authenticationCancelled for errors, use error state instead
+          self.error = AuthenticationManager.userFacingMessage(for: error)
+          authenticationCancelled = false
+          isLoggingIn = false
         }
+
+      } catch {
+        logger.error("Error starting signup: \(error.localizedDescription)")
+
+        // Check for specific cancellation errors
+        let isCancellationError =
+          error is CancellationError || (error as NSError).code == NSURLErrorCancelled
+          || error.localizedDescription.contains("cancelled")
+          || error.localizedDescription.contains("canceled")
+
+        // Don't show cancellation errors as user-facing errors
+        if !isCancellationError {
+          self.error = AuthenticationManager.userFacingMessage(for: error)
+        }
+
+        isLoggingIn = false
+      }
+
+      // Clean up the task reference
+      authenticationTask = nil
     }
+  }
 
     private func cancelPendingAttemptBeforeCallback() async {
         await appStateManager.authentication.cancelGatewayOAuthFlow()
