@@ -13,8 +13,8 @@ final class TrendingTopicCardView: TrendingCardControl {
   private let titleLabel = TrendingTopicCardView.makeLabel()
   private let descriptionLabel = TrendingTopicCardView.makeLabel()
   private let postCountLabel = TrendingTopicCardView.makeLabel(lines: 1)
-  private let fanView = UIView()
-  private let fanCards = (0..<3).map { _ in TrendingFanCardView() }
+    let fanView = UIView()
+    let fanCards = (0..<3).map { _ in TrendingFanCardView() }
   private let participantsView = UIView()
   private let participantViews = (0..<3).map { _ in TrendingCircleImageView(frame: .zero) }
   private lazy var fanSlots = fanCards.map { TrendingImageSlot(imageView: $0.imageView) }
@@ -29,8 +29,6 @@ final class TrendingTopicCardView: TrendingCardControl {
   var startedImageRequestCountForTesting: Int {
     (fanSlots + participantSlots).reduce(0) { $0 + $1.startedRequestCountForTesting }
   }
-    var fanShadowOpacitiesForTesting: [Float] { fanCards.filter { !$0.isHidden }.map(\.layer.shadowOpacity) }
-    var fanFrameForTesting: CGRect { fanView.frame }
 
   private struct AppliedSignature: Equatable {
     let trendLink: String

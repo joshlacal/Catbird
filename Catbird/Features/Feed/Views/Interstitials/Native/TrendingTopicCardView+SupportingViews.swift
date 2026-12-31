@@ -151,6 +151,12 @@
       ringColor = ring
       isTrueBlackDarkMode = trueBlack
     }
+
+    // periphery:ignore - read by TrendingTopicCardFanTests.
+    var fanShadowOpacitiesForTesting: [Float] { fanCards.filter { !$0.isHidden }.map(\.layer.shadowOpacity) }
+
+    // periphery:ignore - read by TrendingTopicCardFanTests.
+    var fanFrameForTesting: CGRect { fanView.frame }
   }
 
   extension NSAttributedString {
