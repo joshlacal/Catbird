@@ -760,7 +760,8 @@ struct NativeFeedRowCoordinatorTests {
       let coordinator = fixture.coordinator
       let row = try #require(coordinator.nativeRow(forPostID: post.id))
       let before = try #require(coordinator.content(for: row, width: 402))
-      try #require(coordinator.actions(for: row).translateForRow)(post.id, .main)
+      let translate = try #require(coordinator.actions(for: row).translateForRow)
+      translate(post.id, .main)
       try await waitUntil { coordinator.content(for: row, width: 402)?.languageLine?.errorText != nil }
       let failed = try #require(coordinator.content(for: row, width: 402))
       #expect(failed.text.string == before.text.string)
