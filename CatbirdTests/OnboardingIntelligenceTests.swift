@@ -117,6 +117,23 @@ struct OnboardingIntelligenceTests {
   @MainActor
   final class MockIntelligenceService: @unchecked Sendable, CatbirdIntelligenceServicing {
     var shouldThrowUnavailable = false
+    var failSearch = false
+    var failSolve = false
+    var solveVersion = "s17_rev6_synth"
+    var catalogVersion = "s17_rev6_synth"
+    var catalogTitle = "iOS & SwiftUI Builders"
+    var catalogRequests: [[String]] = []
+    var catalogStarted: (@MainActor () async -> Void)?
+    var searchVersion: String?
+    var searchStarted: (@MainActor (String?) async -> Void)?
+    var solveStarted: (@MainActor () -> Void)?
+    var detailStarted: (@MainActor () async -> Void)?
+    var seedRequests: [Int] = []
+    var missingDIDs: Set<String> = []
+    var omitFeeds = false
+    var comparisonRequests = 0
+    var previewRequests = 0
+    var writes = 0
     /// More groups listCommunities can return, after the two built-in ones.
     var extraCommunities: [BlueCatbirdIntelDefs.CommunitySummary] = []
     /// Every listCommunities query, in order.
@@ -148,7 +165,8 @@ struct OnboardingIntelligenceTests {
     var hydrateCalls: [[String]] = []
 
     func fetchSeedFollowDIDs(limit: Int) async -> [String] {
-      seedFollows
+      seedRequests.append(limit)
+      return seedFollows
     }
 
     func getCatalog(
@@ -157,12 +175,14 @@ struct OnboardingIntelligenceTests {
       macroCategory: String?,
       limit: Int
     ) async throws -> BlueCatbirdOnboardingGetCatalog.Output {
+      catalogRequests.append(seedFollowDIDs)
+      await catalogStarted?()
       if shouldThrowUnavailable {
         throw CatbirdIntelligenceError.serviceUnavailable
       }
       let c1 = try OnboardingIntelligenceTests.makeCommunity(
         id: 497,
-        title: "iOS & SwiftUI Builders",
+        title: catalogTitle,
         alreadyFollowingCount: liveMode ? 2 : nil
       )
       let c2 = try OnboardingIntelligenceTests.makeCommunity(
@@ -174,7 +194,7 @@ struct OnboardingIntelligenceTests {
       )
       let warm = seedFollowDIDs.isEmpty ? [] : [c1]
       return BlueCatbirdOnboardingGetCatalog.Output(
-        catalogVersion: "s17_rev6_synth",
+        catalogVersion: catalogVersion,
         totalCommunities: 1016,
         scenes: [OnboardingIntelligenceTests.makeScene()],
         featuredCommunities: [c1, c2],
@@ -189,6 +209,9 @@ struct OnboardingIntelligenceTests {
       limit: Int,
       cursor: String?
     ) async throws -> BlueCatbirdIntelListCommunities.Output {
+      if failSearch { throw CatbirdIntelligenceError.serviceUnavailable }
+      let version = searchVersion ?? catalogVersion
+      await searchStarted?(query)
       lastSearchQuery = query
       if let query { searchQueries.append(query) }
       lastMacroCategory = macroCategory
@@ -212,7 +235,7 @@ struct OnboardingIntelligenceTests {
         return true
       }
       return BlueCatbirdIntelListCommunities.Output(
-        catalogVersion: "s17_rev6_synth",
+        catalogVersion: version,
         totalCount: filtered.count,
         cursor: nil,
         scenes: [OnboardingIntelligenceTests.makeScene()],
@@ -221,6 +244,7 @@ struct OnboardingIntelligenceTests {
     }
 
     func getCommunity(communityId: Int) async throws -> BlueCatbirdIntelGetCommunity.Output {
+      await detailStarted?()
       let comm = try OnboardingIntelligenceTests.makeCommunity(
         id: communityId,
         title: "iOS & SwiftUI Builders",
@@ -279,9 +303,9 @@ struct OnboardingIntelligenceTests {
 
     func getCalibrationSwipes(
       selections: [BlueCatbirdOnboardingDefs.CommunitySelection],
-      seedFollowDIDs: [String],
-      maxSwipes: Int
+      seedFollowDIDs: [String], maxSwipes: Int
     ) async throws -> BlueCatbirdOnboardingGetCalibrationSwipes.Output {
+      comparisonRequests += 1
       let uriA = try ATProtocolURI(uriString: "at://did:plc:synthduela/app.bsky.feed.post/3lduela")
       let uriB = try ATProtocolURI(uriString: "at://did:plc:synthduelb/app.bsky.feed.post/3lduelb")
       let card = BlueCatbirdOnboardingDefs.CalibrationSwipeCard(
@@ -304,10 +328,7 @@ struct OnboardingIntelligenceTests {
           samplePostUris: [uriB]
         )
       )
-      return BlueCatbirdOnboardingGetCalibrationSwipes.Output(
-        catalogVersion: "s17_rev6_synth",
-        swipes: [card]
-      )
+      return BlueCatbirdOnboardingGetCalibrationSwipes.Output(catalogVersion: "s17_rev6_synth", swipes: [card])
     }
 
     func previewTimeline(
@@ -316,6 +337,7 @@ struct OnboardingIntelligenceTests {
       controls: BlueCatbirdOnboardingDefs.BundleControls,
       limit: Int
     ) async throws -> BlueCatbirdOnboardingPreviewTimeline.Output {
+      previewRequests += 1
       let uri = try ATProtocolURI(uriString: "at://did:plc:synthpreview1/app.bsky.feed.post/3lprev1")
       let daily = controls.pace == .value_calm ? 22 : (controls.pace == .value_lively ? 88 : 46)
       return BlueCatbirdOnboardingPreviewTimeline.Output(
@@ -336,6 +358,8 @@ struct OnboardingIntelligenceTests {
       input: BlueCatbirdOnboardingSolveBundle.Input
     ) async throws -> BlueCatbirdOnboardingSolveBundle.Output {
       lastSolveInput = input
+      solveStarted?()
+      if failSolve { throw CatbirdIntelligenceError.serviceUnavailable }
       let excludedSet = Set((input.excludedDids ?? []).map { $0.didString() })
 
       let candidates: [(String, String, String, Bool, Int)] = [
@@ -387,7 +411,7 @@ struct OnboardingIntelligenceTests {
       )
       return BlueCatbirdOnboardingSolveBundle.Output(
         sessionId: "sess_synth_1",
-        catalogVersion: "s17_rev6_synth",
+        catalogVersion: solveVersion,
         solveMs: 4,
         summary: .init(
           totalFollows: follows.count,
@@ -438,6 +462,7 @@ struct OnboardingIntelligenceTests {
       var out: [String: HydratedRecommendedProfile] = [:]
       for did in dids {
         let key = did.didString()
+        guard !missingDIDs.contains(key) else { continue }
         out[key] = HydratedRecommendedProfile(
           did: key,
           handle: "\(key.suffix(8)).example",
@@ -453,7 +478,8 @@ struct OnboardingIntelligenceTests {
     func hydrateFeeds(
       recommended: [BlueCatbirdOnboardingDefs.RecommendedFeed]
     ) async -> [HydratedFeedOption] {
-      recommended.map { item in
+      if omitFeeds { return [] }
+      return recommended.map { item in
         if let builtIn = OnboardingFirstPartyFeeds.builtInHydratedFeed(
           for: item.uri.uriString(),
           preferredCommunityTitle: item.communityTitle
@@ -482,6 +508,7 @@ struct OnboardingIntelligenceTests {
       originalsOnlyDIDs: Set<String>,
       pinnedFeedURIs: [String]
     ) async throws -> OnboardingCommitReceipt {
+      writes += 1
       committedFollows = followDIDs
       committedOriginalsOnly = originalsOnlyDIDs
       committedPinnedFeeds = pinnedFeedURIs
@@ -497,17 +524,22 @@ struct OnboardingIntelligenceTests {
 
   // MARK: - Tests
 
-  @Test("Graceful 503 fallback marks shouldFallbackToLegacySuggested during new-account onboarding")
+  @Test("Unavailable communities allow retry without any account changes")
   @MainActor
   func graceful503FallbackInNewAccountOnboarding() async {
     let mock = MockIntelligenceService()
     mock.shouldThrowUnavailable = true
-    let vm = SceneOnboardingViewModel(service: mock, mode: .newAccountOnboarding)
-
-    await vm.loadInitialCatalog()
-
-    #expect(vm.shouldFallbackToLegacySuggested == true)
-    #expect(vm.featuredCommunities.isEmpty)
+    let model = SceneOnboardingViewModel(service: mock)
+    await model.loadInitialCatalog()
+    #expect(model.errorBannerMessage != nil)
+    #expect(model.displayedCommunities.isEmpty)
+    #expect(!model.canAdvanceFromExplorer)
+    mock.shouldThrowUnavailable = false
+    await model.reloadInitialCatalog()
+    #expect(model.errorBannerMessage == nil)
+    #expect(!model.displayedCommunities.isEmpty)
+    #expect(mock.lastSolveInput == nil)
+    #expect(mock.writes == 0)
   }
 
   @Test("Explorer loads warm-start orbit, supports 1x pick / 2x heart-boost, and runs hybrid search")
@@ -599,11 +631,12 @@ struct OnboardingIntelligenceTests {
       mock.lastSolveInput?.pinnedDids?.map { $0.didString() } == ["did:plc:synthpreview1"]
     )
 
-    // Commit -> builds payload with explicitly selected accounts + Catbird Discover + SwiftUI Craft Feed
-    let payload = await vm.commitCalibrationAndDismiss(userDID: "did:plc:synthviewer")
-    #expect(payload?.didsToFollow.count == 3)
-    #expect(payload?.originalsOnlyDIDs == Set(["did:plc:synthcurator1"]))
-    #expect(payload?.pinnedFeedURIs.count == 2)
+    // The draft contains only explicitly chosen accounts, with no automatic pins.
+    let payload = vm.makeCommitPayload(userDID: "did:plc:synthviewer")
+    #expect(payload.didsToFollow.count == 3)
+    #expect(payload.originalsOnlyDIDs == Set(["did:plc:synthcurator1"]))
+    #expect(payload.pinnedFeedURIs.isEmpty)
+    #expect(mock.writes == 0)
   }
 
   @Test("FeedFilterSettings MutedRepostAuthorProcessor persists per-author Originals-Only DIDs")
@@ -692,6 +725,8 @@ struct OnboardingIntelligenceTests {
     let staticMock = MockIntelligenceService()
     let staticVM = SceneOnboardingViewModel(service: staticMock)
     await staticVM.startEntry(.lineup)
+    staticVM.toggleCommunity(try #require(staticVM.featuredCommunities.first))
+    await staticVM.advanceFromExplorerToSetup()
     #expect(!staticVM.isLiveEngine)
     #expect(staticVM.currentBeat == .lineup)
     #expect(staticMock.lastSolveInput?.targetSize == staticVM.targetBundleSize)
@@ -701,6 +736,8 @@ struct OnboardingIntelligenceTests {
     liveMock.liveMode = true
     let liveVM = SceneOnboardingViewModel(service: liveMock)
     await liveVM.startEntry(.lineup)
+    liveVM.toggleCommunity(try #require(liveVM.featuredCommunities.first))
+    await liveVM.advanceFromExplorerToSetup()
     #expect(liveVM.isLiveEngine)
     #expect(liveVM.currentBeat == .lineup)
     #expect(liveMock.lastSolveInput != nil)
@@ -779,10 +816,10 @@ struct OnboardingIntelligenceTests {
     #expect(vm.activeFollowCount == 3)
     #expect(!vm.enabledFollowDIDs.contains("did:plc:synthanchor1"))
 
-    let payload = await vm.commitCalibrationAndDismiss(userDID: "did:plc:synthviewer")
-    #expect(payload?.didsToFollow.contains("did:plc:synthanchor1") == false)
-    #expect(payload?.didsToFollow.contains("did:plc:synthconvo1") == false)
-    #expect(payload?.didsToFollow.count == 3)
+    let payload = vm.makeCommitPayload(userDID: "did:plc:synthviewer")
+    #expect(payload.didsToFollow.contains("did:plc:synthanchor1") == false)
+    #expect(payload.didsToFollow.contains("did:plc:synthconvo1") == false)
+    #expect(payload.didsToFollow.count == 3)
   }
 
   @Test("A blocked or muted pick is replaced by the first usable bench account from its own scene")
@@ -841,9 +878,9 @@ struct OnboardingIntelligenceTests {
     vm.toggleSelectTopAccounts(inScene: 497)
     #expect(vm.activeFollowCount == 3)
 
-    let payload = await vm.commitCalibrationAndDismiss(userDID: "did:plc:synthviewer")
-    #expect(payload?.didsToFollow.contains("did:plc:synthmaker1") == false)
-    #expect(payload?.didsToFollow.count == 3)
+    let payload = vm.makeCommitPayload(userDID: "did:plc:synthviewer")
+    #expect(payload.didsToFollow.contains("did:plc:synthmaker1") == false)
+    #expect(payload.didsToFollow.count == 3)
   }
 
   @Test("Account counts read as singular for one account and plural otherwise")
@@ -934,9 +971,9 @@ struct OnboardingIntelligenceTests {
     )
   }
 
-  @Test("A live server's alreadyFollowingInScenes count wins over the client's own count")
+  @Test("Only verified visible relationships count toward overlap")
   @MainActor
-  func lineupSummaryPrefersServerAlreadyFollowingCount() async throws {
+  func confirmedOverlapOnly() async throws {
     let mock = MockIntelligenceService()
     mock.followedDIDs = ["did:plc:synthanchor1", "did:plc:synthconvo1"]
     mock.alreadyFollowingInScenes = 1
@@ -946,16 +983,16 @@ struct OnboardingIntelligenceTests {
     vm.toggleCommunity(scene)
     await vm.advanceToStartingLineup()
 
-    #expect(vm.alreadyFollowedInLineupScenes == 1)
+    #expect(vm.alreadyFollowedInLineupScenes == 2)
     #expect(
       vm.lineupSummaryLine
-        == "No accounts selected. 1 account you already follow there is left out."
+        == "No accounts selected. 2 accounts you already follow there are left out."
     )
 
     vm.toggleSelectTopAccounts(inScene: 497)
     #expect(
       vm.lineupSummaryLine
-        == "Selected from 1 group. 1 account you already follow there is left out."
+        == "Selected from 1 group. 2 accounts you already follow there are left out."
     )
 
     await vm.resetSession()
@@ -1149,26 +1186,27 @@ struct OnboardingIntelligenceTests {
     #expect(parts[1] == "catbird_intel")
   }
 
-  @Test("Quick rerun entry points auto-seed scenes and resetSession clears back to explorer")
+  @Test("Reruns start without choices or a solve")
   @MainActor
   func quickRerunEntryPointsAndResetSession() async throws {
-    let svc = MockIntelligenceService()
-    let vm = SceneOnboardingViewModel(service: svc, mode: .tuneExistingFeed)
-
-    await vm.startEntry(.quickCalibrate)
-    #expect(vm.currentBeat == .calibration)
-    #expect(!vm.orderedSelectedCommunityIds.isEmpty)
-
-    await vm.resetSession()
-    #expect(vm.currentBeat == .explorer)
-    #expect(vm.orderedSelectedCommunityIds.isEmpty)
-    #expect(vm.calibrationCards.isEmpty)
-    #expect(vm.solvedBundle == nil)
-    #expect(!vm.displayedCommunities.isEmpty)
-
-    await vm.startEntry(.lineup)
-    #expect(vm.currentBeat == .lineup)
-    #expect(vm.solvedBundle != nil)
+    for entry in SceneOnboardingViewModel.EntryPoint.allCases {
+      let service = MockIntelligenceService()
+      let model = SceneOnboardingViewModel(
+        service: service, mode: .tuneExistingFeed, initialInterests: ["nature", "books"]
+      )
+      await model.startEntry(entry)
+      #expect(model.currentBeat == .explorer)
+      #expect(!model.canAdvanceFromExplorer)
+      #expect(model.selectionWeights.isEmpty)
+      #expect(service.lastSolveInput == nil)
+      model.toggleCommunity(try #require(model.featuredCommunities.first))
+      await model.resetSession()
+      #expect(model.orderedSelectedCommunityIds.isEmpty)
+      #expect(model.calibrationCards.isEmpty)
+      #expect(model.solvedBundle == nil)
+      #expect(!model.displayedCommunities.isEmpty)
+      #expect(service.writes == 0)
+    }
   }
 
   @Test("clearMutedRepostAuthors removes all Originals-Only entries for the active account")
@@ -1187,7 +1225,7 @@ struct OnboardingIntelligenceTests {
     #expect(!settings.isRepostMuted(for: "did:plc:loud1"))
   }
 
-  @Test("Everyday topics find catalog groups and pin their topic feeds with 0 follows")
+  @Test("Everyday topics suggest matching feeds without pinning or following")
   @MainActor
   func everydayTopicsPinCatalogTopicFeeds() async throws {
     let mock = MockIntelligenceService()
@@ -1216,15 +1254,15 @@ struct OnboardingIntelligenceTests {
     #expect(vm.activeFollowCount == 0)
     #expect(
       vm.hydratedFeeds.map(\.uri) == [
-        OnboardingFirstPartyFeeds.discoverFeedURI,
         Self.chickensFeedURI,
         Self.cozyTVFeedURI
       ]
     )
 
-    let payload = await vm.commitCalibrationAndDismiss(userDID: "did:plc:synthviewer")
-    #expect(payload?.didsToFollow.isEmpty == true)
-    #expect(payload?.pinnedFeedURIs.count == 3)
+    let payload = vm.makeCommitPayload(userDID: "did:plc:synthviewer")
+    #expect(payload.didsToFollow.isEmpty)
+    #expect(payload.pinnedFeedURIs.isEmpty)
+    #expect(mock.writes == 0)
   }
 
   @Test("Topic feeds come only from Catbird generators attached to groups, once each")
@@ -1396,50 +1434,26 @@ struct OnboardingIntelligenceTests {
     #expect(vm.selectedTopicFeeds.map(\.uri) == [Self.cookingFeedURI])
   }
 
-  @Test("Explicitly deselected first-party feeds remain off across lineup refreshes and topic re-solves")
+  @Test("Suggestions never select pins and only explicit choices survive a refresh")
   @MainActor
   func explicitlyDeselectedFeedsRemainOffAcrossRefreshes() async throws {
-    let vm = try Self.everydayViewModel()
-    await vm.loadInitialCatalog()
-    let discover = OnboardingFirstPartyFeeds.discoverFeedURI
-
-    // Topic-only solve
-    await Self.search(vm, "holiday movie")
-    vm.addCurrentSearchAsTopic()
-    await vm.advanceFromExplorerToSetup()
-    #expect(vm.selectedFeedURIs.contains(discover))
-    #expect(vm.selectedFeedURIs.contains(Self.cozyTVFeedURI))
-
-    vm.togglePinnedFeed(discover)
-    #expect(!vm.selectedFeedURIs.contains(discover))
-
+    let model = try Self.everydayViewModel()
+    await model.loadInitialCatalog()
+    await Self.search(model, "holiday movie")
+    model.addCurrentSearchAsTopic()
+    await model.advanceFromExplorerToSetup()
+    #expect(model.selectedFeedURIs.isEmpty)
+    model.togglePinnedFeed(Self.cozyTVFeedURI)
+    #expect(model.selectedFeedURIs == [Self.cozyTVFeedURI])
     let cooking = try #require(OnboardingTopicFeed.collect(from: try Self.everydayCommunities(), names: [:]).last)
-    vm.toggleTopicFeed(cooking)
-    await vm.solveStartingLineup()
-    #expect(!vm.selectedFeedURIs.contains(discover))
-    #expect(vm.selectedFeedURIs.contains(Self.cozyTVFeedURI))
-    #expect(vm.selectedFeedURIs.contains(Self.cookingFeedURI))
-
-    // Scene bundle solve + Feed Pace & Filters sheet refresh
-    let scene = try #require(vm.featuredCommunities.first { $0.communityId == 497 })
-    vm.toggleCommunity(scene)
-    await vm.solveStartingLineup()
-    #expect(!vm.selectedFeedURIs.contains(discover))
-
-    vm.togglePinnedFeed(Self.cozyTVFeedURI)
-    #expect(!vm.selectedFeedURIs.contains(Self.cozyTVFeedURI))
-
-    await vm.solveStartingLineup()
-    #expect(!vm.selectedFeedURIs.contains(discover))
-    #expect(!vm.selectedFeedURIs.contains(Self.cozyTVFeedURI))
-    #expect(vm.selectedFeedURIs.contains(Self.cookingFeedURI))
-
-    // Explicitly picking a previously deselected topic feed re-enables it on the next solve
-    let cozy = try #require(vm.topicFeed(for: Self.cozyTVFeedURI))
-    vm.toggleTopicFeed(cozy)
-    await vm.solveStartingLineup()
-    #expect(vm.selectedFeedURIs.contains(Self.cozyTVFeedURI))
-    #expect(!vm.selectedFeedURIs.contains(discover))
+    model.toggleTopicFeed(cooking)
+    await model.solveStartingLineup()
+    #expect(model.selectedFeedURIs == [Self.cozyTVFeedURI])
+    model.togglePinnedFeed(Self.cozyTVFeedURI)
+    model.toggleCommunity(try #require(model.featuredCommunities.first))
+    await model.solveStartingLineup()
+    #expect(model.selectedFeedURIs.isEmpty)
+    #expect(!model.hydratedFeeds.isEmpty)
   }
 
   @Test("Clearing selected accounts also clears Peek-pinned DIDs so refreshes never re-enable them")
@@ -1524,81 +1538,83 @@ struct OnboardingIntelligenceTests {
     #expect(model.enabledFollowDIDs == [pickedDID])
     #expect(model.lineupFollows.map { $0.did.didString() } == [pickedDID])
 
-    let payload = await model.commitCalibrationAndDismiss(userDID: "did:plc:synthviewer")
-    #expect(payload?.didsToFollow == [pickedDID])
+    let payload = model.makeCommitPayload(userDID: "did:plc:synthviewer")
+    #expect(payload.didsToFollow == [pickedDID])
   }
 
-  @Test("Finishing owns the commit before saving interests and ignores a duplicate Finish")
+  @Test("A failed seed read never invents affinities, counts, or draft choices", arguments: [true, false])
   @MainActor
-  func finishSerializesInterestSaveAndLineupCommit() async {
+  func unavailableFollowSeeds(firstLookupFailed: Bool) async {
     let service = MockIntelligenceService()
     let model = SceneOnboardingViewModel(service: service)
-    model.addCustomTopic("Netflix")
-    await model.advanceFromExplorerToSetup()
-    var interestSaves = 0
-    var dismissals = 0
-
-    let payload = await model.commitCalibrationAndDismiss(
-      userDID: "did:plc:synthviewer",
-      persistInterests: { _ in
-        interestSaves += 1
-        #expect(model.isCommitting)
-        let duplicate = await model.commitCalibrationAndDismiss(
-          userDID: "did:plc:synthviewer",
-          persistInterests: { _ in
-            interestSaves += 1
-          }
-        )
-        #expect(duplicate == nil)
-        #expect(dismissals == 0)
-      },
-      onDismiss: { dismissals += 1 }
-    )
-
-    #expect(payload != nil)
-    #expect(interestSaves == 1)
-    #expect(dismissals == 1)
-    #expect(!model.isCommitting)
+    if firstLookupFailed {
+      // An empty initial lookup must not be followed by a second, personalized one.
+      await model.loadInitialCatalog(using: [])
+      #expect(service.seedRequests.isEmpty)
+    } else {
+      service.seedFollows = (0..<12).map { "did:plc:testseed\($0)" }
+      let initial = await service.fetchSeedFollowDIDs(limit: 24)
+      service.seedFollows = []
+      await model.prefetchWarmStartIfEligible(userDID: "did:plc:viewer", followsCount: initial.count)
+      #expect(service.seedRequests == [24, 50])
+    }
+    #expect(!model.featuredCommunities.isEmpty)
+    #expect(model.warmStartCommunities.isEmpty)
+    #expect(model.detectedOrbitClusters.isEmpty)
+    #expect(model.alreadyFollowedInLineupScenes == 0)
+    #expect(model.currentSelectionsPayload.isEmpty)
+    #expect(model.selectedFeedURIs.isEmpty)
+    #expect(model.enabledFollowDIDs.isEmpty)
+    #expect(service.lastSolveInput == nil)
+    #expect(service.writes == 0)
   }
 
-  @Test("Interest changes can finish with no feeds or accounts selected", arguments: [true, false])
+  @Test("Only hydrated eligible people and feeds reach the chooser")
   @MainActor
-  func interestOnlySetupCanFinish(removeLastSavedInterest: Bool) async {
+  func eligibleSetupOptions() async throws {
     let service = MockIntelligenceService()
-    let model = SceneOnboardingViewModel(
-      service: service,
-      mode: .tuneExistingFeed,
-      initialInterests: removeLastSavedInterest ? ["nature"] : []
-    )
-    model.queryExpander = { _ in [] }
-    if removeLastSavedInterest {
-      model.toggleBlueskyInterest("nature")
-    } else {
-      // A topic added from a search takes Bluesky interests from the groups it matched
-      model.searchQuery = "SwiftUI"
-      await model.performSearchNow()
-      model.addCurrentSearchAsTopic()
-    }
-    #expect(model.canAdvanceFromExplorer)
+    service.missingDIDs = ["did:plc:synthmaker1", "did:plc:missingbench"]
+    service.benchFollows = [("did:plc:missingbench", 497, "Missing")]
+    service.blockedDIDs = ["did:plc:synthconvo1"]
+    service.followedDIDs = ["did:plc:synthcurator1"]
+    let model = SceneOnboardingViewModel(service: service)
+    await model.loadInitialCatalog()
+    let community = try #require(model.featuredCommunities.first)
+    await model.openPeek(for: community)
+    model.closePeek()
+    #expect(service.lastSolveInput == nil)
+    #expect(!model.canAdvanceFromExplorer)
+    model.toggleCommunity(community)
     await model.advanceFromExplorerToSetup()
-    for uri in model.selectedFeedURIs {
-      model.togglePinnedFeed(uri)
-    }
-    #expect(model.activeFollowCount == 0)
-    #expect(model.activePinnedFeedCount == 0)
-    #expect(model.canCommitSetup)
+    let viewer = "did:plc:synthanchor1"
+    let options = try #require(model.setupOptions(for: viewer))
+    #expect(options.people.map(\.did) == ["did:plc:synthbackup1"])
+    #expect(options.followSources == ["did:plc:synthbackup1": 497])
+    #expect(options.feeds.map(\.displayName) == ["SwiftUI Craft Feed"])
+    #expect(model.selectedFeedURIs.isEmpty)
+    #expect(model.enabledFollowDIDs.isEmpty)
+    model.closeSetup()
+    #expect(model.setupOptions(for: viewer) == nil)
+    #expect(model.orderedSelectedCommunityIds == [497])
+    #expect(service.writes == 0)
+  }
 
-    var saved: [String]?
-    let payload = await model.commitCalibrationAndDismiss(
-      userDID: "did:plc:synthviewer",
-      persistInterests: { saved = $0 }
-    )
-    #expect(payload != nil)
-    if removeLastSavedInterest {
-      #expect(saved == [])
-    } else {
-      #expect(saved?.contains("dev") == true)
-    }
+  @Test("Unknown or changed catalog generations never restore an old draft")
+  @MainActor
+  func catalogVersionsScopeSetup() async throws {
+    let service = MockIntelligenceService()
+    let model = SceneOnboardingViewModel(service: service)
+    await model.loadInitialCatalog()
+    model.toggleCommunity(try #require(model.featuredCommunities.first))
+    var draft = model.exportExplorerSnapshot()
+    await model.resetSession()
+    draft.catalogVersion = nil
+    await model.restoreExplorerSnapshot(draft)
+    #expect(!model.canAdvanceFromExplorer)
+    draft.catalogVersion = "superseded"
+    await model.restoreExplorerSnapshot(draft)
+    #expect(!model.canAdvanceFromExplorer)
+    #expect(service.writes == 0)
   }
 
   @Test("Deselecting a final-step account in Peek removes it from the next solve and commit")
@@ -1621,44 +1637,72 @@ struct OnboardingIntelligenceTests {
     model.closePeek()
     await model.advanceFromExplorerToSetup()
     #expect(!model.enabledFollowDIDs.contains(pickedDID))
-    let payload = await model.commitCalibrationAndDismiss(userDID: "did:plc:synthviewer")
-    #expect(payload?.didsToFollow.isEmpty == true)
+    let payload = model.makeCommitPayload(userDID: "did:plc:synthviewer")
+    #expect(payload.didsToFollow.isEmpty)
   }
 
-  @Test("An interest save failure holds setup open and allows retry")
+  @Test("Failed or stale recommendations disappear, and retry is read-only")
   @MainActor
-  func finishSurfacesInterestSaveFailureAndRetries() async {
-    enum SaveFailure: Error { case offline }
+  func retryAndDismissSetup() async throws {
     let service = MockIntelligenceService()
     let model = SceneOnboardingViewModel(service: service)
-    model.addCustomTopic("Netflix")
+    await model.loadInitialCatalog()
+    let viewer = "did:plc:testviewer"
+    model.toggleCommunity(try #require(model.featuredCommunities.first))
     await model.advanceFromExplorerToSetup()
-    var dismissals = 0
-
-    let failed = await model.commitCalibrationAndDismiss(
-      userDID: "did:plc:synthviewer",
-      persistInterests: { _ in
-        throw SaveFailure.offline
-      },
-      onDismiss: { dismissals += 1 }
-    )
-    #expect(failed == nil)
+    #expect(model.setupOptions(for: viewer) != nil)
+    service.failSolve = true
+    await model.solveStartingLineup()
     #expect(model.errorBannerMessage != nil)
-    #expect(model.currentBeat == .lineup)
-    #expect(dismissals == 0)
-    #expect(!model.isCommitting)
-
-    let retry = await model.commitCalibrationAndDismiss(
-      userDID: "did:plc:synthviewer",
-      persistInterests: { interests in
-        #expect(interests.contains("Netflix"))
-      },
-      onDismiss: { dismissals += 1 }
-    )
-    #expect(retry != nil)
+    #expect(model.setupOptions(for: viewer) == nil)
+    service.failSolve = false
+    service.solveVersion = "new-catalog"
+    await model.solveStartingLineup()
+    #expect(model.errorBannerMessage != nil)
+    #expect(model.setupOptions(for: viewer) == nil)
+    #expect(model.catalogNeedsRefresh)
+    service.catalogVersion = service.solveVersion
+    await model.reloadInitialCatalog()
+    #expect(!model.canAdvanceFromExplorer)
+    service.omitFeeds = true
+    model.toggleCommunity(try #require(model.featuredCommunities.first))
+    await model.advanceFromExplorerToSetup()
     #expect(model.errorBannerMessage == nil)
-    #expect(dismissals == 1)
-    #expect(retry?.pinnedFeedURIs.isEmpty == false)
+    let options = try #require(model.setupOptions(for: viewer))
+    #expect(options.feeds.isEmpty)
+    service.solveStarted = { [weak model] in model?.closeSetup() }
+    await model.solveStartingLineup()
+    #expect(model.setupOptions(for: viewer) == nil)
+    #expect(!model.isSolvingBundle)
+    #expect(!model.hasPreparedSetup)
+    #expect(model.lineupFollows.isEmpty)
+    #expect(service.writes == 0)
+  }
+
+  @Test("A debounced search reaches the catalog and a failed search cannot leave a stale choice")
+  @MainActor
+  func debouncedCommunitySearch() async throws {
+    let service = MockIntelligenceService()
+    let model = try Self.everydayViewModel(service)
+    await model.loadInitialCatalog()
+    model.updateSearchQuery("Indie")
+    model.updateSearchQuery("chickens")
+    let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+    while model.isSearching, ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(15))
+    }
+    #expect(!model.isSearching)
+    #expect(service.searchQueries == ["chickens"])
+    #expect(model.displayedCommunities.map(\.communityId) == [90004])
+    service.failSearch = true
+    await Self.search(model, "Indie")
+    #expect(model.searchErrorMessage != nil)
+    #expect(model.displayedCommunities.isEmpty)
+    service.failSearch = false
+    await model.performSearchNow()
+    #expect(model.searchErrorMessage == nil)
+    #expect(model.displayedCommunities.map(\.communityId) == [2421])
+    #expect(service.writes == 0)
   }
 
   @Test("Resumed setup retains the final-step choices to uncheck, select, and clear accounts")
@@ -1730,8 +1774,8 @@ struct OnboardingIntelligenceTests {
     await resumed.advanceFromExplorerToSetup()
     #expect(resumedService.lastSolveInput?.excludedDids?.map { $0.didString() } == [replaced])
     #expect(resumed.originalsOnlyDIDs == [anchor])
-    let payload = await resumed.commitCalibrationAndDismiss(userDID: "did:plc:synthviewer")
-    #expect(payload?.originalsOnlyDIDs == [anchor])
+    let payload = resumed.makeCommitPayload(userDID: "did:plc:synthviewer")
+    #expect(payload.originalsOnlyDIDs == [anchor])
   }
 
   @Test("A manual repost choice survives resuming account-only setup")
@@ -1750,14 +1794,14 @@ struct OnboardingIntelligenceTests {
     #expect(resumed.originalsOnlyDIDs == [pickedDID])
   }
 
-  @Test("Resumed setup keeps a default feed unchecked")
+  @Test("Resumed setup restores only an explicit feed choice")
   @MainActor
   func explorerSnapshotKeepsFeedChoices() async throws {
     let original = try Self.everydayViewModel()
     await Self.search(original, "holiday movie")
     original.addCurrentSearchAsTopic()
     await original.advanceFromExplorerToSetup()
-    original.togglePinnedFeed(OnboardingFirstPartyFeeds.discoverFeedURI)
+    original.togglePinnedFeed(Self.cozyTVFeedURI)
     #expect(!original.selectedFeedURIs.contains(OnboardingFirstPartyFeeds.discoverFeedURI))
 
     let resumed = try Self.everydayViewModel()
@@ -2116,13 +2160,14 @@ struct OnboardingIntelligenceTests {
         weight: idx.isMultiple(of: 2) ? 2 : 1
       )
     }
-    let snapshot = OnboardingManager.ExplorerSelectionSnapshot(
+    var snapshot = OnboardingManager.ExplorerSelectionSnapshot(
       communities: picks,
       topicLensSlugs: [],
       customTopics: [],
       pinnedDIDs: []
     )
 
+    snapshot.catalogVersion = vm.catalogVersion
     await vm.restoreExplorerSnapshot(snapshot)
 
     let stats = await tracker.stats()
@@ -2131,7 +2176,7 @@ struct OnboardingIntelligenceTests {
     #expect(!stats.requestedIds.contains(2421))
     #expect(stats.maxInFlight > 1)
     #expect(stats.maxInFlight <= SceneOnboardingViewModel.maxConcurrentRestoreCommunityFetches)
-    #expect(vm.orderedSelectedCommunityIds == expectedOrder)
+    #expect(vm.orderedSelectedCommunityIds == expectedOrder.filter { !failingIds.contains($0) })
 
     for cid in expectedOrder where !failingIds.contains(cid) {
       #expect(vm.knownCommunitiesById[cid] != nil)
