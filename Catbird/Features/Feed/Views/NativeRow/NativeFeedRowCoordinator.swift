@@ -433,7 +433,9 @@ final class NativeFeedRowCoordinator {
     /// (`PostModerationPresentation.filterIdentity`).
     private var revealedHiddenPosts: [SectionKey: RevealedPost] = [:]
     private struct RevealedPost: Equatable {
+      // periphery:ignore - used by synthesized equality.
       let uri: String
+      // periphery:ignore - used by synthesized equality.
       let causes: String?
     }
     /// The rows a Smart Filter collapses that the reader chose to show.
@@ -772,7 +774,13 @@ final class NativeFeedRowCoordinator {
           return nil
         }
       }
-    let videoContent = extractVideo(from: row.embed) ?? extractVideo(from: row.parentPost?.embed)
+      /// A video in a post that is hidden or behind a gate waits until the reader shows the post.
+      func video(in post: (any PreparedPostSection)?) -> NativeFeedRowEmbedContent.VideoContent? {
+        guard let post, post.extras?.moderation.hidesRow != true, post.extras?.moderation.concealsBody != true
+        else { return nil }
+        return extractVideo(from: post.embed)
+      }
+      let videoContent = video(in: row) ?? video(in: row.parentPost)
       guard let video = videoContent, !video.isGif, let cid = video.cid else { return nil }
     return VideoModel(
       id: video.modelID,
@@ -1060,7 +1068,8 @@ final class NativeFeedRowCoordinator {
       layout.text = text
 
       var embed: NativeFeedRowEmbedContent?
-      if !layout.extras.concealsBody, let prepared = post.embed {
+      // A hidden post keeps nothing of its embed: its place shows the hidden row.
+      if !layout.extras.concealsBody, layout.extras.leafHeights[.post] == nil, let prepared = post.embed {
         if let shown = embedLeaf(prepared, of: post, key: key, row: row) {
           let (leaf, height) = measured(
             shown.view, as: key.leaf(.embed, variant: shown.variant), row: row, width: width, settings: settings)
@@ -3150,13 +3159,20 @@ extension NativeFeedRowCoordinator {
       }
     }
 
-    appendIfUncached(row.avatarRequest ?? ImageRequestFactory.avatar(
-      row.avatarURL, pointSize: FeedRowMetrics.avatarSize, scale: safeScale))
+      // A covered post has no avatar in its row.
+      if !layout.avatarFrame.isEmpty {
+        appendIfUncached(
+          row.avatarRequest
+            ?? ImageRequestFactory.avatar(row.avatarURL, pointSize: FeedRowMetrics.avatarSize, scale: safeScale))
+      }
     appendEmbedRequests(row.embed, embedLayout: layout.embedLayout)
 
     if let parent = row.parentPost, let parentLayout = layout.parentPostLayout {
-      appendIfUncached(parent.avatarRequest ?? ImageRequestFactory.avatar(
-        parent.avatarURL, pointSize: FeedRowMetrics.avatarSize, scale: safeScale))
+        if !parentLayout.avatarFrame.isEmpty {
+          appendIfUncached(
+            parent.avatarRequest
+              ?? ImageRequestFactory.avatar(parent.avatarURL, pointSize: FeedRowMetrics.avatarSize, scale: safeScale))
+        }
       appendEmbedRequests(parent.embed, embedLayout: parentLayout.embedLayout)
     }
 

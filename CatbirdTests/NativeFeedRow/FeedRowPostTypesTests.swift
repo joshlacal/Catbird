@@ -1,6 +1,7 @@
 #if os(iOS)
   import Foundation
   import Petrel
+  import SwiftData
   import SwiftUI
   import Testing
   import UIKit
@@ -37,7 +38,13 @@
       let (_, without) = try RowFixture.cell(showing: post, in: context)
       #expect(without.layout.extraFrames.readingTime == nil)
 
-      context.appState.appSettings.showReadingTimeEstimates = true
+      let container = try ModelContainer(
+        for: AppSettingsModel.self,
+        configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
+      let appSettings = context.appState.appSettings
+      appSettings.initialize(with: container.mainContext, accountDID: context.appState.userDID)
+      appSettings.showReadingTimeEstimates = true
+      try #require(appSettings.showReadingTimeEstimates)
       let (cell, content) = try RowFixture.cell(showing: post, in: context)
       let frame = try #require(content.layout.extraFrames.readingTime)
       #expect(frame.maxX <= content.layout.optionsButtonFrame.minX)
@@ -279,8 +286,10 @@
       cell.contentView.accessibilityElements?.contains { ($0 as? UIView) === view } == true
     }
 
-    static func labeled(_ label: String, uri: String = Fixtures.postURI) throws -> CachedFeedViewPost {
-      let post = try Fixtures.post(uri: uri, labels: [try Fixtures.label(label, uri: uri)], embed: Fixtures.imageEmbed)
+    static func labeled(
+      _ label: String, uri: String = Fixtures.postURI, embed: AppBskyFeedDefs.PostViewEmbedUnion = Fixtures.imageEmbed
+    ) throws -> CachedFeedViewPost {
+      let post = try Fixtures.post(uri: uri, labels: [try Fixtures.label(label, uri: uri)], embed: embed)
       let entry = AppBskyFeedDefs.FeedViewPost(post: post, reply: nil, reason: nil, feedContext: nil, reqId: nil)
       return try #require(CachedFeedViewPost(from: entry, feedType: "timeline"))
     }

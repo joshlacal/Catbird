@@ -39,6 +39,7 @@
 
   struct FeedRowLeafID: Hashable, Sendable {
     let postID: String
+    // periphery:ignore - used by synthesized Hashable conformance.
     let section: FeedRowSection
     let slot: FeedRowLeafSlot
     /// What the slot shows, when it can show more than one thing for a post.
@@ -75,11 +76,15 @@
     struct Key: Hashable {
       let id: FeedRowLeafID
       let width: CGFloat
+      // periphery:ignore - used by synthesized Hashable conformance.
       let signature: FeedPostContentSignature
       /// `ModerationRevealStore.generation`: a gate starts from the choice recorded there.
+      // periphery:ignore - used by synthesized Hashable conformance.
       let revealGeneration: Int
       /// The window size embeds size their media against.
+      // periphery:ignore - used by synthesized Hashable conformance.
       let viewportWidth: CGFloat
+      // periphery:ignore - used by synthesized Hashable conformance.
       let viewportHeight: CGFloat
     }
 

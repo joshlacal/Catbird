@@ -158,6 +158,7 @@
       #endif
     }
 
+    // periphery:ignore - reached only on a device; the simulator cannot translate.
     private func requestSession(
       _ key: Key, id: UUID, source: Locale.Language, target: Locale.Language, needsPreparation: Bool
     ) {
@@ -210,6 +211,7 @@
       return false
     }
 
+    // periphery:ignore - reached only on a device; the simulator cannot translate.
     private static var unsupportedMessage: String {
       String(
         localized: "Translation not supported for this language pair.",

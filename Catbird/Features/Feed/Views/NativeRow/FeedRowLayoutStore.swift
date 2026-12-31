@@ -58,10 +58,14 @@ final class FeedRowLayoutStore {
     /// Changes with the clock for a quoted post embedded inside the parent post.
     let parentQuoteTimeText: String?
     let parentQuoteIsAutomated: Bool
+      // periphery:ignore - used by synthesized Hashable conformance.
       let hasPinnedBanner: Bool
       /// The heights of the row's SwiftUI views, and what else changes a post's layout.
+      // periphery:ignore - used by synthesized Hashable conformance.
       let extras: [FeedRowSectionExtras]
+      // periphery:ignore - used by synthesized Hashable conformance.
       let embedLeafHeights: [CGFloat?]
+      // periphery:ignore - used by synthesized Hashable conformance.
       let earlier: [EarlierKey]
 
     nonisolated init(_ input: FeedRowLayoutInput) {

@@ -48,6 +48,16 @@
       #expect(content.layout.height > 40)
     }
 
+    @Test("A covered post's video is not loaded ahead", arguments: [("!hide", false), ("!warn", false), ("test", true)])
+    func coveredVideo(label: String, loadsAhead: Bool) async throws {
+      let context = try await PreparedRowContext(consent: .undecided)
+      defer { context.tearDown() }
+      let post = try RowFixture.labeled(
+        label, uri: "at://did:web:bob.test/app.bsky.feed.post/video", embed: FeedRowTestPosts.videoEmbed())
+      _ = try RowFixture.cell(showing: post, in: context)
+      #expect((context.coordinator.cachedVideoModel(forPostID: post.id) != nil) == loadsAhead)
+    }
+
     @Test("A warning conceals the words and embed until the reader shows them, in the same cell")
     func bodyGate() async throws {
       let context = try await PreparedRowContext(consent: .undecided)

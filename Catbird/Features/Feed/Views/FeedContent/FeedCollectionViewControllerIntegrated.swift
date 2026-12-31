@@ -53,9 +53,6 @@ import os
     private(set) var viewportState: FeedViewportState
     private let viewportOwnerID = UUID()
 
-    /// Navigation
-    private let navigationPath: Binding<CatbirdNavigationPath>
-
     /// Load more coordination
     var loadMoreTask: Task<Void, Never>?
     private var isLoadMoreRequestInFlight = false
@@ -290,7 +287,6 @@ import os
       self.stateManager = stateManager
       self.sceneContext = sceneContext
       self.viewportState = viewportState
-      self.navigationPath = navigationPath
       self.onScrollOffsetChanged = onScrollOffsetChanged
       self.scrollRestoration = FeedViewportRestoration(anchor: viewportState.restorationAnchor)
       self.firstFeedContentSignpostState = PerformanceSignposts.beginInterval("FirstFeedContent")

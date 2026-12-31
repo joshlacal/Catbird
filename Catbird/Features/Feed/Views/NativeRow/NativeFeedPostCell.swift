@@ -72,10 +72,6 @@
     var postURI: String? { sectionController.postURI }
     /// The feed item the cell shows.
     var rowID: String? { sectionController.currentPostID }
-    var parentPostURI: String? {
-      guard let section = parentSectionView, !section.isHidden else { return nil }
-      return section.postURI
-    }
     /// The posts the cell shows above its own: the parent and those further up the thread.
     private var visibleSections: [FeedPostParentSectionView] {
       (earlierSections + [parentSectionView].compactMap { $0 }).filter { !$0.isHidden }
@@ -117,6 +113,7 @@
     var avatarViewForTesting: FeedPostAvatarView { sectionController.avatarView }
     var headerViewForTesting: FeedPostHeaderLineView { sectionController.headerView }
     var actionBarForTesting: FeedActionBarView { sectionController.actionBar }
+    // periphery:ignore - verified by the native row tests.
     var knownLikersControlForTesting: FeedKnownLikersControl? { sectionController.knownLikersControl }
     var optionsButtonForTesting: PostOptionsMenuButtonView { sectionController.optionsButton }
     var dividerForTesting: UIView { divider }
@@ -126,6 +123,7 @@
     var languageLineViewForTesting: FeedPostLanguageLineView? { sectionController.languageLineView }
     var parentSectionViewForTesting: FeedPostParentSectionView? { parentSectionView }
     var threadLineViewForTesting: UIView? { threadLineView }
+    // periphery:ignore - verified by the native row tests.
     var smartFilterMarkForTesting: FeedPostSmartFilterMarkView? { smartFilterMark }
     var imageGridViewForTesting: FeedPostImageGridView? { sectionController.imageGridView }
     var externalEmbedViewForTesting: FeedPostExternalEmbedView? { sectionController.externalEmbedView }
