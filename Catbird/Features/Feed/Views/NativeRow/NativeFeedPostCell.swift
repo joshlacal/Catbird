@@ -31,6 +31,7 @@
     private var repostBannerView: FeedPostRepostBannerView?
     private var parentSectionView: FeedPostParentSectionView?
     private var threadLineView: UIView?
+    private var smartFilterMark: FeedPostSmartFilterMarkView?
     private lazy var rowTap = UITapGestureRecognizer(target: self, action: #selector(openPost(_:)))
 
     private var layout: FeedRowLayout?
@@ -114,6 +115,7 @@
     var languageLineViewForTesting: FeedPostLanguageLineView? { sectionController.languageLineView }
     var parentSectionViewForTesting: FeedPostParentSectionView? { parentSectionView }
     var threadLineViewForTesting: UIView? { threadLineView }
+    var smartFilterMarkForTesting: FeedPostSmartFilterMarkView? { smartFilterMark }
     var imageGridViewForTesting: FeedPostImageGridView? { sectionController.imageGridView }
     var externalEmbedViewForTesting: FeedPostExternalEmbedView? { sectionController.externalEmbedView }
     var quoteCardViewForTesting: FeedPostQuoteCardView? { sectionController.quoteCardView }
@@ -267,7 +269,23 @@
         sectionController.applyAccessibilityIfNeeded(to: contentView)
       }
 
+      configureSmartFilterMark(content, typography: typography)
       setNeedsLayout()
+    }
+
+    /// The sparkles a post shows while the reader's Smart Filters look at it. They sit over the row,
+    /// so the row keeps its height and its content when the answer arrives.
+    private func configureSmartFilterMark(_ content: NativeFeedRowContent, typography: FeedRowTypography) {
+      guard content.isSmartFilterPending else {
+        smartFilterMark?.stop()
+        return
+      }
+      let mark = smartFilterMark ?? FeedPostSmartFilterMarkView()
+      if smartFilterMark == nil {
+        contentView.addSubview(mark)
+        smartFilterMark = mark
+      }
+      mark.show(postID: content.postID ?? content.post.uri.uriString(), font: typography.languageLabel)
     }
 
     private func ensureRepostBannerView() -> FeedPostRepostBannerView {
@@ -332,6 +350,7 @@
         container.accessibilityElements = nil
         sectionController.resetAccessibilityShape()
       }
+      smartFilterMark?.stop()
       currentReposterDID = nil
       layout = nil
       actions = nil
@@ -418,6 +437,9 @@
       }
       sectionController.layoutSubviews()
       if divider.frame != layout.dividerFrame { divider.frame = layout.dividerFrame }
+      if let smartFilterMark, !smartFilterMark.isHidden {
+        smartFilterMark.place(inWidth: contentView.bounds.width)
+      }
       if !isAwaitingHorizontalSafeAreaPropagation {
         checkLayoutWidth(contentView.bounds.width)
       }

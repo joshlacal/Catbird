@@ -27,7 +27,7 @@ enum NativeFeedRowSupport: Equatable {
   /// The first unsupported feature found, in the order `classify` checks them.
   enum Reason: String, Equatable, CaseIterable, Sendable {
     case disabled, decodeFailed, recordNotPost, embed, replyContext, reason, threadSlice, rowFilter,
-        pendingClassification, moderation, avatarConcealment, translationRequested, externalMediaRequested, readingTime,
+        moderation, avatarConcealment, translationRequested, externalMediaRequested, readingTime,
         topic, pronouns, automated, pinned, customFacet, liveStatus, blockedAuthor
   }
 
@@ -150,7 +150,6 @@ extension NativeFeedRowSupport {
     let twoPostSliceParentBox: NativeFeedRowPostBox?
     let twoPostSliceChildURI: ATProtocolURI?
     let smartFilterCollapseRuleID: String?
-    let isSmartFilterPending: Bool
 
     @MainActor
     init(_ cached: CachedFeedViewPost) {
@@ -165,7 +164,6 @@ extension NativeFeedRowSupport {
         twoPostSliceChildURI = nil
       }
       smartFilterCollapseRuleID = cached.smartFilterCollapseRuleID
-      isSmartFilterPending = cached.isSmartFilterPending
     }
   }
 }
@@ -257,7 +255,6 @@ extension NativeFeedRowSupport {
     if entry.smartFilterCollapseRuleID != nil {
       return .hosted(.rowFilter)
     }
-    if entry.isSmartFilterPending { return .hosted(.pendingClassification) }
     if let postReason = unsupportedPostReason(
       postView: item.post, feedPost: post, moderation: moderation, settings: settings,
       policy: policy, checkPinned: true

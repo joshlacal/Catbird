@@ -515,6 +515,8 @@ struct NativeFeedRowContent {
   var largerAltTextBadges: Bool
   /// Follows the "Autoplay Videos" preference for native video embeds.
   var autoplayVideos: Bool
+  /// Whether the reader's Smart Filters are still looking at the post.
+  var isSmartFilterPending: Bool
 
   /// Resolved content for the parent post shown above the main post in a 2-post reply context row.
   struct ParentPostContent {
@@ -675,6 +677,7 @@ struct NativeFeedRowContent {
       cardColors: NativeFeedRowCardColors = .fallback,
       largerAltTextBadges: Bool = false,
       autoplayVideos: Bool = true,
+      isSmartFilterPending: Bool = false,
       parentPost: ParentPostContent? = nil,
       presentation: Presentation? = nil
     ) {
@@ -701,6 +704,7 @@ struct NativeFeedRowContent {
     self.cardColors = cardColors
     self.largerAltTextBadges = largerAltTextBadges
     self.autoplayVideos = autoplayVideos
+    self.isSmartFilterPending = isSmartFilterPending
     self.parentPost = parentPost
     self.presentation = presentation
   }
@@ -730,6 +734,7 @@ struct NativeFeedRowContent {
       cardColors: NativeFeedRowCardColors = .fallback,
       largerAltTextBadges: Bool = false,
       autoplayVideos: Bool = true,
+      isSmartFilterPending: Bool = false,
       parentPost: ParentPostContent? = nil,
       presentation: Presentation? = nil
     ) {
@@ -755,6 +760,7 @@ struct NativeFeedRowContent {
       cardColors: cardColors,
       largerAltTextBadges: largerAltTextBadges,
       autoplayVideos: autoplayVideos,
+      isSmartFilterPending: isSmartFilterPending,
       parentPost: parentPost,
       presentation: presentation)
   }

@@ -292,11 +292,11 @@ struct NativeFeedRowSupportTests {
     #expect(classify(collapsed) == .hosted(.rowFilter))
   }
 
-  @Test("A post awaiting Smart Filter classification is hosted")
-  func pendingHosts() throws {
+  @Test("A post awaiting Smart Filter classification is native, as it will be once classified")
+  func pendingIsNative() throws {
     let pending = try FeedRowTestPosts.cachedPost(text: "x", langs: ["en"])
     pending.isSmartFilterPending = true
-    #expect(classify(pending) == .hosted(.pendingClassification))
+    #expect(classify(pending) == .native)
   }
 
   // MARK: - Moderation

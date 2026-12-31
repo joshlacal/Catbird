@@ -1159,9 +1159,8 @@ import os
           }
           return cell
         case .post(_, _, let id):
-          if let row = self?.nativeRows.nativeRow(forPostID: id) {
-            let archetype = row.cellArchetype
-            self?.nativeRows.recordDequeue(postID: id, archetype: archetype)
+          if let nativeRows = self?.nativeRows, let row = nativeRows.nativeRow(forPostID: id) {
+            let archetype = nativeRows.dequeueArchetype(for: row)
             let cell = collectionView.dequeueReusableCell(
               withReuseIdentifier: NativeFeedPostCell.reuseIdentifier(for: archetype), for: indexPath)
             if let nativeCell = cell as? NativeFeedPostCell {
@@ -1548,10 +1547,10 @@ import os
         updateDiagnostics?.reconfiguredItems += reconfiguredItems.count
         snapshot.reconfigureItems(reconfiguredItems.filter { !reloadedItems.contains($0) })
         snapshot.reloadItems(Array(reloadedItems))
-        if !itemsUnchanged, shouldPreserveReadingAnchor, readingAnchor?.isAtTop == false {
-          // Awaiting apply first can display the new head for one frame before snapping back.
-          // Restore in the same turn as the nonanimated diff, still serializing the next update
-          // behind UIKit's completion.
+        if shouldPreserveReadingAnchor, readingAnchor?.isAtTop == false {
+          // Awaiting apply first can display the new head, or a row above that changed height, for
+          // one frame before snapping back. Restore in the same turn as the nonanimated diff, still
+          // serializing the next update behind UIKit's completion.
           await withCheckedContinuation { continuation in
             UIView.performWithoutAnimation {
               dataSource.apply(snapshot, animatingDifferences: false) { continuation.resume() }

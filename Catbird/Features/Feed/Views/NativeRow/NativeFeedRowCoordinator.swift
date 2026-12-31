@@ -769,6 +769,16 @@ final class NativeFeedRowCoordinator {
     dequeuedCellKind[postID] = .native(archetype)
   }
 
+  /// The native reuse pool to dequeue `row` from, recorded for the next reconfigure. A row keeps the
+  /// pool it was first dequeued from while it stays native: every native cell can draw every native
+  /// row, so a post whose embed or parent changes is redrawn in the cell already on screen instead
+  /// of being replaced.
+  func dequeueArchetype(for row: Row) -> NativeFeedCellArchetype {
+    if case .native(let archetype)? = dequeuedCellKind[row.postID] { return archetype }
+    recordDequeue(postID: row.postID, archetype: row.cellArchetype)
+    return row.cellArchetype
+  }
+
   /// Records which kind of cell the item was dequeued as.
   func recordDequeue(postID: String, native: Bool) {
     if native {
@@ -779,12 +789,12 @@ final class NativeFeedRowCoordinator {
     }
   }
 
-  /// Whether reconfiguring the item would need a different cell reuse pool than it has, in which
-  /// case the item must be reloaded rather than reconfigured.
+  /// Whether the item moves between the native and the hosted row, in which case it must be
+  /// reloaded rather than reconfigured. A native row that only changes shape keeps its cell
+  /// (`dequeueArchetype(for:)`).
   func cellKindChanges(postID: String) -> Bool {
     guard let previous = dequeuedCellKind[postID] else { return false }
-    let current: DequeuedCellKind = nativeRow(forPostID: postID).map { .native($0.cellArchetype) } ?? .hosted
-    return previous != current
+    return (previous == .hosted) != (nativeRow(forPostID: postID) == nil)
   }
 
   /// Whether any native row has a pending reconfigure request.
@@ -886,6 +896,7 @@ final class NativeFeedRowCoordinator {
         languageLine: row.languageLine,
       embed: embedContent, cardColors: settings.colors.cardColors,
       largerAltTextBadges: settings.largerAltTextBadges, autoplayVideos: settings.autoplayVideos,
+      isSmartFilterPending: row.signature.isSmartFilterPending,
       parentPost: parentContent,
       presentation: .init(
         authorDID: row.authorDIDString, contentAccessibilityIdentifier: row.contentAccessibilityIdentifier,

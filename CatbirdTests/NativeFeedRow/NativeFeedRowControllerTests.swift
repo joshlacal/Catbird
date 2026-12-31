@@ -144,6 +144,49 @@ struct NativeFeedRowControllerTests {
     #expect(cell.postURI == nil)
   }
 
+  @Test("A post keeps its cell and its height when its Smart Filter answer arrives")
+  func smartFilterAnswerKeepsTheRow() async throws {
+    let appState = try await makeAppState("nativerowpending")
+    defer { appState.cleanup() }
+    let post = try FeedRowTestPosts.cachedPost(postKey: "pending")
+    post.isSmartFilterPending = true
+    let host = try NativeFeedRowControllerHost(appState: appState, posts: [post])
+    defer { host.tearDown() }
+    await host.controller.performUpdate()
+    let pending = try #require(try await host.waitForPostCell(NativeFeedPostCell.self))
+    let mark = try #require(pending.smartFilterMarkForTesting)
+    #expect(!mark.isHidden)
+    let frame = pending.frame
+
+    post.isSmartFilterPending = false
+    await host.controller.performUpdate()
+    let settled = try #require(
+      try await host.waitForPostCell(NativeFeedPostCell.self) { $0.smartFilterMarkForTesting?.isHidden != false })
+    #expect(settled === pending)
+    #expect(settled.frame == frame)
+  }
+
+  @Test("A native post that changes shape is redrawn in the cell already on screen")
+  func shapeChangeKeepsTheCell() async throws {
+    let appState = try await makeAppState("nativerowshape")
+    defer { appState.cleanup() }
+    let plain = try FeedRowTestPosts.cachedPost(postKey: "shape")
+    let host = try NativeFeedRowControllerHost(appState: appState, posts: [plain])
+    defer { host.tearDown() }
+    await host.controller.performUpdate()
+    let before = try #require(try await host.waitForPostCell(NativeFeedPostCell.self))
+    let plainHeight = before.frame.height
+
+    let withImage = try FeedRowTestPosts.cachedPost(embed: FeedRowTestPosts.imagesEmbed(count: 1), postKey: "shape")
+    try #require(withImage.id == plain.id)
+    host.feedModel.posts = [withImage]
+    await host.controller.performUpdate()
+    let after = try #require(
+      try await host.waitForPostCell(NativeFeedPostCell.self) { $0.imageGridViewForTesting?.isHidden == false })
+    #expect(after === before)
+    #expect(after.frame.height > plainHeight)
+  }
+
   @Test("Hiding verification badges while rows are on screen removes the badge from them")
   func hidingBadgesReconfiguresVisibleRows() async throws {
     let appState = try await makeAppState("nativerowbadges")
