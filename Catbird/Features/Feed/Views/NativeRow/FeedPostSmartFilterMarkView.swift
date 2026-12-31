@@ -56,8 +56,8 @@
     func place(inWidth width: CGFloat) {
       let size = intrinsicContentSize
       let isRightToLeft = effectiveUserInterfaceLayoutDirection == .rightToLeft
-      let x = isRightToLeft ? Space.sm : width - Space.sm - size.width
-      let target = CGRect(origin: CGPoint(x: x, y: Space.sm), size: size)
+      let leading = isRightToLeft ? Space.sm : width - Space.sm - size.width
+      let target = CGRect(origin: CGPoint(x: leading, y: Space.sm), size: size)
       if frame != target { frame = target }
     }
 

@@ -10,8 +10,8 @@ private let coordinatorLogger = Logger(subsystem: "blue.catbird", category: "Nat
 
 // MARK: - Native Feed Row Coordinator
 
-/// The feed controller's half of native rows: builds what a `NativeFeedPostCell` draws and does for
-/// every post of the feed, prepares rows ahead of display, and hosts the sheets and
+  /// The feed controller's half of native rows: builds what a `NativeFeedPostCell` draws and does for
+  /// every post of the feed, prepares rows ahead of display, and hosts the sheets and
 /// alerts the rows' menus present. One per feed controller.
 ///
 /// Decisions and prepared rows are computed once per post and kept while the post's content
@@ -43,7 +43,7 @@ final class NativeFeedRowCoordinator {
       case unreadable
   }
 
-  /// A feed row, with everything that does not change with the clock or the
+    /// A feed row, with everything that does not change with the clock or the
   /// width already resolved.
   /// Reference type (`final class`, immutable) so passing `Row` across `Decision`, dictionary
   /// lookups, cell dequeue, and `content(for:)` copies an 8-byte pointer instead of multi-KB
@@ -67,7 +67,7 @@ final class NativeFeedRowCoordinator {
     let handle: String
     let nameAttributedText: NSAttributedString
     let handleAttributedText: NSAttributedString
-    /// `nil` for a blank display name and when badges are hidden, as on a SwiftUI post.
+      /// `nil` for a blank display name and when badges are hidden, as on a SwiftUI post.
     let verification: VerificationBadgeKind?
     let isAutomated: Bool
     let pronouns: String?
@@ -373,8 +373,8 @@ final class NativeFeedRowCoordinator {
           }
         }
 
-      var quoteIndexedAt: Date? {
-        quote?.indexedAt
+        var quoteIndexedAt: Date? {
+          quote?.indexedAt
       }
     }
 
@@ -611,16 +611,16 @@ final class NativeFeedRowCoordinator {
     self.appState = appState
     self.sceneContext = sceneContext
     layoutStore = FeedRowLayoutStore()
-    self.translator = translator
+      self.translator = translator
     preparer = NativeFeedRowPreparer(run: prepareBatch)
     preparationSource.coordinator = self
     preparer.delegate = preparationSource
-    translator.onChange = { [weak self] postID in self?.requestReconfigure(postID: postID) }
+      translator.onChange = { [weak self] postID in self?.requestReconfigure(postID: postID) }
   }
 
   isolated deinit {
     shadowObserverTask?.cancel()
-    translator.removeAll()
+      translator.removeAll()
     postModels.values.forEach { $0.cancel() }
     if let policyObserver { NotificationCenter.default.removeObserver(policyObserver) }
   }
@@ -773,7 +773,7 @@ final class NativeFeedRowCoordinator {
   }
 
   /// Whether `postID` is already decided as `.native` for the current snapshot's signature.
-  /// Never decides on the main actor; used by collection view prefetching to skip duplicate
+    /// Never decides on the main actor; used by collection view prefetching to skip duplicate
   /// image prefetch work for rows already prefetched by `NativeFeedRowPreparation`.
   func isCachedNativeRow(forPostID postID: String) -> Bool {
       guard let signature = signatures[postID], let entry = decisions[postID],
@@ -784,7 +784,7 @@ final class NativeFeedRowCoordinator {
   }
 
   /// Returns an HLS `VideoModel` for prewarming if `postID` is already decided as a native row
-  /// containing a non-GIF HLS video embed. Never decides on the main actor.
+    /// containing a non-GIF HLS video embed. Never decides on the main actor.
   func cachedVideoModel(forPostID postID: String) -> VideoModel? {
       guard let signature = signatures[postID], let entry = decisions[postID],
           entry.signature == signature, case .native(let row) = entry.decision else {
@@ -884,14 +884,14 @@ final class NativeFeedRowCoordinator {
       }
     }
 
-  /// The native reuse pool to dequeue the item's cell from. An item keeps the pool it was first dequeued
-  /// from: every cell can draw every row, so a post whose embed, parent or moderation changes is redrawn
-  /// in the cell already on screen instead of being replaced.
-  func dequeueArchetype(forPostID postID: String) -> NativeFeedCellArchetype {
-    if let archetype = dequeuedArchetypes[postID] { return archetype }
-    let archetype = nativeRow(forPostID: postID)?.cellArchetype ?? .plain
-    dequeuedArchetypes[postID] = archetype
-    return archetype
+    /// The native reuse pool to dequeue the item's cell from. An item keeps the pool it was first dequeued
+    /// from: every cell can draw every row, so a post whose embed, parent or moderation changes is redrawn
+    /// in the cell already on screen instead of being replaced.
+    func dequeueArchetype(forPostID postID: String) -> NativeFeedCellArchetype {
+      if let archetype = dequeuedArchetypes[postID] { return archetype }
+      let archetype = nativeRow(forPostID: postID)?.cellArchetype ?? .plain
+      dequeuedArchetypes[postID] = archetype
+      return archetype
   }
 
   /// Whether any native row has a pending reconfigure request.
@@ -953,28 +953,28 @@ final class NativeFeedRowCoordinator {
           noticeHeights: notices.mapValues(\.height), settings: settings))
     let mainBar = resolvedActionBarState(
       for: row.postBox, postURIString: row.postURIString, canCopyLink: row.canCopyLink, settings: settings)
-    let timeAttr = attributedTime(
+      let timeAttr = attributedTime(
         main.time.text, in: &timeAttributedStrings, attributes: settings.timeHeaderAttributes)
       var content = NativeFeedRowContent(
-      postBox: row.postBox, postID: row.postID, hasAppliedShadow: mainBar.hasShadow,
+        postBox: row.postBox, postID: row.postID, hasAppliedShadow: mainBar.hasShadow,
         layout: layout, text: main.text, displayName: row.displayName, handle: row.handle,
         timeText: main.time.text, timeAccessibilityLabel: main.time.accessibilityLabel,
-      verification: row.verification, isAutomated: row.isAutomated,
-      actionBarState: mainBar.state,
-      metadataColor: settings.colors.metadata, actionBarCounts: row.counts, avatarURL: row.avatarURL,
-      repost: row.repost, pronouns: row.pronouns, replyIndicator: row.replyIndicator,
+        verification: row.verification, isAutomated: row.isAutomated,
+        actionBarState: mainBar.state,
+        metadataColor: settings.colors.metadata, actionBarCounts: row.counts, avatarURL: row.avatarURL,
+        repost: row.repost, pronouns: row.pronouns, replyIndicator: row.replyIndicator,
         languageLine: main.languageLine,
         embed: main.embed, cardColors: settings.colors.cardColors,
-      largerAltTextBadges: settings.largerAltTextBadges, autoplayVideos: settings.autoplayVideos,
-      isSmartFilterPending: row.signature.isSmartFilterPending,
+        largerAltTextBadges: settings.largerAltTextBadges, autoplayVideos: settings.autoplayVideos,
+        isSmartFilterPending: row.signature.isSmartFilterPending,
         parentPost: row.parentPost.flatMap { parent in
           sections[.parent].map { parentContent(parent, resolved: $0, settings: settings) }
         },
-      presentation: .init(
-        authorDID: row.authorDIDString, contentAccessibilityIdentifier: row.contentAccessibilityIdentifier,
-        avatarAccessibilityLabel: row.avatarAccessibilityLabel, nameAttributedText: row.nameAttributedText,
-        handleAttributedText: row.handleAttributedText, timeAttributedText: timeAttr,
-        avatarRequest: row.avatarRequest, avatarRequestScale: settings.displayScale))
+        presentation: .init(
+          authorDID: row.authorDIDString, contentAccessibilityIdentifier: row.contentAccessibilityIdentifier,
+          avatarAccessibilityLabel: row.avatarAccessibilityLabel, nameAttributedText: row.nameAttributedText,
+          handleAttributedText: row.handleAttributedText, timeAttributedText: timeAttr,
+          avatarRequest: row.avatarRequest, avatarRequestScale: settings.displayScale))
       content.extras = main.extras
       if row.isPinned { content.pinned = .pinned(attributes: settings.bannerAttributes) }
       content.earlier = row.earlier.enumerated().compactMap { position, item in
@@ -985,7 +985,7 @@ final class NativeFeedRowCoordinator {
         return notices[section].map { .notice($0.leaf) }
       }
       return content
-  }
+    }
 
     /// What a cell shows for a post above the row's own.
     private func parentContent(
@@ -1281,7 +1281,7 @@ final class NativeFeedRowCoordinator {
     _ preparedEmbed: Row.PreparedEmbed,
     quoteTime: NativeFeedRowPreparation.RowTime?,
     settings: Settings
-  ) -> NativeFeedRowEmbedContent? {
+    ) -> NativeFeedRowEmbedContent? {
       func resolved(_ quote: Row.PreparedQuote) -> NativeFeedRowEmbedContent.QuoteContent {
         resolvedQuote(quote, time: quoteTime, settings: settings)
       }
@@ -2006,7 +2006,8 @@ final class NativeFeedRowCoordinator {
     let mainPost = row.post
       var others = [row.parentPost].compactMap { $0 }
       for case .post(let post) in row.earlier { others.append(post) }
-      let otherPosts = Dictionary(others.map { ($0.postURIString, $0.postBox) }, uniquingKeysWith: { first, _ in first })
+      let otherPosts = Dictionary(
+        others.map { ($0.postURIString, $0.postBox) }, uniquingKeysWith: { first, _ in first })
     let postID = row.postID
     return { [weak self] uri in
         let sourcePost = otherPosts[uri]?.post ?? mainPost
@@ -2160,7 +2161,7 @@ final class NativeFeedRowCoordinator {
     }
     if policyObserver == nil {
       // `FeedModel` only re-filters the posts on a policy change. A post that stays in the feed but
-      // gains a label must show it.
+        // gains a label must show it.
       policyObserver = NotificationCenter.default.addObserver(
         forName: .moderationPolicyDidChange, object: nil, queue: .main
       ) { [weak self] notification in
@@ -2323,8 +2324,8 @@ final class NativeFeedRowCoordinator {
       counts: mainPrepared.counts, canCopyLink: mainPrepared.canCopyLink,
       avatarURL: mainPrepared.avatarURL, avatarRequest: mainPrepared.avatarRequest,
       repost: repostContent, embed: mainPrepared.embed,
-        parentPost: preparedParent, extras: mainPrepared.extras, isPinned: isPinned, earlier: earlier,
-        isCollapsed: entry.isCollapsedBySmartFilter))
+          parentPost: preparedParent, extras: mainPrepared.extras, isPinned: isPinned, earlier: earlier,
+          isCollapsed: entry.isCollapsedBySmartFilter))
   }
 
     private nonisolated static func preparePost(
@@ -2337,7 +2338,8 @@ final class NativeFeedRowCoordinator {
       let moderation = PostModerationPresentation.make(
         post: post, policy: settings.policy, surface: .contentList, listFilterExemptDID: nil)
       guard let feedPost = post.record.decoded(AppBskyFeedPost.self) else {
-        return prepareCard(.unreadable, for: post, author: PlaceholderAuthors.deleted ?? post.author, settings: settings)
+        return prepareCard(
+          .unreadable, for: post, author: PlaceholderAuthors.deleted ?? post.author, settings: settings)
       }
       if let blocked = blockedCard(for: post) {
         return prepareCard(.blocked(blocked), for: post, author: blockedAuthor(of: post), settings: settings)
@@ -2426,7 +2428,7 @@ final class NativeFeedRowCoordinator {
             comment: "Estimated reading time badge on a post — variable is the number of minutes"),
           attributes: [
             .font: settings.typography.languageLabel, .kern: settings.typography.kerning,
-            .foregroundColor: settings.colors.metadata,
+            .foregroundColor: settings.colors.metadata
           ])
       }
       extras.hasCustomEmoji = NativeFeedRowSupport.hasCustomFacet(feedPost)
@@ -2953,7 +2955,7 @@ extension NativeFeedRowCoordinator {
     func preparationIsSettled(postID: String, signature: FeedPostContentSignature) -> Bool {
         guard let coordinator else { return false }
         guard let entry = coordinator.decisions[postID], entry.signature == signature,
-        case .unreadable = entry.decision
+          case .unreadable = entry.decision
       else { return false }
       return true
     }
@@ -3174,10 +3176,10 @@ extension NativeFeedRowCoordinator {
 // MARK: - Link Presentation
 
 extension NativeFeedRowCoordinator {
-  /// How `FeedPostTextBuilder` draws links so they look as the SwiftUI post's `Text` draws them for
+    /// How `FeedPostTextBuilder` draws links so they look as the SwiftUI post's `Text` draws them for
   /// the user's `style`. `applyingPostBodyLinkAccent` colours links `accent` for the colour styles
   /// and clears their colour otherwise, and SwiftUI draws a link run without a colour of its own in
-  /// the tint: with highlighting off the SwiftUI post's links are still tinted, and with the
+    /// the tint: with highlighting off the SwiftUI post's links are still tinted, and with the
   /// underline-only style they are tinted and underlined.
   nonisolated static func linkPresentation(
     for style: PostLinkPresentationStyle, accent: UIColor, tint: UIColor
@@ -3370,7 +3372,7 @@ extension NativeFeedRowCoordinator {
           atprotoDeveloperMode: appSettings.atprotoDeveloperMode)
     }
 
-    /// The content size the SwiftUI post's environment has: the trait collection's, which
+      /// The content size the SwiftUI post's environment has: the trait collection's, which
     /// `FontManager` caps at the app's Dynamic Type limit, or the system's before the collection
     /// view has one.
     @MainActor
@@ -3380,7 +3382,7 @@ extension NativeFeedRowCoordinator {
     }
   }
 
-  /// The row's text colours, resolved from the theme as the SwiftUI post resolves them: body text in
+    /// The row's text colours, resolved from the theme as the SwiftUI post resolves them: body text in
   /// the theme's primary text colour, metadata in the theme's secondary text colour. Light and dark
   /// variants are captured, and the trait collection picks one.
   /// `@unchecked Sendable`: an immutable value; its `UIColor`s are immutable and thread-safe.
@@ -3393,13 +3395,13 @@ extension NativeFeedRowCoordinator {
     /// `applyingPostBodyLinkAccent` colours links `AccentTextColor` for the colour styles.
     let accentLink: UIColor
     /// SwiftUI's `Text` draws a link run with no colour of its own in the tint, the app's accent
-    /// colour: with highlighting off and with the underline-only style the SwiftUI post's links are
+      /// colour: with highlighting off and with the underline-only style the SwiftUI post's links are
     /// still tinted.
     let tintLink: UIColor
     /// Theme-resolved card, border, placeholder, and badge colors for native embed cards.
     let cardColors: NativeFeedRowCardColors
 
-    /// The style and colour that draw links as the SwiftUI post's `Text` does for `style`.
+      /// The style and colour that draw links as the SwiftUI post's `Text` does for `style`.
     func linkPresentation(for style: PostLinkPresentationStyle) -> (style: PostLinkPresentationStyle, color: UIColor) {
       NativeFeedRowCoordinator.linkPresentation(for: style, accent: accentLink, tint: tintLink)
     }

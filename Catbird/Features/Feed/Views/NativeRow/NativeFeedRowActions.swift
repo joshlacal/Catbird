@@ -387,7 +387,7 @@ struct NativeFeedRowReplyIndicatorContent: @unchecked Sendable {
         NSAttributedString(
           string: string,
           attributes: [
-            .font: font, .kern: typography.kerning, .foregroundColor: color, .paragraphStyle: style,
+            .font: font, .kern: typography.kerning, .foregroundColor: color, .paragraphStyle: style
           ])
       }
       let lineStyle = typography.translateLabelParagraphStyle
@@ -406,7 +406,8 @@ struct NativeFeedRowReplyIndicatorContent: @unchecked Sendable {
           for: Locale.Language(identifier: sourceLanguageCode ?? ""), locale: .current)
         let status = NSMutableAttributedString(
           attributedString: text(
-            String(localized: "Translated from \(name)") + " · ", typography.translateLabel, colors.metadata, lineStyle))
+            String(localized: "Translated from \(name)") + " · ", typography.translateLabel, colors.metadata, lineStyle
+          ))
         status.append(
           text(String(localized: "Show original"), typography.translateLabel, colors.accentLink, lineStyle))
         var line = Self(translating: self, status: status, globeColor: colors.metadata)
@@ -585,7 +586,7 @@ struct NativeFeedRowContent {
   let layout: FeedRowLayout
   let text: NSAttributedString
   /// The name the header shows. The avatar's VoiceOver name comes from `post.author`, as on
-  /// the SwiftUI row.
+    /// the SwiftUI row.
   let displayName: String
   /// "@handle".
   let handle: String
@@ -600,7 +601,7 @@ struct NativeFeedRowContent {
   let verification: VerificationBadgeKind?
   let isAutomated: Bool
   let actionBarState: FeedActionBarState
-  /// The handle, time and options glyph colour: the theme's secondary text colour, as the SwiftUI
+    /// The handle, time and options glyph colour: the theme's secondary text colour, as the SwiftUI
   /// row's header uses (`Color.adaptiveText(style: .secondary)`).
   let metadataColor: UIColor
   /// The post's counts measured ahead of display, which the action bar uses while they are still
@@ -636,8 +637,8 @@ struct NativeFeedRowContent {
   var largerAltTextBadges: Bool
   /// Follows the "Autoplay Videos" preference for native video embeds.
   var autoplayVideos: Bool
-  /// Whether the reader's Smart Filters are still looking at the post.
-  var isSmartFilterPending: Bool
+    /// Whether the reader's Smart Filters are still looking at the post.
+    var isSmartFilterPending: Bool
 
   /// Resolved content for the parent post shown above the main post in a 2-post reply context row.
   struct ParentPostContent {
@@ -826,7 +827,7 @@ struct NativeFeedRowContent {
     self.cardColors = cardColors
     self.largerAltTextBadges = largerAltTextBadges
     self.autoplayVideos = autoplayVideos
-    self.isSmartFilterPending = isSmartFilterPending
+      self.isSmartFilterPending = isSmartFilterPending
     self.parentPost = parentPost
     self.presentation = presentation
   }
@@ -882,7 +883,7 @@ struct NativeFeedRowContent {
       cardColors: cardColors,
       largerAltTextBadges: largerAltTextBadges,
       autoplayVideos: autoplayVideos,
-      isSmartFilterPending: isSmartFilterPending,
+        isSmartFilterPending: isSmartFilterPending,
       parentPost: parentPost,
       presentation: presentation)
   }

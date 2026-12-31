@@ -4,11 +4,11 @@ import Petrel
 
 // MARK: - Native Feed Row Support
 
-/// Reads a feed entry for its row: which embeds the row draws in UIKit and which it hands to the SwiftUI
-/// view the other screens use, and which language line a post shows.
-enum NativeFeedRowSupport {
-  /// What the reader's settings make of a post. The device language is passed in, never read from
-  /// `Locale.current`.
+  /// Reads a feed entry for its row: which embeds the row draws in UIKit and which it hands to the SwiftUI
+  /// view the other screens use, and which language line a post shows.
+  enum NativeFeedRowSupport {
+    /// What the reader's settings make of a post. The device language is passed in, never read from
+    /// `Locale.current`.
   struct Settings: Equatable, Sendable {
     /// Base language code of the device, computed as
     /// `Locale.current.language.baseLanguageCode?.lowercased() ?? "en"`, which is how
@@ -37,7 +37,7 @@ enum NativeFeedRowSupport {
     }
 
     static func == (lhs: Settings, rhs: Settings) -> Bool {
-      lhs.deviceLanguageCode == rhs.deviceLanguageCode
+        lhs.deviceLanguageCode == rhs.deviceLanguageCode
         && lhs.preferredContentLanguages == rhs.preferredContentLanguages
         && lhs.showLanguageIndicators == rhs.showLanguageIndicators
         && lhs.showReadingTimeEstimates == rhs.showReadingTimeEstimates
@@ -105,33 +105,33 @@ enum NativeFeedRowSupport {
 // MARK: - Classification Input
 
 extension NativeFeedRowSupport {
-  /// What a feed entry shows, as values: the decoded entry and its thread and filter state. Captured on
-  /// the main actor, where the SwiftData model is read, so the row can be built off it.
+    /// What a feed entry shows, as values: the decoded entry and its thread and filter state. Captured on
+    /// the main actor, where the SwiftData model is read, so the row can be built off it.
   struct Entry: Sendable {
     /// The decoded feed entry, boxed by reference so capturing on the main actor and moving into
     /// off-main preparation batches avoids copying the ~7.5 KB `FeedViewPost` struct.
     let itemBox: EquatableBox<AppBskyFeedDefs.FeedViewPost>?
     var item: AppBskyFeedDefs.FeedViewPost? { itemBox?.value }
-    /// The posts of a thread the feed shows as one row, top to bottom. Empty for any other entry.
-    let slice: [SlicePost]
-    /// How many posts the thread leaves out after its first one; `nil` when it shows all of `slice`.
-    let hiddenPostCount: Int?
-    let isCollapsedBySmartFilter: Bool
+      /// The posts of a thread the feed shows as one row, top to bottom. Empty for any other entry.
+      let slice: [SlicePost]
+      /// How many posts the thread leaves out after its first one; `nil` when it shows all of `slice`.
+      let hiddenPostCount: Int?
+      let isCollapsedBySmartFilter: Bool
 
-    struct SlicePost: Sendable {
-      let postBox: NativeFeedRowPostBox
-      /// The author of the post this one replies to.
-      let parentAuthor: EquatableBox<AppBskyActorDefs.ProfileViewBasic>?
-    }
+      struct SlicePost: Sendable {
+        let postBox: NativeFeedRowPostBox
+        /// The author of the post this one replies to.
+        let parentAuthor: EquatableBox<AppBskyActorDefs.ProfileViewBasic>?
+      }
 
     @MainActor
     init(_ cached: CachedFeedViewPost) {
       itemBox = try? cached.feedViewPostBox
-      isCollapsedBySmartFilter = cached.smartFilterCollapseRuleID != nil
-      let items = cached.displayedSliceItems
-      hiddenPostCount = cached.threadDisplayMode == "collapsed" ? cached.threadHiddenCount ?? 0 : nil
-      slice = items.map {
-        SlicePost(postBox: NativeFeedRowPostBox($0.post), parentAuthor: $0.parentAuthor.map { EquatableBox($0) })
+        isCollapsedBySmartFilter = cached.smartFilterCollapseRuleID != nil
+        let items = cached.displayedSliceItems
+        hiddenPostCount = cached.threadDisplayMode == "collapsed" ? cached.threadHiddenCount ?? 0 : nil
+        slice = items.map {
+          SlicePost(postBox: NativeFeedRowPostBox($0.post), parentAuthor: $0.parentAuthor.map { EquatableBox($0) })
       }
     }
   }
@@ -153,13 +153,13 @@ extension NativeFeedRowSupport {
     }
   }
 
-// MARK: - Embeds and Languages
+  // MARK: - Embeds and Languages
 
-extension NativeFeedRowSupport {
+  extension NativeFeedRowSupport {
   // MARK: - Embed Support
 
-  /// Whether the row draws `embed` itself. Any other embed (one behind a moderation gate, a card of its
-  /// own kind, a quote that is missing or moderated) is drawn by `PostEmbed`, as on the other screens.
+    /// Whether the row draws `embed` itself. Any other embed (one behind a moderation gate, a card of its
+    /// own kind, a quote that is missing or moderated) is drawn by `PostEmbed`, as on the other screens.
     static func supportsEmbed(
       _ embed: AppBskyFeedDefs.PostViewEmbedUnion,
       moderation: PostModerationPresentation,
@@ -324,8 +324,8 @@ extension NativeFeedRowSupport {
     labels?.contains { !($0.val == "bot" && $0.src == authorDID) } ?? false
   }
 
-  /// Whether the post has custom emoji (`blue.moji.richtext.facet`), a facet Petrel does not model.
-  static func hasCustomFacet(_ post: AppBskyFeedPost) -> Bool {
+    /// Whether the post has custom emoji (`blue.moji.richtext.facet`), a facet Petrel does not model.
+    static func hasCustomFacet(_ post: AppBskyFeedPost) -> Bool {
     post.facets?.contains { facet in
       facet.features.contains { feature in
         if case .unexpected = feature { return true }

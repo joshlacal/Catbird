@@ -23,7 +23,7 @@ final class FeedRowLineSpacingUITests: XCTestCase {
     let app = XCUIApplication()
     app.launchArguments = [
       "--feed-perf-fixture", "--feed-perf-content=mixed", "--feed-perf-count=40",
-      "--feed-perf-line-spacing=\(lineSpacing)", "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+      "--feed-perf-line-spacing=\(lineSpacing)", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"
     ]
     app.launch()
     defer { app.terminate() }

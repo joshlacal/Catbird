@@ -7,13 +7,13 @@ import UIKit
 @testable import Catbird
 
 /// A moderation policy change only re-filters the feed's posts (`FeedModel`); a post that stays
-/// in the feed but gains or loses a label must gain or lose its gate, in the cell it already has.
+  /// in the feed but gains or loses a label must gain or lose its gate, in the cell it already has.
 @Suite("Native feed rows follow the moderation policy", .serialized)
 @MainActor
 struct NativeFeedRowModerationPolicyTests {
   private typealias Fixtures = ModerationStateFixtures
 
-  @Test("A policy change puts a gate on a post and takes it off again, in the same cell")
+    @Test("A policy change puts a gate on a post and takes it off again, in the same cell")
   func policyChangeReclassifiesVisibleRows() async throws {
     let harness = try ModerationStateHarness()
     defer { harness.tearDown() }
@@ -29,25 +29,25 @@ struct NativeFeedRowModerationPolicyTests {
     let host = try NativeFeedRowControllerHost(appState: appState, posts: [post])
     defer { host.tearDown() }
     await host.controller.performUpdate()
-    let cell = try #require(try await host.waitForPostCell(NativeFeedPostCell.self))
-    #expect(!Self.isGated(cell))
+      let cell = try #require(try await host.waitForPostCell(NativeFeedPostCell.self))
+      #expect(!Self.isGated(cell))
 
-    // Subscribing makes the label blur the post's content.
+      // Subscribing makes the label blur the post's content.
     try await Self.serverSubscribes(to: [labeler], account: account)
-    let gated = try await host.waitForPostCell(NativeFeedPostCell.self, where: Self.isGated)
-    #expect(gated === cell)
+      let gated = try await host.waitForPostCell(NativeFeedPostCell.self, where: Self.isGated)
+      #expect(gated === cell)
 
-    // And the gate goes once the label no longer applies.
+      // And the gate goes once the label no longer applies.
     try await Self.serverSubscribes(to: [], account: account)
-    let shown = try await host.waitForPostCell(NativeFeedPostCell.self, where: { !Self.isGated($0) })
-    #expect(shown === cell)
-    #expect(cell.textViewForTesting.isHidden == false)
+      let shown = try await host.waitForPostCell(NativeFeedPostCell.self, where: { !Self.isGated($0) })
+      #expect(shown === cell)
+      #expect(cell.textViewForTesting.isHidden == false)
   }
 
   /// The feed skips the updates it is asked for while the app is in the background. A policy
   /// change landing then (a preferences read that finishes after the app left the foreground)
   /// must still reach the rows on screen when the app returns, with no further update to carry it.
-  @Test("A policy change while the app is in the background reaches the row on return")
+    @Test("A policy change while the app is in the background reaches the row on return")
   func backgroundPolicyChangeAppliesOnForeground() async throws {
     let harness = try ModerationStateHarness()
     defer { harness.tearDown() }
@@ -68,11 +68,11 @@ struct NativeFeedRowModerationPolicyTests {
     // The reconfigure the change asked for waits for the foreground.
     try await Task.sleep(for: .milliseconds(300))
     host.window.layoutIfNeeded()
-    let waiting = host.controller.collectionView.cellForItem(at: IndexPath(item: 0, section: 0))
-    #expect((waiting as? NativeFeedPostCell).map(Self.isGated) == false)
+      let waiting = host.controller.collectionView.cellForItem(at: IndexPath(item: 0, section: 0))
+      #expect((waiting as? NativeFeedPostCell).map(Self.isGated) == false)
 
     NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
-    _ = try await host.waitForPostCell(NativeFeedPostCell.self, where: Self.isGated)
+      _ = try await host.waitForPostCell(NativeFeedPostCell.self, where: Self.isGated)
   }
 
   // MARK: - Helpers
@@ -92,9 +92,9 @@ struct NativeFeedRowModerationPolicyTests {
     return try #require(CachedFeedViewPost(from: item, feedType: "timeline"))
   }
 
-  /// Whether the cell shows the bar that conceals the post, and not its words.
-  private static func isGated(_ cell: NativeFeedPostCell) -> Bool {
-    cell.leafIDsForTesting.contains { $0.slot == .gate } && cell.textViewForTesting.isHidden
+    /// Whether the cell shows the bar that conceals the post, and not its words.
+    private static func isGated(_ cell: NativeFeedPostCell) -> Bool {
+      cell.leafIDsForTesting.contains { $0.slot == .gate } && cell.textViewForTesting.isHidden
   }
 }
 #endif

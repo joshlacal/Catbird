@@ -5,9 +5,9 @@ private let decisionLogger = Logger(subsystem: "blue.catbird", category: "Native
 
 // MARK: - Native Feed Row Decision Counter
 
-/// Counts how the rows of the current feed are drawn: wholly in UIKit, or with a SwiftUI view in them
-/// (`Row.needsMeasuring`). A summary is logged at `.info` every `summaryInterval` decisions and when the
-/// feed is reset, so a device run can read the real share from the log.
+  /// Counts how the rows of the current feed are drawn: wholly in UIKit, or with a SwiftUI view in them
+  /// (`Row.needsMeasuring`). A summary is logged at `.info` every `summaryInterval` decisions and when the
+  /// feed is reset, so a device run can read the real share from the log.
 ///
 /// Every decision the coordinator makes is counted, including a post decided again after its
 /// content or the row settings changed: the counts are per decision, not per post, so a reading

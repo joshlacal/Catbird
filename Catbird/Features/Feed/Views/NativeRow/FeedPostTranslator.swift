@@ -44,7 +44,8 @@
       var phase: Phase
     }
 
-    typealias Translate = @MainActor (_ text: String, _ source: Locale.Language, _ target: Locale.Language) async throws -> String
+    typealias Translate =
+      @MainActor (_ text: String, _ source: Locale.Language, _ target: Locale.Language) async throws -> String
 
     /// The translations that wait for a session.
     private(set) var sessionRequests: [SessionRequest] = []
@@ -218,13 +219,15 @@
     static func message(for error: any Error) -> String {
       if isNotInstalled(error) {
         return String(
-          localized: "On‑device translation languages aren’t installed. When prompted, allow the download and try again.",
+          localized:
+            "On‑device translation languages aren’t installed. When prompted, allow the download and try again.",
           comment: "Error shown when on-device translation language models need to be downloaded")
       }
       let description = "\(error.localizedDescription) \((error as NSError).localizedFailureReason ?? "")"
       if description.localizedCaseInsensitiveContains("models not available") {
         return String(
-          localized: "On‑device translation languages aren’t installed. Approve the download when prompted, then retry.",
+          localized:
+            "On‑device translation languages aren’t installed. Approve the download when prompted, then retry.",
           comment: "Error shown when offline translation models are missing")
       }
       if description.contains("network") || description.contains("internet") {

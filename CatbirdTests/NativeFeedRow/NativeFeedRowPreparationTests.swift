@@ -99,9 +99,9 @@ struct NativeFeedRowPreparationTests {
       try FeedRowTestPosts.cachedPost(
         text: "Native video", embed: FeedRowTestPosts.videoEmbed(), postKey: "nativevideo"),
       try FeedRowTestPosts.cachedPost(
-        text: "Native Tenor GIF",
+          text: "Native Tenor GIF",
         embed: FeedRowTestPosts.externalEmbed(uri: "https://media.tenor.com/abc/cat.gif"),
-        postKey: "nativegif"),
+          postKey: "nativegif")
     ]
   }
 
@@ -133,8 +133,8 @@ struct NativeFeedRowPreparationTests {
     let prepared = try #require(fixture.coordinator.decision(forPostID: post.id))
     let built = try #require(fixture.reference.decision(forPostID: post.id))
     switch (prepared, built) {
-    case (.unreadable, .unreadable):
-      break
+      case (.unreadable, .unreadable):
+        break
     case (.native(let preparedRow), .native(let builtRow)):
       try expectSameNativeRow(preparedRow, builtRow, post: post, in: fixture)
     default:
@@ -585,8 +585,8 @@ struct NativeFeedRowPreparationTests {
 
     let counter = fixture.coordinator.decisionCounter
     #expect(counter.total == 5)
-    #expect(counter.counts == [.native: 3, .withSwiftUIView: 2])
-    #expect(counter.summary == "native=3 withSwiftUIView=2")
+      #expect(counter.counts == [.native: 3, .withSwiftUIView: 2])
+      #expect(counter.summary == "native=3 withSwiftUIView=2")
 
     fixture.coordinator.feedDidReset()
     #expect(counter.total == 0)

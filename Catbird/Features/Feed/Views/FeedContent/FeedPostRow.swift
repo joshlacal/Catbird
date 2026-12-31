@@ -59,11 +59,11 @@ struct FeedPostRow: View, Identifiable {
     var body: some View {
         VStack(spacing: 0) {
             if viewModel.post.smartFilterCollapseRuleID != nil && !isSmartFilterRevealed {
-                SmartFilterCollapsedNotice {
-                    withoutRevealAnimation {
-                        isSmartFilterRevealed = true
+        SmartFilterCollapsedNotice {
+          withoutRevealAnimation {
+            isSmartFilterRevealed = true
                     }
-                    effectiveInvalidateHeight?()
+          effectiveInvalidateHeight?()
                 }
                 .padding()
             } else {

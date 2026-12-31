@@ -7,7 +7,7 @@ import UIKit
 // MARK: - Native Feed Row Preparation
 
 /// The work `NativeFeedRowPreparer` moves off the main actor for rows that are about to scroll
-/// in: each post's decision (its header strings, attributed text and counts), its
+  /// in: each post's decision (its header strings, attributed text and counts), its
 /// layout at the width cells have, and its relative time strings.
 ///
 /// Every function here is a pure function of its inputs, the same functions the main-actor path
@@ -23,7 +23,7 @@ enum NativeFeedRowPreparation {
 
   /// One post to prepare, captured on the main actor.
   enum Entry: Sendable {
-    /// A post with no decision yet for its content, with what the decision is made from.
+      /// A post with no decision yet for its content, with what the decision is made from.
     case classify(postID: String, signature: FeedPostContentSignature, source: NativeFeedRowSupport.Entry)
     /// A post the main actor already decided for this content: only its layout and time strings
     /// are prepared.
@@ -77,8 +77,8 @@ enum NativeFeedRowPreparation {
     let postID: String
     let signature: FeedPostContentSignature
     let decision: NativeFeedRowCoordinator.Decision
-    /// The row's layout, with the key it is stored under; `nil` for an entry that cannot be read and for a
-    /// row with a SwiftUI view, whose height only the main actor can measure.
+      /// The row's layout, with the key it is stored under; `nil` for an entry that cannot be read and for a
+      /// row with a SwiftUI view, whose height only the main actor can measure.
     let layout: FeedRowLayoutStore.Prepared?
     /// The native row's time strings, from the same instant as the layout's time text.
     let time: RowTime?

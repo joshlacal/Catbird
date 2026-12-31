@@ -77,7 +77,7 @@ struct NativeFeedRowControllerTests {
     #expect(owner.contentScrollView(for: .bottom) === replacement)
   }
 
-  @Test("A horizontal size class change moves visible native rows into the regular-width lane at once")
+    @Test("A horizontal size class change moves visible native rows into the regular-width lane at once")
   func sizeClassChangeRelaysOutVisibleRows() async throws {
     let appState = try await makeAppState("nativerowsizeclass")
     defer { appState.cleanup() }
@@ -142,49 +142,49 @@ struct NativeFeedRowControllerTests {
     controller.configureNativeCellForTesting(cell, row: row)
     #expect(cell.textViewForTesting.attributedText == nil)
     #expect(cell.postURI == nil)
-  }
+    }
 
-  @Test("A post keeps its cell and its height when its Smart Filter answer arrives")
-  func smartFilterAnswerKeepsTheRow() async throws {
-    let appState = try await makeAppState("nativerowpending")
-    defer { appState.cleanup() }
-    let post = try FeedRowTestPosts.cachedPost(postKey: "pending")
-    post.isSmartFilterPending = true
-    let host = try NativeFeedRowControllerHost(appState: appState, posts: [post])
-    defer { host.tearDown() }
-    await host.controller.performUpdate()
-    let pending = try #require(try await host.waitForPostCell(NativeFeedPostCell.self))
-    let mark = try #require(pending.smartFilterMarkForTesting)
-    #expect(!mark.isHidden)
-    let frame = pending.frame
+    @Test("A post keeps its cell and its height when its Smart Filter answer arrives")
+    func smartFilterAnswerKeepsTheRow() async throws {
+      let appState = try await makeAppState("nativerowpending")
+      defer { appState.cleanup() }
+      let post = try FeedRowTestPosts.cachedPost(postKey: "pending")
+      post.isSmartFilterPending = true
+      let host = try NativeFeedRowControllerHost(appState: appState, posts: [post])
+      defer { host.tearDown() }
+      await host.controller.performUpdate()
+      let pending = try #require(try await host.waitForPostCell(NativeFeedPostCell.self))
+      let mark = try #require(pending.smartFilterMarkForTesting)
+      #expect(!mark.isHidden)
+      let frame = pending.frame
 
-    post.isSmartFilterPending = false
-    await host.controller.performUpdate()
-    let settled = try #require(
-      try await host.waitForPostCell(NativeFeedPostCell.self) { $0.smartFilterMarkForTesting?.isHidden != false })
-    #expect(settled === pending)
-    #expect(settled.frame == frame)
-  }
+      post.isSmartFilterPending = false
+      await host.controller.performUpdate()
+      let settled = try #require(
+        try await host.waitForPostCell(NativeFeedPostCell.self) { $0.smartFilterMarkForTesting?.isHidden != false })
+      #expect(settled === pending)
+      #expect(settled.frame == frame)
+    }
 
-  @Test("A native post that changes shape is redrawn in the cell already on screen")
-  func shapeChangeKeepsTheCell() async throws {
-    let appState = try await makeAppState("nativerowshape")
-    defer { appState.cleanup() }
-    let plain = try FeedRowTestPosts.cachedPost(postKey: "shape")
-    let host = try NativeFeedRowControllerHost(appState: appState, posts: [plain])
-    defer { host.tearDown() }
-    await host.controller.performUpdate()
-    let before = try #require(try await host.waitForPostCell(NativeFeedPostCell.self))
-    let plainHeight = before.frame.height
+    @Test("A native post that changes shape is redrawn in the cell already on screen")
+    func shapeChangeKeepsTheCell() async throws {
+      let appState = try await makeAppState("nativerowshape")
+      defer { appState.cleanup() }
+      let plain = try FeedRowTestPosts.cachedPost(postKey: "shape")
+      let host = try NativeFeedRowControllerHost(appState: appState, posts: [plain])
+      defer { host.tearDown() }
+      await host.controller.performUpdate()
+      let before = try #require(try await host.waitForPostCell(NativeFeedPostCell.self))
+      let plainHeight = before.frame.height
 
-    let withImage = try FeedRowTestPosts.cachedPost(embed: FeedRowTestPosts.imagesEmbed(count: 1), postKey: "shape")
-    try #require(withImage.id == plain.id)
-    host.feedModel.posts = [withImage]
-    await host.controller.performUpdate()
-    let after = try #require(
-      try await host.waitForPostCell(NativeFeedPostCell.self) { $0.imageGridViewForTesting?.isHidden == false })
-    #expect(after === before)
-    #expect(after.frame.height > plainHeight)
+      let withImage = try FeedRowTestPosts.cachedPost(embed: FeedRowTestPosts.imagesEmbed(count: 1), postKey: "shape")
+      try #require(withImage.id == plain.id)
+      host.feedModel.posts = [withImage]
+      await host.controller.performUpdate()
+      let after = try #require(
+        try await host.waitForPostCell(NativeFeedPostCell.self) { $0.imageGridViewForTesting?.isHidden == false })
+      #expect(after === before)
+      #expect(after.frame.height > plainHeight)
   }
 
   @Test("Hiding verification badges while rows are on screen removes the badge from them")
@@ -206,15 +206,15 @@ struct NativeFeedRowControllerTests {
     #expect(hidden != nil)
   }
 
-  @Test("Landscape horizontal safe-area insets settle without a reconfigure loop and align every row")
+    @Test("Landscape horizontal safe-area insets settle without a reconfigure loop and align every row")
   func landscapeSafeAreaInsetsSettleWithoutHorizontalLoop() async throws {
     let appState = try await makeAppState("nativerowlandscape")
     defer { appState.cleanup() }
     let first = try FeedRowTestPosts.cachedPost(text: "First landscape post", withImageEmbed: true, postKey: "land-1")
     let second = try FeedRowTestPosts.cachedPost(text: "Second landscape post", withImageEmbed: true, postKey: "land-2")
-    let third = try FeedRowTestPosts.cachedPost(
-      text: "Third landscape post", authorBlockedViewer: true, postKey: "land-3")
-    let host = try NativeFeedRowControllerHost(appState: appState, posts: [first, second, third], width: 932)
+      let third = try FeedRowTestPosts.cachedPost(
+        text: "Third landscape post", authorBlockedViewer: true, postKey: "land-3")
+      let host = try NativeFeedRowControllerHost(appState: appState, posts: [first, second, third], width: 932)
     defer { host.tearDown() }
     host.controller.traitOverrides.horizontalSizeClass = .regular
     host.controller.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 59, bottom: 0, right: 59)
@@ -250,15 +250,15 @@ struct NativeFeedRowControllerTests {
     let finalAvatar0ScreenX = finalCell0.avatarViewForTesting.convert(finalCell0.avatarViewForTesting.bounds, to: host.window).minX
     let finalAvatar1ScreenX = finalCell1?.avatarViewForTesting.convert(finalCell1!.avatarViewForTesting.bounds, to: host.window).minX
 
-    // Scroll to a row with a SwiftUI view and verify its contentView frame matches the others'.
+      // Scroll to a row with a SwiftUI view and verify its contentView frame matches the others'.
     host.controller.collectionView.scrollToItem(at: IndexPath(item: 2, section: 0), at: .top, animated: false)
     host.window.layoutIfNeeded()
     host.controller.collectionView.layoutIfNeeded()
-    let lastCell = try #require(
-      host.controller.collectionView.cellForItem(at: IndexPath(item: 2, section: 0)) as? NativeFeedPostCell
+      let lastCell = try #require(
+        host.controller.collectionView.cellForItem(at: IndexPath(item: 2, section: 0)) as? NativeFeedPostCell
     )
-    #expect(abs(lastCell.contentView.frame.minX - finalCell0.contentView.frame.minX) < 1.0)
-    #expect(abs(lastCell.contentView.frame.width - finalCell0.contentView.frame.width) < 1.0)
+      #expect(abs(lastCell.contentView.frame.minX - finalCell0.contentView.frame.minX) < 1.0)
+      #expect(abs(lastCell.contentView.frame.width - finalCell0.contentView.frame.width) < 1.0)
 
     let diag = try #require(host.controller.updateDiagnostics)
     #expect(!host.controller.nativeRowsForTesting.hasPendingReconfigure)

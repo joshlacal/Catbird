@@ -6,25 +6,25 @@ import Testing
 
 // MARK: - Native Feed Row Support Tests
 
-/// Which embeds the row draws in UIKit and which it leaves to `PostEmbed`, and which language line a post
-/// shows. An embed with something the row cannot draw must never count as one it can.
+  /// Which embeds the row draws in UIKit and which it leaves to `PostEmbed`, and which language line a post
+  /// shows. An embed with something the row cannot draw must never count as one it can.
 @MainActor
 @Suite("Native feed row support")
 struct NativeFeedRowSupportTests {
   private typealias F = RenderingFixtures
 
   private let settings = NativeFeedRowSupport.Settings(
-    deviceLanguageCode: "en", preferredContentLanguages: ["en"],
+      deviceLanguageCode: "en", preferredContentLanguages: ["en"],
     showLanguageIndicators: false, showReadingTimeEstimates: false)
 
-  private enum Drawing { case uikit, swiftUI }
+    private enum Drawing { case uikit, swiftUI }
 
-  /// How the row draws the post's embed.
-  private func drawing(
-    of post: CachedFeedViewPost, moderation: PostModerationPresentation = .empty
-  ) throws -> Drawing {
-    let embed = try #require(try post.feedViewPost.post.embed)
-    return NativeFeedRowSupport.supportsEmbed(embed, moderation: moderation, policy: nil) ? .uikit : .swiftUI
+    /// How the row draws the post's embed.
+    private func drawing(
+      of post: CachedFeedViewPost, moderation: PostModerationPresentation = .empty
+    ) throws -> Drawing {
+      let embed = try #require(try post.feedViewPost.post.embed)
+      return NativeFeedRowSupport.supportsEmbed(embed, moderation: moderation, policy: nil) ? .uikit : .swiftUI
   }
 
   /// The presentation the row derives for a post carrying `labels`, from a real policy.
@@ -35,111 +35,111 @@ struct NativeFeedRowSupportTests {
     PostModerationPresentation.make(post: try F.post(author: author, labels: labels), policy: policy)
   }
 
-  // MARK: - Embeds
+    // MARK: - Embeds
 
-  @Test("Standard 1–4 image embeds are drawn in UIKit")
+    @Test("Standard 1–4 image embeds are drawn in UIKit")
   func imageEmbedsAreNative() throws {
     for count in 1...4 {
       let post = try FeedRowTestPosts.cachedPost(
         text: "look", langs: ["en"], embed: FeedRowTestPosts.imagesEmbed(count: count))
-      #expect(try drawing(of: post) == .uikit)
+        #expect(try drawing(of: post) == .uikit)
     }
   }
 
-  @Test("Moderated/blurred image embeds are left to SwiftUI")
+    @Test("Moderated/blurred image embeds are left to SwiftUI")
   func blurredImageEmbedHosts() throws {
     let moderation = try presentation(labels: [try F.label("porn")], policy: F.policy(labels: ["porn": "warn"]))
     #expect(moderation.concealsMedia)
     let post = try FeedRowTestPosts.cachedPost(text: "look", langs: ["en"], withImageEmbed: true)
-    #expect(try drawing(of: post, moderation: moderation) == .swiftUI)
+      #expect(try drawing(of: post, moderation: moderation) == .swiftUI)
   }
 
-  @Test("Unmoderated video embeds are drawn in UIKit; moderated ones are not")
+    @Test("Unmoderated video embeds are drawn in UIKit; moderated ones are not")
   func videoEmbedSupport() throws {
     let post = try FeedRowTestPosts.cachedPost(
       text: "watch", langs: ["en"], embed: FeedRowTestPosts.videoEmbed())
-    #expect(try drawing(of: post) == .uikit)
+      #expect(try drawing(of: post) == .uikit)
 
     let moderation = try presentation(labels: [try F.label("porn")], policy: F.policy(labels: ["porn": "warn"]))
     #expect(moderation.concealsMedia)
-    #expect(try drawing(of: post, moderation: moderation) == .swiftUI)
+      #expect(try drawing(of: post, moderation: moderation) == .swiftUI)
   }
 
-  @Test("Unmoderated gallery embeds (grid and carousel) are drawn in UIKit; moderated ones are not")
+    @Test("Unmoderated gallery embeds (grid and carousel) are drawn in UIKit; moderated ones are not")
   func galleryEmbedSupport() throws {
     let smallGallery = try FeedRowTestPosts.cachedPost(
       text: "small gallery", langs: ["en"], embed: FeedRowTestPosts.galleryEmbed(count: 3))
-    #expect(try drawing(of: smallGallery) == .uikit)
+      #expect(try drawing(of: smallGallery) == .uikit)
 
     let carouselGallery = try FeedRowTestPosts.cachedPost(
       text: "big gallery", langs: ["en"], embed: FeedRowTestPosts.galleryEmbed(count: 9))
-    #expect(try drawing(of: carouselGallery) == .uikit)
+      #expect(try drawing(of: carouselGallery) == .uikit)
 
     let moderation = try presentation(labels: [try F.label("porn")], policy: F.policy(labels: ["porn": "warn"]))
-    #expect(try drawing(of: carouselGallery, moderation: moderation) == .swiftUI)
+      #expect(try drawing(of: carouselGallery, moderation: moderation) == .swiftUI)
   }
 
-  @Test("Standard web external link cards are drawn in UIKit")
+    @Test("Standard web external link cards are drawn in UIKit")
   func standardExternalLinkIsNative() throws {
     let post = try FeedRowTestPosts.cachedPost(
       text: "read this", langs: ["en"], embed: FeedRowTestPosts.externalEmbed())
-    #expect(try drawing(of: post) == .uikit)
+      #expect(try drawing(of: post) == .uikit)
     let noThumb = try FeedRowTestPosts.cachedPost(
       text: "read this", langs: ["en"], embed: FeedRowTestPosts.externalEmbed(thumb: nil))
-    #expect(try drawing(of: noThumb) == .uikit)
+      #expect(try drawing(of: noThumb) == .uikit)
   }
 
-  @Test("Web Tile external links are left to SwiftUI")
+    @Test("Web Tile external links are left to SwiftUI")
   func webTileExternalHosts() throws {
     let tilePost = try FeedRowTestPosts.cachedPost(
       text: "play this tile", langs: ["en"],
       embed: FeedRowTestPosts.externalEmbed(uri: "https://appmosphe.re/did:plc:z72i7hdynmk6r22z27h6tvur/3lbx2x2x2x2"))
-    #expect(try drawing(of: tilePost) == .swiftUI)
+      #expect(try drawing(of: tilePost) == .swiftUI)
   }
 
-  @Test("System-labeled external links are left to SwiftUI")
+    @Test("System-labeled external links are left to SwiftUI")
   func labeledExternalEmbedHosts() throws {
     let warn = try F.label("!warn")
     let post = try FeedRowTestPosts.cachedPost(
       text: "warned link", langs: ["en"], embed: FeedRowTestPosts.externalEmbed(labels: [warn]))
-    #expect(try drawing(of: post) == .swiftUI)
+      #expect(try drawing(of: post) == .swiftUI)
   }
 
-  @Test("Standard quote posts (with 0, image, video, web link, or nested recordWithMedia) and recordWithMedia are drawn in UIKit")
+    @Test("Quotes, with or without media of their own or next to them, are drawn in UIKit")
   func quoteAndRecordWithMediaAreNative() throws {
     let plainQuote = try FeedRowTestPosts.cachedPost(
       text: "quoting", langs: ["en"], embed: try FeedRowTestPosts.quoteEmbed())
-    #expect(try drawing(of: plainQuote) == .uikit)
+      #expect(try drawing(of: plainQuote) == .uikit)
 
     let imageQuote = try FeedRowTestPosts.cachedPost(
       text: "quoting photo", langs: ["en"], embed: try FeedRowTestPosts.quoteEmbed(withImage: true))
-    #expect(try drawing(of: imageQuote) == .uikit)
+      #expect(try drawing(of: imageQuote) == .uikit)
 
     let externalQuote = try FeedRowTestPosts.cachedPost(
       text: "quoting link", langs: ["en"], embed: try FeedRowTestPosts.quoteEmbed(withExternal: true))
-    #expect(try drawing(of: externalQuote) == .uikit)
+      #expect(try drawing(of: externalQuote) == .uikit)
 
     let videoQuote = try FeedRowTestPosts.cachedPost(
       text: "quoting video", langs: ["en"], embed: try FeedRowTestPosts.quoteEmbed(withVideo: true))
-    #expect(try drawing(of: videoQuote) == .uikit)
+      #expect(try drawing(of: videoQuote) == .uikit)
 
     let rwm = try FeedRowTestPosts.cachedPost(
       text: "media + quote", langs: ["en"], embed: try FeedRowTestPosts.recordWithMediaEmbed(imageCount: 2))
-    #expect(try drawing(of: rwm) == .uikit)
+      #expect(try drawing(of: rwm) == .uikit)
   }
 
-  @Test("Muted, blocked, or non-post quotes are left to SwiftUI")
+    @Test("Muted, blocked, or non-post quotes are left to SwiftUI")
   func unsupportedQuotesHost() throws {
     let muted = try FeedRowTestPosts.cachedPost(
       text: "muted", langs: ["en"], embed: try FeedRowTestPosts.quoteEmbed(mutedAuthor: true))
-    #expect(try drawing(of: muted) == .swiftUI)
+      #expect(try drawing(of: muted) == .swiftUI)
 
     let notFound = AppBskyFeedDefs.PostViewEmbedUnion.appBskyEmbedRecordView(
       AppBskyEmbedRecord.View(record: .appBskyEmbedRecordViewNotFound(
         AppBskyEmbedRecord.ViewNotFound(
           uri: try ATProtocolURI(uriString: "at://did:plc:gone/app.bsky.feed.post/1"), notFound: true))))
     let notFoundPost = try FeedRowTestPosts.cachedPost(text: "gone", langs: ["en"], embed: notFound)
-    #expect(try drawing(of: notFoundPost) == .swiftUI)
+      #expect(try drawing(of: notFoundPost) == .swiftUI)
 
     let blocked = AppBskyFeedDefs.PostViewEmbedUnion.appBskyEmbedRecordView(
       AppBskyEmbedRecord.View(record: .appBskyEmbedRecordViewBlocked(
@@ -148,7 +148,7 @@ struct NativeFeedRowSupportTests {
           blocked: true,
           author: AppBskyFeedDefs.BlockedAuthor(did: try DID(didString: "did:plc:blk"), viewer: nil)))))
     let blockedPost = try FeedRowTestPosts.cachedPost(text: "blk", langs: ["en"], embed: blocked)
-    #expect(try drawing(of: blockedPost) == .swiftUI)
+      #expect(try drawing(of: blockedPost) == .swiftUI)
   }
 
   // MARK: - Language
@@ -204,7 +204,7 @@ struct NativeFeedRowSupportTests {
     @Test("Text too short to judge shows its declared language natively")
     func languageIndicatorIsNative() throws {
     let indicators = NativeFeedRowSupport.Settings(
-      deviceLanguageCode: "en", preferredContentLanguages: ["en"],
+        deviceLanguageCode: "en", preferredContentLanguages: ["en"],
       showLanguageIndicators: true, showReadingTimeEstimates: false)
       let post = try FeedRowTestPosts.cachedPost(text: "ok", langs: ["fr"])
       #expect(try languageLine(post, settings: indicators) == .label(declaredIndex: 0))
@@ -235,7 +235,7 @@ struct NativeFeedRowSupportTests {
   @Test("A language the account reads shows no indicator")
   func preferredLanguageShowsNoIndicator() throws {
     let indicators = NativeFeedRowSupport.Settings(
-      deviceLanguageCode: "en", preferredContentLanguages: ["fr"],
+        deviceLanguageCode: "en", preferredContentLanguages: ["fr"],
       showLanguageIndicators: true, showReadingTimeEstimates: false)
       let post = try FeedRowTestPosts.cachedPost(text: "ok", langs: ["fr"])
       #expect(try languageLine(post, settings: indicators) == nil)

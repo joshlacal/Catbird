@@ -18,7 +18,7 @@ struct ModerationFixtureViewportProbe: UIViewRepresentable {
     private var nextSequence = 0
     private var previousGeometry = Data()
     private var cellTokens: [ObjectIdentifier: Int] = [:]
-    private weak var observedCell: NativeFeedPostCell?
+      private weak var observedCell: NativeFeedPostCell?
     private let started = CACurrentMediaTime()
 
     init(targetPostID: String) {
@@ -84,12 +84,12 @@ struct ModerationFixtureViewportProbe: UIViewRepresentable {
 
     private func record(_ event: String) {
       guard let window, let collection = collection(in: window) else { return }
-      for visible in collection.visibleCells.compactMap({ $0 as? NativeFeedPostCell })
-      where visible.rowID != targetPostID && visible.accessibilityIdentifier == "moderation.fixture.outerCell" {
+        for visible in collection.visibleCells.compactMap({ $0 as? NativeFeedPostCell })
+        where visible.rowID != targetPostID && visible.accessibilityIdentifier == "moderation.fixture.outerCell" {
         visible.accessibilityIdentifier = nil
       }
-      let cell = collection.visibleCells.compactMap { $0 as? NativeFeedPostCell }
-        .first { $0.rowID == targetPostID }
+        let cell = collection.visibleCells.compactMap { $0 as? NativeFeedPostCell }
+          .first { $0.rowID == targetPostID }
       let inset = collection.adjustedContentInset
       let minimum = -inset.top
       let maximum = max(minimum, collection.contentSize.height - collection.bounds.height + inset.bottom)

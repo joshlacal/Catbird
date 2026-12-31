@@ -599,10 +599,10 @@ enum FeedRowLayoutEngine {
         languageLineFrame: mainSection.languageLineFrame,
       embedLayout: mainSection.embedLayout,
       actionBarFrame: mainSection.actionBarFrame,
-      dividerFrame: dividerFrame,
-      extraFrames: mainSection.extraFrames,
-      pinnedBannerFrame: pinnedBannerFrame,
-      earlierLayouts: earlierLayouts)
+        dividerFrame: dividerFrame,
+        extraFrames: mainSection.extraFrames,
+        pinnedBannerFrame: pinnedBannerFrame,
+        earlierLayouts: earlierLayouts)
   }
 
     /// The line from under a post's avatar to the next post. Mirrors
@@ -727,7 +727,7 @@ enum FeedRowLayoutEngine {
         extraFrames.readingTime = frame
         headerRight = frame.minX
       }
-    let available = max(0, headerRight - m.headerSpacing - headerX - timeWidth - timeGap)
+      let available = max(0, headerRight - m.headerSpacing - headerX - timeWidth - timeGap)
     let badgeSide = verificationSymbol == nil ? 0 : ceil(t.metadata.pointSize * 0.85)
     let badgeSpace = badgeSide > 0 ? badgeSide + 4 : 0
     let automationSide = isAutomated ? ceil(t.automationBadgeSide) : 0
@@ -814,7 +814,7 @@ enum FeedRowLayoutEngine {
       }
     if hasReplyIndicator {
       let indicatorH = pixelCeil(t.replyLineHeight, scale: scale)
-      let indicatorY = headerBottom + m.replyIndicatorTop
+        let indicatorY = headerBottom + m.replyIndicatorTop
       let indicatorW = max(0, contentWidth - m.replyIndicatorLeading - m.headerHorizontal)
       let frame = CGRect(
         x: contentX + m.replyIndicatorLeading,
@@ -825,7 +825,7 @@ enum FeedRowLayoutEngine {
       afterHeaderY = frame.maxY
     } else {
       replyIndicatorFrame = nil
-      afterHeaderY = headerBottom
+        afterHeaderY = headerBottom
     }
 
       var bodyTop = afterHeaderY
@@ -891,22 +891,23 @@ enum FeedRowLayoutEngine {
         width: containerWidth,
       height: snappedSectionHeight)
 
-    return (FeedRowPostSectionLayout(
-      postContainerFrame: postContainerFrame,
-      avatarFrame: avatarFrame,
-      nameFrame: nameFrame,
-      badgeFrame: badgeFrame,
-      automationBadgeFrame: automationBadgeFrame,
-      pronounsFrame: pronounsFrame,
-      handleFrame: handleFrame,
-      timeFrame: timeFrame,
-      optionsButtonFrame: optionsFrame,
-      replyIndicatorFrame: replyIndicatorFrame,
-      textFrame: textFrame,
-          languageLineFrame: languageLineFrame,
-      embedLayout: embedLayout,
-          actionBarFrame: actionBarFrame,
-          extraFrames: extraFrames), sectionBottom)
+      let section = FeedRowPostSectionLayout(
+        postContainerFrame: postContainerFrame,
+        avatarFrame: avatarFrame,
+        nameFrame: nameFrame,
+        badgeFrame: badgeFrame,
+        automationBadgeFrame: automationBadgeFrame,
+        pronounsFrame: pronounsFrame,
+        handleFrame: handleFrame,
+        timeFrame: timeFrame,
+        optionsButtonFrame: optionsFrame,
+        replyIndicatorFrame: replyIndicatorFrame,
+        textFrame: textFrame,
+        languageLineFrame: languageLineFrame,
+        embedLayout: embedLayout,
+        actionBarFrame: actionBarFrame,
+        extraFrames: extraFrames)
+      return (section, sectionBottom)
     }
 
     /// A section whose post, or everything beside its avatar, gave way to a SwiftUI view.
@@ -960,7 +961,8 @@ enum FeedRowLayoutEngine {
         let textWidth = max(0, width - padding * 2)
         let size = error.boundingRect(
           with: CGSize(width: textWidth, height: .greatestFiniteMagnitude),
-          options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).size
+          options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil
+        ).size
         let frame = CGRect(
           x: 0, y: y + m.translationSpacing, width: min(width, pixelCeil(size.width, scale: scale) + padding * 2),
           height: pixelCeil(textHeight(error, width: textWidth), scale: scale) + padding * 2)

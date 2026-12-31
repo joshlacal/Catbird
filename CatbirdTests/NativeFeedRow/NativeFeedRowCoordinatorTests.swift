@@ -88,23 +88,23 @@ struct NativeFeedRowCoordinatorTests {
     #expect(content.layout.badgeFrame == nil)
   }
 
-  @Test("A row keeps the cell pool it was first dequeued from when its content takes another shape")
-  func shapeChangeKeepsThePool() async throws {
+    @Test("A row keeps the cell pool it was first dequeued from when its content takes another shape")
+    func shapeChangeKeepsThePool() async throws {
     let fixture = try await Fixture()
-    defer { fixture.tearDown() }
-    fixture.show([try FeedRowTestPosts.cachedPost()])
-    let id = try FeedRowTestPosts.cachedPost().id
-    #expect(fixture.coordinator.dequeueArchetype(forPostID: id) == .plain)
+      defer { fixture.tearDown() }
+      fixture.show([try FeedRowTestPosts.cachedPost()])
+      let id = try FeedRowTestPosts.cachedPost().id
+      #expect(fixture.coordinator.dequeueArchetype(forPostID: id) == .plain)
 
-    let withImage = try FeedRowTestPosts.cachedPost(withImageEmbed: true)
-    #expect(withImage.id == id)
-    fixture.show([withImage])
-    #expect(fixture.coordinator.nativeRow(forPostID: id)?.cellArchetype == .images)
-    #expect(fixture.coordinator.dequeueArchetype(forPostID: id) == .plain)
+      let withImage = try FeedRowTestPosts.cachedPost(withImageEmbed: true)
+      #expect(withImage.id == id)
+      fixture.show([withImage])
+      #expect(fixture.coordinator.nativeRow(forPostID: id)?.cellArchetype == .images)
+      #expect(fixture.coordinator.dequeueArchetype(forPostID: id) == .plain)
 
-    fixture.show([])
-    fixture.show([withImage])
-    #expect(fixture.coordinator.dequeueArchetype(forPostID: id) == .images, "a row that left starts over")
+      fixture.show([])
+      fixture.show([withImage])
+      #expect(fixture.coordinator.dequeueArchetype(forPostID: id) == .images, "a row that left starts over")
   }
 
   @Test("Links are drawn as the hosted row's Text draws them for each link style", arguments: [
