@@ -510,7 +510,7 @@ struct AccountSwitcherView: View {
   }
 
   private func accountRowContent(for account: AccountViewModel) -> some View {
-    HStack(spacing: 12) {
+    HStack(spacing: Space.md) {
       // Avatar
       ProfileAvatarView(
         url: account.avatar,
@@ -521,7 +521,7 @@ struct AccountSwitcherView: View {
       .frame(width: 36, height: 36)
 
       // Account info
-      VStack(alignment: .leading, spacing: 2) {
+      VStack(alignment: .leading, spacing: Space.hairline) {
         if let displayName = account.displayName, !displayName.isEmpty {
           Text(displayName)
             .appFont(AppTextRole.headline)
@@ -543,13 +543,13 @@ struct AccountSwitcherView: View {
       if account.isActive {
         Text("Active")
           .appFont(AppTextRole.caption)
-          .padding(6)
-          .background(.tint.opacity(0.1))
-          .foregroundStyle(.tint)
-          .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+          .foregroundStyle(theme.accentText)
+          .padding(.horizontal, Space.sm)
+          .padding(.vertical, Space.xs)
+          .catbirdCard(.notice(.accent), radius: .sm)
       }
     }
-    .padding(.vertical, 4)
+    .padding(.vertical, Space.xs)
     .contentShape(Rectangle())
   }
 

@@ -36,7 +36,7 @@
         let context = PostOptionsMenuContext(
           postState: PostState(postBox: EquatableBox(anchor), currentUserDid: state.userDID),
           contextMenuViewModel: menu, viewModel: PostViewModel(post: anchor, appState: state),
-          appState: state, feedInteractionTarget: nil, visibilityContext: .public)
+          appState: state, feedPreference: nil, visibilityContext: .public)
         let titles = PostOptionsMenuBuilder.elements(post: anchor, context: context)
           .compactMap { $0 as? UIMenu }
           .flatMap { $0.children.map(\.title) }

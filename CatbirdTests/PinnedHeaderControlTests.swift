@@ -41,7 +41,7 @@
       }
     }
 
-    @Test("Rows passing behind a pinned control don't show through it", arguments: Control.allCases)
+    @Test("The default canvas shields pinned controls from scrolling rows", arguments: Control.allCases)
     func rowsDoNotShowThrough(_ control: Control) async throws {
       guard #available(iOS 26.0, *) else { return }
       let overWhite = try await Self.pinnedColors(of: control, overRows: .white)
@@ -64,6 +64,40 @@
         #expect(header.backgroundConfiguration?.backgroundColor == expected)
         header.update(isPinned: false, barHeight: 100, scrollView: scroll)
         #expect((header.backgroundConfiguration?.backgroundColor?.cgColor.alpha ?? 0) == 0)
+      }
+    }
+
+    @Test("Profile tabs keep the soft scroll edge without a solid rectangle when pinned")
+    func profileTabsUseOnlyTheScrollEdge() async throws {
+      guard #available(iOS 26.0, *), !UIAccessibility.isReduceTransparencyEnabled else { return }
+      let list = try await PostListTestSupport.makePinnedProfileList(
+        pinnedHeader: AnyView(Control.profileTabs.view.frame(minHeight: ControlHeight.minHitTarget)),
+        pinnedBackground: .scrollEdge
+      )
+      defer {
+        list.controller.cancelTasks()
+        list.window.isHidden = true
+      }
+      let collection = list.collection
+      for offset: CGFloat in [0, 900, 100, 900] {
+        try await PostListTestSupport.scrollAndLayout(collection, to: offset)
+        let pinned = offset == 900
+        #expect(list.controller.isHeaderPinned == pinned)
+        let header = try #require(
+          collection.supplementaryView(
+            forElementKind: UICollectionView.elementKindSectionHeader, at: IndexPath(item: 0, section: 1)
+          ) as? PostListPinnedHeaderView)
+        for style in [UIUserInterfaceStyle.light, .dark] {
+          header.traitOverrides.userInterfaceStyle = style
+          header.layoutIfNeeded()
+          #expect((header.backgroundConfiguration?.backgroundColor?.cgColor.alpha ?? 0) == 0)
+          let edges = header.interactions.compactMap { $0 as? UIScrollEdgeElementContainerInteraction }
+          #expect(edges.count == (pinned ? 1 : 0))
+          if pinned {
+            #expect(edges.first?.scrollView === collection)
+            #expect(collection.topEdgeEffect.style == .soft)
+          }
+        }
       }
     }
 

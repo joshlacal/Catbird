@@ -72,6 +72,10 @@ struct ModernVideoPlayerView: View {
   let model: VideoModel
   @State private var player: AVPlayer?
   @State private var timeObserverToken: Any?
+  @State private var currentTime: Double = 0
+  @State private var duration: Double = 0
+  @State private var bufferedTime: Double = 0
+  @State private var inlineScrub = InlineVideoScrubState()
   @State private var setupFlight = PlayerSetupFlight()
   @State private var isVisible = false
   @State private var showControls = false
@@ -177,8 +181,8 @@ struct ModernVideoPlayerView: View {
         // Show play glyph overlay if video is not playing and autoplay is disabled
         if !model.isPlaying && !appState.appSettings.autoplayVideos && !loadFailed {
           Image(systemName: "play.fill")
-            .font(.title2)
-            .foregroundStyle(.white)
+            .appFont(AppTextRole.title2)
+            .foregroundStyle(CatbirdScrim.inkPrimary)
             .frame(width: 52, height: 52)
             .catbirdGlass(.clear, in: Circle())
             .catbirdForcedDarkTheme()
@@ -195,7 +199,7 @@ struct ModernVideoPlayerView: View {
         handleAccessibilityActivate()
       }
 
-      // HLS video controls (mute button)
+      // Inline HLS transport bar and scrub hairline
       if let player = player, case .hlsStream = model.type {
         videoControls(player: player)
       }
@@ -254,6 +258,12 @@ struct ModernVideoPlayerView: View {
       }
       .onChange(of: showFullscreen) { _, isFullscreen in
         VideoCoordinator.shared.setFullscreenActive(isFullscreen, for: model.id)
+        if isFullscreen {
+          stopTimeObserver()
+        } else if let player, isVisible {
+          syncPlaybackMetrics(from: player)
+          startTimeObserver(for: player)
+        }
       }
 
     finalView
@@ -293,11 +303,11 @@ struct ModernVideoPlayerView: View {
       videoPoster
         .overlay {
           if appState.appSettings.autoplayVideos || model.type.isGif {
-            ProgressView().tint(.white)
+            ProgressView().tint(CatbirdScrim.inkPrimary)
           } else {
             Image(systemName: "play.fill")
-              .font(.title2)
-              .foregroundStyle(.white)
+              .appFont(AppTextRole.title2)
+              .foregroundStyle(CatbirdScrim.inkPrimary)
               .frame(width: 52, height: 52)
               .catbirdGlass(.clear, in: Circle())
               .catbirdForcedDarkTheme()
@@ -314,7 +324,7 @@ struct ModernVideoPlayerView: View {
         VideoThumbnailView(thumbnailURL: thumbnailURL, aspectRatio: model.aspectRatio)
       } else {
         Rectangle()
-          .fill(Color.gray.opacity(0.3))
+          .fill(CatbirdScrim.statusBackdrop)
       }
       VStack(spacing: Space.sm) {
         Label(model.type.isGif ? "GIF Unavailable" : "Video Unavailable", systemImage: "exclamationmark.triangle")
@@ -332,7 +342,7 @@ struct ModernVideoPlayerView: View {
 
   /// Fit on black matches `.resizeAspect`, so the first frame replaces the poster without a jump.
   private var videoPoster: some View {
-    Color.black.overlay {
+    CatbirdScrim.backdrop.overlay {
       if let thumbnailURL = model.thumbnailURL {
         let clampedRatio = min(max(model.aspectRatio, 0.75), 2.0)
         let posterSize = CGSize(width: 380, height: 380 / clampedRatio)
@@ -386,22 +396,66 @@ struct ModernVideoPlayerView: View {
       text: String(localized: "GIF", comment: "Badge label indicating an animated GIF"),
       isLarge: appState.appSettings.largerAltTextBadges
     )
-      .padding(10)
+    .padding(Space.sm)
       .allowsHitTesting(false)
       .accessibilityHidden(true)
   }
 
   @ViewBuilder
   private func videoControls(player: AVPlayer) -> some View {
-    HStack {
-      Spacer()
-      MuteButton(player: player, model: model)
-    }
-    .padding(12)
+    InlineVideoTransportBar(
+      isPlaying: model.isPlaying,
+      isMuted: model.isMuted,
+      currentTime: currentTime,
+      duration: duration,
+      bufferedTime: bufferedTime,
+      onTogglePlayPause: {
+        toggleInlinePlayback()
+      },
+      onToggleMute: {
+        VideoCoordinator.shared.setUnmuted(model.id, unmuted: model.isMuted)
+      },
+      onExpandFullscreen: {
+        showFullscreen = true
+      },
+      onScrubBegin: {
+        inlineScrub.beginScrub(model: model, player: player)
+      },
+      onSeek: { seconds in
+        seekInline(player: player, to: seconds)
+      },
+      onScrubEnd: { seconds in
+        let clamped = inlineScrub.endScrub(
+          at: seconds,
+          duration: duration,
+          model: model,
+          player: player,
+          coordinator: VideoCoordinator.shared
+        )
+        currentTime = clamped
+        recordPlaybackPosition(clamped)
+      }
+    )
+    .catbirdClip(embedCornerRadius)
     .allowsHitTesting(true)
     .zIndex(5)
   }
 
+  private func toggleInlinePlayback() {
+    inlineScrub.togglePlayback(model: model, coordinator: VideoCoordinator.shared)
+  }
+
+  private func seekInline(player: AVPlayer, to seconds: Double) {
+    let clamped = inlineScrub.seek(
+      to: seconds,
+      duration: duration,
+      model: model,
+      player: player,
+      coordinator: VideoCoordinator.shared
+    )
+    currentTime = clamped
+    recordPlaybackPosition(clamped)
+  }
 
   @ViewBuilder
   private func fullscreenPlayerView(player: AVPlayer) -> some View {
@@ -479,26 +533,10 @@ struct ModernVideoPlayerView: View {
       await MainActor.run {
         self.player = newPlayer
         registerPreparedPlayer(newPlayer)
-        
-        // Observe playback time off the main queue so 120Hz scrolling is never interrupted by periodic timers
-        let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
-        var positionKeys = [postID, model.id]
-        switch model.type {
-        case .hlsStream(_, let cid, _), .bskyGif(_, let cid, _):
-          positionKeys.append(cid.string)
-        default:
-          break
+        syncPlaybackMetrics(from: newPlayer)
+        if isVisible && !showFullscreen {
+          startTimeObserver(for: newPlayer)
         }
-        let token = newPlayer.addPeriodicTimeObserver(
-          forInterval: interval, queue: Self.positionObserverQueue
-        ) { [positionKeys] time in
-          let seconds = time.seconds
-          guard seconds.isFinite, seconds >= 0 else { return }
-          for key in positionKeys {
-            VideoPlaybackPositionProvider.shared.setPosition(seconds, for: key)
-          }
-        }
-        self.timeObserverToken = token
       }
     } catch {
       logger.debug("Failed to setup player: \(error)")
@@ -556,20 +594,10 @@ struct ModernVideoPlayerView: View {
     if let player = player {
       let seconds = player.currentTime().seconds
       if seconds.isFinite && seconds >= 0 {
-        VideoPlaybackPositionProvider.shared.setPosition(seconds, for: postID)
-        VideoPlaybackPositionProvider.shared.setPosition(seconds, for: model.id)
-        switch model.type {
-        case .hlsStream(_, let cid, _), .bskyGif(_, let cid, _):
-            VideoPlaybackPositionProvider.shared.setPosition(seconds, for: cid.string)
-        default:
-            break
-        }
+        recordPlaybackPosition(seconds)
       }
     }
-    if let token = timeObserverToken {
-      player?.removeTimeObserver(token)
-      timeObserverToken = nil
-    }
+    stopTimeObserver()
     
     if VideoCoordinator.shared.isPictureInPictureActive(model.id) {
       logger.debug("📺 PiP active for \(model.id), keeping player alive")
@@ -611,9 +639,85 @@ struct ModernVideoPlayerView: View {
 
   private func handleVisibilityChange(_ visible: Bool) {
     VideoCoordinator.shared.updateVisibility(visible, for: model.id, postDate: autoplayPostDate)
-    if visible, appState.appSettings.autoplayVideos || model.type.isGif,
-       player == nil || player?.currentItem == nil || !VideoCoordinator.shared.isRegistered(model.id) {
-      Task { await setupPlayer() }
+    if visible {
+      if appState.appSettings.autoplayVideos || model.type.isGif,
+        player == nil || player?.currentItem == nil || !VideoCoordinator.shared.isRegistered(model.id)
+      {
+        Task { await setupPlayer() }
+      } else if let player, !showFullscreen {
+        syncPlaybackMetrics(from: player)
+        startTimeObserver(for: player)
+      }
+    } else {
+      stopTimeObserver()
+    }
+  }
+
+  private func positionKeys() -> [String] {
+    var keys = [postID, model.id]
+    switch model.type {
+    case .hlsStream(_, let cid, _), .bskyGif(_, let cid, _):
+      keys.append(cid.string)
+    default:
+      break
+    }
+    return keys
+  }
+
+  private func recordPlaybackPosition(_ seconds: Double) {
+    for key in positionKeys() {
+      VideoPlaybackPositionProvider.shared.setPosition(seconds, for: key)
+    }
+  }
+
+  private func syncPlaybackMetrics(from targetPlayer: AVPlayer) {
+    let seconds = targetPlayer.currentTime().seconds
+    if seconds.isFinite && seconds >= 0 {
+      currentTime = seconds
+    }
+    if let itemDuration = targetPlayer.currentItem?.duration.seconds, itemDuration.isFinite, itemDuration > 0 {
+      duration = itemDuration
+    }
+    bufferedTime = InlineVideoTransportHelpers.bufferedSeconds(for: targetPlayer.currentItem)
+  }
+
+  private func startTimeObserver(for targetPlayer: AVPlayer) {
+    guard timeObserverToken == nil else { return }
+    let isHLS: Bool
+    if case .hlsStream = model.type {
+      isHLS = true
+    } else {
+      isHLS = false
+    }
+    let interval = CMTime(seconds: isHLS ? 0.25 : 0.5, preferredTimescale: 600)
+    let keys = positionKeys()
+    let token = targetPlayer.addPeriodicTimeObserver(
+      forInterval: interval,
+      queue: Self.positionObserverQueue
+    ) { [weak targetPlayer] time in
+      let seconds = time.seconds
+      guard seconds.isFinite, seconds >= 0 else { return }
+      for key in keys {
+        VideoPlaybackPositionProvider.shared.setPosition(seconds, for: key)
+      }
+      guard isHLS else { return }
+      let itemDuration = targetPlayer?.currentItem?.duration.seconds ?? 0
+      let buffered = InlineVideoTransportHelpers.bufferedSeconds(for: targetPlayer?.currentItem)
+      Task { @MainActor in
+        self.currentTime = seconds
+        if itemDuration.isFinite && itemDuration > 0 {
+          self.duration = itemDuration
+        }
+        self.bufferedTime = buffered
+      }
+    }
+    timeObserverToken = token
+  }
+
+  private func stopTimeObserver() {
+    if let token = timeObserverToken {
+      player?.removeTimeObserver(token)
+      timeObserverToken = nil
     }
   }
 }
@@ -673,39 +777,12 @@ struct VideoThumbnailView: View {
             .aspectRatio(contentMode: .fill)
         } else {
           Rectangle()
-            .fill(Color.gray.opacity(0.3))
+            .fill(CatbirdScrim.statusBackdrop)
         }
       }
       .pipeline(ImageLoadingManager.shared.pipeline)
       .aspectRatio(aspectRatio, contentMode: .fit)
       .clipped()
     }
-  }
-}
-
-
-/// Unified Mute button
-struct MuteButton: View {
-  let player: AVPlayer
-  let model: VideoModel
-
-  var body: some View {
-    CatbirdIconButton(
-      systemImage: model.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-      label: model.isMuted
-        ? Text("Unmute", comment: "Accessibility label for button to unmute video audio")
-        : Text("Mute", comment: "Accessibility label for button to mute video audio"),
-      size: .sm,
-      style: .glass
-    ) {
-      self.toggleMute()
-    }
-    .catbirdForcedDarkTheme()
-    .padding(Space.xs)
-  }
-
-  private func toggleMute() {
-    // Muted now means the user is asking to unmute.
-    VideoCoordinator.shared.setUnmuted(model.id, unmuted: model.isMuted)
   }
 }
