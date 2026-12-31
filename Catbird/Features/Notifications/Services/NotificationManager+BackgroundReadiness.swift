@@ -39,6 +39,16 @@ extension NotificationManager {
     }
   #endif
 
+  /// Returns the DEBUG test override for `notificationsEnabled`, or `nil` when not overridden.
+  @MainActor
+  var notificationsEnabledOverrideForTesting: Bool? {
+    #if DEBUG
+      return Self.pushReadinessOverridesForTesting[ObjectIdentifier(self)]?.notificationsEnabled
+    #else
+      return nil
+    #endif
+  }
+
   /// Classifies whether background refresh tasks should run, keep waiting, or exit early.
   @MainActor
   var backgroundPushReadiness: BackgroundPushReadiness {

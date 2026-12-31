@@ -1,5 +1,6 @@
 #if os(iOS)
   import Foundation
+  import Petrel
   import Testing
   import UserNotifications
 
@@ -168,6 +169,110 @@
 
       #expect(!ready)
       #expect(start.duration(to: clock.now) < .seconds(2))
+    }
+
+    @Test("Cache refresh with registrationFailed returns without waiting and still runs unread check")
+    func cacheRefreshRunsUnreadCheckWithoutWaitingWhenRegistrationFailed() async {
+      let (appStateManager, state) = await makeAuthenticatedManager(userDID: "did:plc:cacherefresh")
+      defer { state.notificationManager.clearPushReadinessOverrideForTesting() }
+      state.notificationManager.setPushReadinessForTesting(
+        status: .registrationFailed(TestError.registrationFailed),
+        notificationsEnabled: true,
+        systemAuthorizationStatus: .authorized
+      )
+
+      var unreadCheckCount = 0
+      var checkedManager: NotificationManager?
+      let clock = ContinuousClock()
+      let start = clock.now
+      let success = await BackgroundCacheRefreshManager.performRefresh(
+        from: appStateManager,
+        pushTimeout: .seconds(8)
+      ) { manager in
+        unreadCheckCount += 1
+        checkedManager = manager
+      }
+
+      #expect(success)
+      #expect(unreadCheckCount == 1)
+      #expect(checkedManager === state.notificationManager)
+      #expect(start.duration(to: clock.now) < .seconds(1))
+
+      state.notificationManager.setPushReadinessForTesting(
+        status: .registrationFailed(TestError.registrationFailed),
+        notificationsEnabled: false,
+        systemAuthorizationStatus: .authorized
+      )
+      let disabledStart = clock.now
+      let disabledSuccess = await BackgroundCacheRefreshManager.performRefresh(
+        from: appStateManager,
+        pushTimeout: .seconds(8)
+      ) { _ in
+        unreadCheckCount += 1
+      }
+
+      #expect(disabledSuccess)
+      #expect(unreadCheckCount == 1)
+      #expect(disabledStart.duration(to: clock.now) < .seconds(1))
+    }
+
+    @Test("Cache refresh stops without running unread check when cancelled")
+    func cacheRefreshStopsWhenCancelled() async throws {
+      let (appStateManager, state) = await makeAuthenticatedManager(userDID: "did:plc:cacherefreshcancel")
+      defer { state.notificationManager.clearPushReadinessOverrideForTesting() }
+
+      state.notificationManager.setPushReadinessForTesting(
+        status: .unknown,
+        notificationsEnabled: true,
+        systemAuthorizationStatus: nil
+      )
+      let clock = ContinuousClock()
+      let pendingStart = clock.now
+      let pendingRefresh = startCacheRefreshTask(from: appStateManager)
+      try await Task.sleep(for: .milliseconds(100))
+      pendingRefresh.cancel()
+      let (pendingSuccess, pendingUnreadChecks) = await pendingRefresh.value
+
+      #expect(!pendingSuccess)
+      #expect(pendingUnreadChecks == 0)
+      #expect(pendingStart.duration(to: clock.now) < .seconds(2))
+
+      state.notificationManager.setPushReadinessForTesting(
+        status: .registrationFailed(TestError.registrationFailed),
+        notificationsEnabled: true,
+        systemAuthorizationStatus: .authorized
+      )
+      let failedRefresh = startCacheRefreshTask(from: appStateManager)
+      failedRefresh.cancel()
+      let (failedSuccess, failedUnreadChecks) = await failedRefresh.value
+
+      #expect(!failedSuccess)
+      #expect(failedUnreadChecks == 0)
+    }
+
+    private func makeAuthenticatedManager(
+      userDID: String
+    ) async -> (manager: AppStateManager, state: AppState) {
+      let manager = AppStateManager.isolatedForTesting()
+      let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+      let state = AppState(userDID: userDID, client: client)
+      manager.setLifecycleForTesting(.authenticated(state))
+      return (manager, state)
+    }
+
+    private func startCacheRefreshTask(
+      from appStateManager: AppStateManager
+    ) -> Task<(Bool, Int), Never> {
+      Task { @MainActor in
+        var unreadCheckCount = 0
+        let success = await BackgroundCacheRefreshManager.performRefresh(
+          from: appStateManager,
+          pushTimeout: .seconds(8)
+        ) { _ in
+          unreadCheckCount += 1
+        }
+        return (success, unreadCheckCount)
+      }
     }
 
     private func makeNotificationManager(

@@ -95,25 +95,7 @@ import SwiftData
       }
 
       let refreshWork = Task<Bool, Never> {
-        guard let context = await prepareRefreshContext() else {
-          return !Task.isCancelled
-        }
-
-        // 1. Prefetch new notifications and cache posts
-        if Task.isCancelled { return false }
-        if context.notificationsEnabled, let notificationManager = context.notificationManager {
-          logger.debug("Prefetching notification content in background")
-          await notificationManager.checkUnreadNotifications()
-          // NotificationManager.prefetchNotificationContent() already saves to cache
-        }
-
-        // Timeline and thread caches are not refreshed here: the app reads them from its
-        // private SwiftData store, and writing SwiftData from a background task is what
-        // previously caused 0xdead10cc terminations.
-
-        if Task.isCancelled { return false }
-        logger.info("Cache BGTask finished successfully")
-        return true
+        await performRefresh()
       }
 
       task.expirationHandler = {
@@ -129,35 +111,61 @@ import SwiftData
       }
     }
 
-    private static func prepareRefreshContext() async -> AppContext? {
-      let restoredState = await BackgroundTaskReadiness.restoredAppState()
-      if Task.isCancelled { return nil }
-
-      let isValidAccount = await MainActor.run {
-        guard let restoredState else { return false }
-        return restoredState.isAuthenticated && !restoredState.userDID.isEmpty
+    @MainActor
+    static func performRefresh(
+      from appStateManager: AppStateManager? = nil,
+      pushTimeout: Duration = .seconds(8),
+      checkUnreadNotifications: (@MainActor (NotificationManager) async -> Void)? = nil
+    ) async -> Bool {
+      guard let context = await prepareRefreshContext(from: appStateManager, pushTimeout: pushTimeout) else {
+        return !Task.isCancelled
       }
 
-      guard let restoredState, isValidAccount else {
+      // 1. Prefetch new notifications and cache posts
+      if Task.isCancelled { return false }
+      if let notificationManager = context.notificationManager,
+        notificationManager.notificationsEnabledOverrideForTesting ?? context.notificationsEnabled
+      {
+        logger.debug("Prefetching notification content in background")
+        if let checkUnreadNotifications {
+          await checkUnreadNotifications(notificationManager)
+        } else {
+          await notificationManager.checkUnreadNotifications()
+        }
+        // NotificationManager.prefetchNotificationContent() already saves to cache
+      }
+
+      // Timeline and thread caches are not refreshed here: the app reads them from its
+      // private SwiftData store, and writing SwiftData from a background task is what
+      // previously caused 0xdead10cc terminations.
+
+      if Task.isCancelled { return false }
+      logger.info("Cache BGTask finished successfully")
+      return true
+    }
+
+    @MainActor
+    private static func prepareRefreshContext(
+      from appStateManager: AppStateManager?,
+      pushTimeout: Duration
+    ) async -> AppContext? {
+      let restoredState = await BackgroundTaskReadiness.restoredAppState(from: appStateManager)
+      if Task.isCancelled { return nil }
+
+      guard let restoredState, restoredState.isAuthenticated, !restoredState.userDID.isEmpty else {
         logger.info("Skipping cache refresh - user not authenticated")
         return nil
       }
 
       // After a cold launch, push registration can finish shortly after the account.
-      let pushReady = await BackgroundTaskReadiness.waitForPushRegistration(
+      _ = await BackgroundTaskReadiness.waitForPushRegistration(
         on: restoredState.notificationManager,
-        timeout: .seconds(8)
+        timeout: pushTimeout
       )
       if Task.isCancelled { return nil }
-      guard pushReady else {
-        logger.info("Skipping cache refresh - push notifications not ready")
-        return nil
-      }
 
       // Capture AppContext on main actor before starting background work
-      let context = await MainActor.run {
-        AppContext.from(restoredState)
-      }
+      let context = AppContext.from(restoredState)
 
       guard context.isValidForBackgroundWork else {
         logger.info("Skipping cache refresh - user not authenticated")
