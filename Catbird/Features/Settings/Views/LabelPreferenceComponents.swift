@@ -21,24 +21,14 @@ struct LabelPreferenceSelector: View {
   var canWarn = true
   /// What the current choice does, from the moderation engine. Nil omits the line.
   var outcome: ContentFilterPreview.Outcome?
-  /// Shows a compact inline saving spinner beside the row title while a write is in flight.
-  var isSavingRow = false
   @Binding var selection: LabelPreference
 
   private var options: [LabelPreference] { canWarn ? [.ignore, .warn, .hide] : [.ignore, .hide] }
 
   var body: some View {
     VStack(alignment: .leading, spacing: Space.sm) {
-      HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
-        Text(title)
-          .appFont(AppTextRole.headline)
-        if isSavingRow {
-          Spacer(minLength: Space.xs)
-          ProgressView()
-            .controlSize(.small)
-            .accessibilityLabel(Text("Saving", comment: "Accessibility label for inline row saving indicator"))
-        }
-      }
+      Text(title)
+        .appFont(AppTextRole.headline)
 
       if !description.isEmpty {
         Text(description)
