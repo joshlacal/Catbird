@@ -258,8 +258,8 @@ struct RepositoryDetailView: View {
 
 // MARK: - Repository Loading & Export
 
-private extension RepositoryDetailView {
-  func loadRepository() {
+extension RepositoryDetailView {
+  fileprivate func loadRepository() {
     isLoading = true
     errorMessage = nil
 
@@ -292,7 +292,7 @@ private extension RepositoryDetailView {
     isLoading = false
   }
 
-  func exportAllData(for repository: RepositoryRecord) {
+  fileprivate func exportAllData(for repository: RepositoryRecord) {
     guard !isExportingAll else { return }
     isExportingAll = true
     let repoData = RepositoryData(from: repository)
@@ -612,7 +612,11 @@ private struct RepositoryOverviewView: View {
                       : AppTextRole.caption2
                   )
                   .foregroundStyle(stop.isYear ? theme.accentText : theme.text(.secondary))
-                  .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget, alignment: .trailing)
+                  .frame(
+                    minWidth: ControlHeight.minHitTarget,
+                    minHeight: ControlHeight.minHitTarget,
+                    alignment: .trailing
+                  )
                   .contentShape(Rectangle())
               }
               .buttonStyle(.plain)
@@ -695,8 +699,8 @@ private struct RepositoryOverviewView: View {
 
 // MARK: - Overview Data Loading
 
-private extension RepositoryOverviewView {
-  func loadRecentTimelinePreview() {
+extension RepositoryOverviewView {
+  fileprivate func loadRecentTimelinePreview() {
     let repoID = repository.id
     var descriptor = FetchDescriptor<ParsedPost>(
       predicate: #Predicate { $0.repositoryRecordID == repoID },
@@ -713,7 +717,7 @@ private extension RepositoryOverviewView {
     }
   }
 
-  func buildPreviewScrubberStops(from posts: [ParsedPost]) -> [OverviewScrubberStop] {
+  fileprivate func buildPreviewScrubberStops(from posts: [ParsedPost]) -> [OverviewScrubberStop] {
     guard let latestPost = posts.first else { return [] }
     let calendar = Calendar.current
     var stops: [OverviewScrubberStop] = []
@@ -924,29 +928,29 @@ enum DetailTab: String, CaseIterable {
 }
 
 #if DEBUG
-#Preview {
-  let sampleRepository = RepositoryRecord(
-    backupRecordID: UUID(),
-    userDID: "did:plc:z72i7hdynmk6r22z27h6tvur",
-    userHandle: "alice.bsky.social",
-    totalRecordCount: 1924,
-    successfullyParsedCount: 1912,
-    failedParseCount: 12,
-    parsingStatus: .completed,
-    parsingConfidenceScore: 0.994,
-    parsingLogs: "app.bsky.feed.post: 1428 ok\napp.bsky.graph.follow: 312 ok",
-    originalCarSize: 14_800_000,
-    repositoryCommit: "3j6k8m2p9q1r5t8w7v4x",
-    repositoryLastModified: Date(),
-    postCount: 1428,
-    connectionCount: 312,
-    mediaCount: 184
-  )
-
-  return RepositoryDetailView(repositoryID: sampleRepository.id)
-    .modelContainer(
-      for: [RepositoryRecord.self, ParsedPost.self, ParsedConnection.self, ParsedMedia.self, ParsedProfile.self],
-      inMemory: true
+  #Preview {
+    let sampleRepository = RepositoryRecord(
+      backupRecordID: UUID(),
+      userDID: "did:plc:z72i7hdynmk6r22z27h6tvur",
+      userHandle: "alice.bsky.social",
+      totalRecordCount: 1924,
+      successfullyParsedCount: 1912,
+      failedParseCount: 12,
+      parsingStatus: .completed,
+      parsingConfidenceScore: 0.994,
+      parsingLogs: "app.bsky.feed.post: 1428 ok\napp.bsky.graph.follow: 312 ok",
+      originalCarSize: 14_800_000,
+      repositoryCommit: "3j6k8m2p9q1r5t8w7v4x",
+      repositoryLastModified: Date(),
+      postCount: 1428,
+      connectionCount: 312,
+      mediaCount: 184
     )
-}
+
+    return RepositoryDetailView(repositoryID: sampleRepository.id)
+      .modelContainer(
+        for: [RepositoryRecord.self, ParsedPost.self, ParsedConnection.self, ParsedMedia.self, ParsedProfile.self],
+        inMemory: true
+      )
+  }
 #endif

@@ -636,15 +636,15 @@ enum MediaSortOrder: String, CaseIterable {
 }
 
 #if DEBUG
-#Preview {
-  let sampleRepository = RepositoryRecord(
-    backupRecordID: UUID(),
-    userDID: "did:plc:example",
-    userHandle: "alice.bsky.social",
-    originalCarSize: 1_024_000
-  )
+  #Preview {
+    let sampleRepository = RepositoryRecord(
+      backupRecordID: UUID(),
+      userDID: "did:plc:example",
+      userHandle: "alice.bsky.social",
+      originalCarSize: 1_024_000
+    )
 
-  return RepositoryMediaGalleryView(repository: sampleRepository)
-    .modelContainer(for: [RepositoryRecord.self, ParsedMedia.self], inMemory: true)
-}
+    return RepositoryMediaGalleryView(repository: sampleRepository)
+      .modelContainer(for: [RepositoryRecord.self, ParsedMedia.self], inMemory: true)
+  }
 #endif

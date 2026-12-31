@@ -127,7 +127,7 @@ struct RepositoryTimelineScrollTargetTests {
     let repositoryID = UUID()
     let container = try makeRepositoryBrowserTestContainer()
     let context = ModelContext(container)
-    let januaryTarget = Date(timeIntervalSince1970: 1_768_478_400) // 2026-01-15 12:00 UTC
+    let januaryTarget = Date(timeIntervalSince1970: 1_768_478_400)  // 2026-01-15 12:00 UTC
     try seedPagedTimelinePosts(in: context, repositoryID: repositoryID, januaryTarget: januaryTarget)
 
     let viewModel = TimelineViewModel(repositoryID: repositoryID)
@@ -162,7 +162,7 @@ struct RepositoryTimelineScrollTargetTests {
       )
     )
 
-    let marchBase = Date(timeIntervalSince1970: 1_773_532_800) // 2026-03-15 UTC
+    let marchBase = Date(timeIntervalSince1970: 1_773_532_800)  // 2026-03-15 UTC
     for offset in 0..<110 {
       context.insert(
         makeTestPost(

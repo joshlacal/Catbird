@@ -133,7 +133,9 @@ struct RepositoryDiagnosticsView: View {
             } else {
               CatbirdNotice(
                 tone: .warning,
-                message: Text("Parsing logs are stored in memory. File-based logging is recommended for large repositories.")
+                message: Text(
+                  "Parsing logs are stored in memory. File-based logging is recommended for large repositories."
+                )
               )
             }
 
@@ -651,15 +653,15 @@ private struct DiagnosticsResult {
 }
 
 #if DEBUG
-#Preview {
-  let sampleRepository = RepositoryRecord(
-    backupRecordID: UUID(),
-    userDID: "did:plc:example",
-    userHandle: "alice.bsky.social",
-    originalCarSize: 1024000
-  )
+  #Preview {
+    let sampleRepository = RepositoryRecord(
+      backupRecordID: UUID(),
+      userDID: "did:plc:example",
+      userHandle: "alice.bsky.social",
+      originalCarSize: 1_024_000
+    )
 
-  RepositoryDiagnosticsView(repository: sampleRepository)
-    .modelContainer(for: [RepositoryRecord.self, ParsedPost.self], inMemory: true)
-}
+    RepositoryDiagnosticsView(repository: sampleRepository)
+      .modelContainer(for: [RepositoryRecord.self, ParsedPost.self], inMemory: true)
+  }
 #endif
