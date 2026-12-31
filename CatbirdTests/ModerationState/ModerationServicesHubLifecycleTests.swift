@@ -125,11 +125,12 @@ struct ModerationServicesHubLifecycleTests {
     #expect(viewModel.subscribingDIDs.contains(Fixtures.customLabelerDID))
     try await waitUntil { server.hasHeldPutPreferences }
 
-    await viewModel.load(in: appState)
-    #expect(viewModel.request != requestBeforeRefresh)
+    let refreshTask = Task { await viewModel.load(in: appState) }
+    try await waitUntil { viewModel.request != requestBeforeRefresh && viewModel.isLoading }
     #expect(viewModel.subscribingDIDs.contains(Fixtures.customLabelerDID))
 
     server.releaseHeldPutPreferences()
+    await refreshTask.value
     try await waitUntil { !viewModel.subscribingDIDs.contains(Fixtures.customLabelerDID) }
     #expect(viewModel.actionError == nil)
     #expect(viewModel.subscribedDIDs.contains(Fixtures.customLabelerDID))
@@ -198,7 +199,7 @@ struct ModerationServicesHubLifecycleTests {
     await viewModel.load(in: account.appState)
     #expect(viewModel.catbirdAntiSpamEnabled(in: account.appState))
 
-    account.server.setPreferencesStatus(503)
+    account.server.setPreferencesStatus(400)
     viewModel.toggleCatbirdAntiSpam(false, in: account.appState)
     try await waitUntil { !viewModel.isUpdatingCatbirdAntiSpam }
     #expect(viewModel.actionError != nil)
