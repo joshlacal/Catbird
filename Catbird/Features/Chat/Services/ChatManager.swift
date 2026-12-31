@@ -2269,6 +2269,10 @@ final class ChatManager: StateInvalidationSubscriber {
     guard let convoIndex = conversations.firstIndex(where: { $0.id == convoId }) else {
       return false
     }
+    if let accountDID = pollingAccountDID {
+      ChatInboxTriageStore.clearManualUnread(accountDID: accountDID, conversationID: convoId)
+    }
+
     guard evenIfReadLocally || conversations[convoIndex].unreadCount > 0 else {
       return true
     }
@@ -2390,7 +2394,11 @@ final class ChatManager: StateInvalidationSubscriber {
         // Since ConvoView might be immutable, we'd need to refresh from server
         // For now, just refresh the conversation list
       }
-      
+
+      if let accountDID = pollingAccountDID {
+        ChatInboxTriageStore.clearAllManualUnread(accountDID: accountDID)
+      }
+
       await loadConversations(refresh: true)
       guard !Task.isCancelled, pollingBarrier.isCurrent(ticket, accountDID: pollingAccountDID) else { return false }
       logger.debug("All conversations marked as read successfully")

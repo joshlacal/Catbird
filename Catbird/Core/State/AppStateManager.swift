@@ -186,6 +186,9 @@ final class AppStateManager {
   @ObservationIgnored
   private var pushPresenceDefaults: UserDefaults? = UserDefaults(suiteName: SignedOutPushSuppression.appGroupSuiteName)
 
+  @ObservationIgnored
+  var chatInboxTriageDefaults: UserDefaults = ChatInboxTriageStore.defaults
+
   #if DEBUG
     @ObservationIgnored private var registeredAccountDIDsForTesting: [String]?
   #endif
@@ -1050,6 +1053,9 @@ final class AppStateManager {
       ChatComposerDraftStore.shared.removeAll(accountDID: currentUserDID)
       await ChatPendingSendStore.shared.removeAllAndWait(accountDID: currentUserDID)
       MLSRequestClassificationStore.shared.removeAll(accountDID: currentUserDID)
+      if erasingChats {
+        ChatInboxTriageStore.removeAll(accountDID: currentUserDID, in: chatInboxTriageDefaults)
+      }
       NotificationCenter.default.post(
         name: .circleAccountInvalidated,
         object: self,
@@ -1738,6 +1744,7 @@ final class AppStateManager {
     ChatComposerDraftStore.shared.removeAll(accountDID: userDID)
     await ChatPendingSendStore.shared.removeAllAndWait(accountDID: userDID)
     MLSRequestClassificationStore.shared.removeAll(accountDID: userDID)
+    ChatInboxTriageStore.removeAll(accountDID: userDID, in: chatInboxTriageDefaults)
     // Before the throwing reset below: a removal that fails there must still drop cached trends.
     TrendingTopicsDiskCache.remove(accountDID: userDID)
 
