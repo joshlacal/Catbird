@@ -202,6 +202,57 @@ struct ExternalMediaURLPolicyTests {
   }
 }
 
+private final class HeadContentLengthStubProtocol: URLProtocol, @unchecked Sendable {
+  private struct State {
+    var statusCode = 200
+    var contentLength = 0
+    var requests: [URLRequest] = []
+  }
+
+  private static let lock = NSLock()
+  nonisolated(unsafe) private static var state = State()
+
+  static func configure(statusCode: Int, contentLength: Int) {
+    lock.withLock {
+      state = State(statusCode: statusCode, contentLength: contentLength, requests: [])
+    }
+  }
+
+  static func recordedRequests() -> [URLRequest] {
+    lock.withLock { state.requests }
+  }
+
+  override static func canInit(with request: URLRequest) -> Bool { true }
+  override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+  override func startLoading() {
+    guard let url = request.url else {
+      client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+      return
+    }
+    let (statusCode, contentLength) = Self.lock.withLock { () -> (Int, Int) in
+      Self.state.requests.append(request)
+      return (Self.state.statusCode, Self.state.contentLength)
+    }
+    let headers = [
+      "Content-Type": "video/mp4",
+      "Content-Length": String(contentLength)
+    ]
+    guard
+      let response = HTTPURLResponse(
+        url: url, statusCode: statusCode, httpVersion: "HTTP/1.1", headerFields: headers
+      )
+    else {
+      client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+      return
+    }
+    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    client?.urlProtocolDidFinishLoading(self)
+  }
+
+  override func stopLoading() {}
+}
+
 @Suite("External media hardened fetch policy", .serialized)
 struct ExternalMediaHardenedFetchPolicyTests {
   @Test("Automatic inline image and HEAD validation policies enforce HTTPS and zero redirects")
@@ -214,6 +265,7 @@ struct ExternalMediaHardenedFetchPolicyTests {
     let headPolicy = ExternalMediaURLPolicy.headValidationFetchPolicy
     #expect(headPolicy.allowedSchemes == ["https"])
     #expect(headPolicy.maximumRedirects == 0)
+    #expect(headPolicy.oversizeBehavior == .truncate)
     #expect(headPolicy.httpMethod == "HEAD")
   }
 
@@ -248,5 +300,25 @@ struct ExternalMediaHardenedFetchPolicyTests {
     )
     let missingStatus = try await ExternalMediaURLPolicy.validateDerivedVideoExists(at: missingURL, fetcher: fetcher)
     #expect(missingStatus == 404)
+  }
+
+  @Test("HEAD validation accepts 200 response declaring multi-megabyte Content-Length")
+  func headValidationAcceptsLargeDeclaredContentLength() async throws {
+    HeadContentLengthStubProtocol.configure(statusCode: 200, contentLength: 5 * 1_048_576)
+    let fetcher = HardenedURLFetcher(
+      protocolClasses: [HeadContentLengthStubProtocol.self],
+      resolver: { _ in
+        if let ipv4 = WebFetchURLPolicy.IPv4Address("93.184.216.34") { return [.v4(ipv4)] }
+        return []
+      },
+      peerObserver: { _ in [HardenedFetchPeer(isProxyConnection: false, remoteAddress: "93.184.216.34")] },
+      metricsTimeout: 0.5
+    )
+    let videoURL = try #require(URL(string: "https://media.tenor.com/largevideoAAAPo/video.mp4"))
+    let statusCode = try await ExternalMediaURLPolicy.validateDerivedVideoExists(at: videoURL, fetcher: fetcher)
+    #expect(statusCode == 200)
+    let recorded = HeadContentLengthStubProtocol.recordedRequests()
+    #expect(recorded.count == 1)
+    #expect(recorded.first?.httpMethod == "HEAD")
   }
 }

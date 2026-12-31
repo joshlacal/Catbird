@@ -178,10 +178,12 @@ enum ExternalMediaURLPolicy {
   }
 
   /// Strict no-redirect HTTPS HEAD validation policy for derived GIF video checks.
+  /// Uses `.truncate` so HEAD replies carrying a full video's `Content-Length` are not rejected.
   static let headValidationFetchPolicy = HardenedFetchPolicy(
     allowedSchemes: ["https"],
     maximumRedirects: 0,
     maximumBytes: 1_024,
+    oversizeBehavior: .truncate,
     totalTimeout: 5,
     httpMethod: "HEAD"
   )
