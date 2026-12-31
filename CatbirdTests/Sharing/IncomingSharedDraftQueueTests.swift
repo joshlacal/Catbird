@@ -53,9 +53,9 @@ struct IncomingSharedDraftQueueTests {
     let secondManagedURL = try #require(URL(string: secondManagedURLString))
     #expect(try Data(contentsOf: secondManagedURL) == secondBytes)
 
-    scene.appState.composerDraftManager.loadDrafts()
-    let archived = try #require(scene.appState.composerDraftManager.drafts.first)
-    let archivedDraft = try #require(archived.draftData)
+    await scene.appState.composerDraftManager.loadSavedDrafts()
+    let archived = try #require(scene.appState.composerDraftManager.savedDrafts.first)
+    let archivedDraft = try archived.decodeDraft()
     #expect(archivedDraft.postText == "First queued share")
     let firstManagedURLString = try #require(archivedDraft.mediaItems.first?.rawImageURLString)
     let firstManagedURL = try #require(URL(string: firstManagedURLString))
@@ -153,9 +153,9 @@ struct IncomingSharedDraftQueueTests {
     #expect(PendingSharedDraftQueue.loadEntries(from: fixture.defaults).isEmpty)
     #expect(scene.context.composerEditingSession.snapshot()?.draft.postText == "Queued share")
 
-    scene.appState.composerDraftManager.loadDrafts()
-    let archived = try #require(scene.appState.composerDraftManager.drafts.first)
-    #expect(archived.draftData?.postText == "Legacy single-slot share")
+    await scene.appState.composerDraftManager.loadSavedDrafts()
+    let archived = try #require(scene.appState.composerDraftManager.savedDrafts.first)
+    #expect(try archived.decodeDraft().postText == "Legacy single-slot share")
   }
 
   @Test func overLimitTextPassesThroughStagingAndImportUnchanged() async throws {
