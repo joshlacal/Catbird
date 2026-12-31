@@ -7,6 +7,7 @@ import Petrel
 /// to both the uploading posting account DID and the card's resolved URL.
 struct ThumbnailCacheKey: Hashable, Sendable {
   let accountDID: String
+  // periphery:ignore - read only through the synthesized Hashable conformance.
   let resolvedURL: String
 }
 
