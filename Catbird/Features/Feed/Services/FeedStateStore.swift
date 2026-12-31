@@ -136,21 +136,26 @@ final class FeedStateStore: StateInvalidationSubscriber {
       initialScenePhase: sceneLifecycle.phase
     )
 
-    stateManagers[cacheKey] = stateManager
-    touchAccess(cacheKey)
+    // Scoped trends get a key per open. The same screen keeps its manager while
+    // reading a thread, but another open must ask for the current first page.
+    let managerKey = stateManager.cacheKey
+    stateManagers[managerKey] = stateManager
+    touchAccess(managerKey)
     // The caller attaches the manager only after this returns; never evict it here.
-    enforceRetentionLimit(protecting: cacheKey)
+    enforceRetentionLimit(protecting: managerKey)
     makeActive(stateManager)
-    logger.debug("📦 Stored new state manager for \(cacheKey) in cache (total: \(self.stateManagers.count))")
-    // Attempt to restore persisted data
-    Task {
-      await restorePersistedData(for: stateManager, feedIdentifier: cacheKey)
+    logger.debug("📦 Stored new state manager for \(managerKey) in cache (total: \(self.stateManagers.count))")
+    if !feedType.isClusterTrend {
+      Task {
+        await restorePersistedData(for: stateManager, feedIdentifier: managerKey)
+      }
     }
 
     return stateManager
   }
   
-  #if DEBUG && os(macOS)
+  #if DEBUG
+    // periphery:ignore - CommunityTrendReopenTests and MacOSFeedTests call this from CatbirdTests.
     /// Exercise feed activation without clearing the running app’s shared store.
     static func makeIsolatedMacTestStore() -> FeedStateStore {
       FeedStateStore()
@@ -227,6 +232,7 @@ final class FeedStateStore: StateInvalidationSubscriber {
 
     for (identifier, stateManager) in stateManagers {
       guard sceneLifecycle.isCurrent(transition) else { return }
+      guard !stateManager.currentFeedType.isClusterTrend else { continue }
       let feedModel = stateManager.feedModel
       if feedModel.hasUnsavedChanges {
         let posts = stateManager.posts
@@ -248,6 +254,7 @@ final class FeedStateStore: StateInvalidationSubscriber {
     logger.debug("Saving all feed states before backgrounding")
 
     for (identifier, stateManager) in stateManagers {
+      guard !stateManager.currentFeedType.isClusterTrend else { continue }
       // Save feed data
       let posts = stateManager.posts
       if !posts.isEmpty {

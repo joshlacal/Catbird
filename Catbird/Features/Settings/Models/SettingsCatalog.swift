@@ -236,11 +236,11 @@ enum SettingsCatalog {
             add(String(localized: "Show Live Event Banners", comment: "Settings search entry."), .discovery, "feed.liveEventBanners", "\(SettingsScreenID.feedsDiscovery.title) › \(SettingsScreenID.discovery.title)", currentAccountScope, ["Show Live Event Banners", "live events", "live banners", "events"])
         }
         add(SettingsScreenID.interests.title, .interests, nil, "\(SettingsScreenID.feedsDiscovery.title) › \(SettingsScreenID.discovery.title)", currentAccountScope, ["Your Interests", "topics"])
-        add(SettingsScreenID.intelligenceOnboarding.title, .intelligenceOnboarding, nil, SettingsScreenID.feedsDiscovery.title, currentAccountScope, ["Catbird Intelligence", "scene explorer", "onboarding", "communities", "tune feed", "intelligence", "taste duels", "starting lineup"])
-        add(String(localized: "Browse Topics and Groups", comment: "Settings search entry."), .intelligenceOnboarding, "intel.sceneExplorer", "\(SettingsScreenID.feedsDiscovery.title) › \(SettingsScreenID.intelligenceOnboarding.title)", currentAccountScope, ["Browse Topics and Groups", "Explore Scenes & Build Lineup", "scenes", "communities", "onboarding"])
-        add(String(localized: "Pick Feeds and Accounts", comment: "Settings search entry."), .intelligenceOnboarding, "intel.startingLineup", "\(SettingsScreenID.feedsDiscovery.title) › \(SettingsScreenID.intelligenceOnboarding.title)", currentAccountScope, ["Pick Feeds and Accounts", "starting lineup", "suggestions"])
-        add(String(localized: "Browse Feed Directory", comment: "Settings search entry."), .intelligenceOnboarding, "intel.feedStorefront", "\(SettingsScreenID.feedsDiscovery.title) › \(SettingsScreenID.intelligenceOnboarding.title)", currentAccountScope, ["Browse Feed Directory", "feed storefront", "find feeds"])
-        add(String(localized: "Tune Your Feed", comment: "Settings search entry."), .intelligenceOnboarding, "intel.tasteCalibration", "\(SettingsScreenID.feedsDiscovery.title) › \(SettingsScreenID.intelligenceOnboarding.title)", currentAccountScope, ["Tune Your Feed", "Recalibrate Taste & Feed Pace", "taste duels", "pace", "repost tamer"])
+    add(
+      SettingsScreenID.intelligenceOnboarding.title, .intelligenceOnboarding, nil,
+      SettingsScreenID.feedsDiscovery.title, currentAccountScope, ["Catbird Intelligence", "communities"]
+    )
+    rows += CommunitySettingsDestination.allCases.map { $0.entry(scope: currentAccountScope) }
         add(SettingsScreenID.originalsOnlyAccounts.title, .originalsOnlyAccounts, nil, "\(SettingsScreenID.feedsDiscovery.title) › \(SettingsScreenID.feedFiltering.title)", currentAccountScope, ["Hidden Reposts", "Originals-Only Accounts", "repost tamer", "tamed", "originals only", "mute reposts", "muted reposts"])
         add(SettingsScreenID.smartFilters.title, .smartFilters, "feed.smartFilters", SettingsScreenID.feedsDiscovery.title, currentAccountScope, ["Smart Filters", "AI filters", "feed filter rules", "natural language filters"])
     #if os(iOS)

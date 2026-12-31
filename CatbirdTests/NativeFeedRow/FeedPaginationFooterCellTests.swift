@@ -16,26 +16,29 @@ private struct HostedFooterReference: View {
 
   var body: some View {
     Group {
-      switch state {
-      case .loading:
-        ProgressView()
-          .accessibilityLabel("Loading more posts")
-      case .failed:
-        VStack(spacing: 8) {
-          Text("Couldn’t load more posts.")
-            .appFont(AppTextRole.subheadline)
-            .foregroundStyle(Color.secondary)
-            .multilineTextAlignment(.center)
-          Button("Try Again", action: onRetry)
+        switch state {
+        case .loading:
+          ProgressView()
+            .accessibilityLabel("Loading more posts")
+        case .action(let action):
+          Button(action.title, action: onRetry)
+            .buttonStyle(.catbird(.tonal))
+        case .failed:
+          VStack(spacing: 8) {
+            Text("Couldn’t load more posts.")
+              .appFont(AppTextRole.subheadline)
+              .foregroundStyle(Color.secondary)
+              .multilineTextAlignment(.center)
+            Button("Try Again", action: onRetry)
               .buttonStyle(.catbird(.tonal))
-        }
-      case .end:
+          }
+        case .end:
           // The twig is only a drawing, so the text below leaves room for it.
           Text("You’re all caught up")
             .appFont(AppTextRole.footnote)
             .foregroundStyle(Color.secondary)
             .padding(.top, FeedEndTwigView.size.height + 12)
-      }
+        }
     }
     .frame(maxWidth: .infinity)
     .padding(.vertical, 24)
@@ -145,26 +148,29 @@ struct FeedPaginationFooterCellTests {
   }
 
   private static func contentNames(_ state: FeedPaginationFooterState) -> [String] {
-    switch state {
-    case .loading: ["spinner"]
-    case .failed: ["failure", "retry"]
-    case .end: ["end"]
-    }
+      switch state {
+      case .loading: ["spinner"]
+      case .action: ["retry"]
+      case .failed: ["failure", "retry"]
+      case .end: ["end"]
+      }
   }
 
   private static func nativeFrames(_ cell: FeedPaginationFooterCell) -> [String: CGRect] {
     var frames: [String: CGRect] = [:]
-    switch cell.state {
-    case .loading:
+      switch cell.state {
+      case .loading:
         frames["spinner"] = cell.spinner?.frame
-    case .failed:
+      case .action:
+        frames["retry"] = cell.retryButton.frame
+      case .failed:
         frames["failure"] = cell.failureLabel?.frame
         frames["retry"] = cell.retryButton.frame
-    case .end:
+      case .end:
         frames["end"] = cell.endLabel?.frame
-    case nil:
-      break
-    }
+      case nil:
+        break
+      }
     return frames
   }
 
@@ -248,7 +254,9 @@ struct FeedPaginationFooterCellTests {
 
   // MARK: Accessibility
 
-  @Test("VoiceOver reads each state once, as the hosted footer does", arguments: states)
+    @Test(
+      "VoiceOver reads each state once, as the hosted footer does",
+      arguments: states + [.action(.loadMore), .action(.refresh)])
   func accessibility(state: FeedPaginationFooterState) async throws {
     let restore = AppAccessibility.enable()
     defer { restore() }
@@ -269,21 +277,24 @@ struct FeedPaginationFooterCellTests {
       if elements.count == expectedCount, elements.allSatisfy({ $0.label != nil }) { break }
       try await Task.sleep(for: .milliseconds(10))
     }
-    switch state {
-    case .loading:
-      #expect(elements.map(\.label) == ["Loading more posts"])
-      #expect(elements.first?.traits.contains(.updatesFrequently) == true)
-    case .failed:
-      #expect(elements.map(\.label) == ["Couldn’t load more posts.", "Try Again"])
-      #expect(elements.first?.traits == .staticText)
-      let retry = try #require(elements.last)
-      #expect(retry.traits.contains(.button))
-      #expect(!retry.traits.contains(.notEnabled))
+      switch state {
+      case .loading:
+        #expect(elements.map(\.label) == ["Loading more posts"])
+        #expect(elements.first?.traits.contains(.updatesFrequently) == true)
+      case .action(let action):
+        #expect(elements.map(\.label) == [action.title])
+        #expect(elements.first?.traits.contains(.button) == true)
+      case .failed:
+        #expect(elements.map(\.label) == ["Couldn’t load more posts.", "Try Again"])
+        #expect(elements.first?.traits == .staticText)
+        let retry = try #require(elements.last)
+        #expect(retry.traits.contains(.button))
+        #expect(!retry.traits.contains(.notEnabled))
         #expect(retry.object === native.retryButton)
-    case .end:
-      #expect(elements.map(\.label) == ["You’re all caught up"])
-      #expect(elements.first?.traits == .staticText)
-    }
+      case .end:
+        #expect(elements.map(\.label) == ["You’re all caught up"])
+        #expect(elements.first?.traits == .staticText)
+      }
 
     let hostedCell = UICollectionViewListCell(
       frame: CGRect(x: 0, y: Self.cellY + 250, width: Self.sizes[0].width, height: 150))
