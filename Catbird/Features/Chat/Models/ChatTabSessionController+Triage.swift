@@ -118,30 +118,78 @@ extension ChatTabSessionController {
     guard effectiveFilter != .all, !coordinator.conversations.isEmpty else {
       return false
     }
+    return filteredMatchCount == 0
+  }
+
+  private var filteredMatchCount: Int {
     let partitions = filteredPartitions()
-    return partitions.pinned.isEmpty && partitions.unpinned.isEmpty
+    return partitions.pinned.count + partitions.unpinned.count
+  }
+
+  func isPaginationRowEligible(for chatManager: ChatManager) -> Bool {
+    !chatManager.acceptedConversations.isEmpty || isFilteredResultEmpty
+  }
+
+  func hasUnloadedBlueskyPages(for chatManager: ChatManager) -> Bool {
+    effectiveFilter.paginatesBlueskyConversations
+      && chatManager.conversationsCursor != nil
   }
 
   func hasMoreBlueskyPages(for chatManager: ChatManager) -> Bool {
-    effectiveFilter.paginatesBlueskyConversations
-      && chatManager.conversationsCursor != nil
-      && !chatManager.lastConversationsLoadFailed
-      && !blueskyPaginationStoppedOnFailure
+    hasUnloadedBlueskyPages(for: chatManager)
+      && (isLoadingNextBlueskyPage
+        || (!chatManager.lastConversationsLoadFailed && !blueskyPaginationStoppedOnFailure))
   }
 
   func loadNextBlueskyPage(for chatManager: ChatManager) async {
     guard shouldShowPagination(for: chatManager), !isLoadingNextBlueskyPage else {
       return
     }
-    let cursorBefore = chatManager.conversationsCursor
+    await runBlueskyPagination(for: chatManager)
+  }
+
+  func retryBlueskyPagination(for chatManager: ChatManager) async {
+    guard !isLoadingNextBlueskyPage,
+      hasUnloadedBlueskyPages(for: chatManager),
+      !chatManager.loadingConversations,
+      isPaginationRowEligible(for: chatManager)
+    else {
+      return
+    }
+    blueskyPaginationStoppedOnFailure = false
+    await runBlueskyPagination(for: chatManager)
+  }
+
+  private func runBlueskyPagination(for chatManager: ChatManager) async {
+    let initialMatchCount = filteredMatchCount
     isLoadingNextBlueskyPage = true
     defer { isLoadingNextBlueskyPage = false }
-    await chatManager.loadConversations(refresh: false)
-    guard !Task.isCancelled else { return }
-    if chatManager.lastConversationsLoadFailed
-      || (cursorBefore != nil && chatManager.conversationsCursor == cursorBefore)
-    {
-      blueskyPaginationStoppedOnFailure = true
+
+    while !Task.isCancelled {
+      guard let cursorBefore = chatManager.conversationsCursor else {
+        return
+      }
+      await chatManager.loadConversations(refresh: false)
+      guard !Task.isCancelled else { return }
+
+      coordinator.blueskyConversations = chatManager.acceptedConversations
+
+      if chatManager.lastConversationsLoadFailed
+        || chatManager.conversationsCursor == cursorBefore
+      {
+        blueskyPaginationStoppedOnFailure = true
+        return
+      }
+
+      if filteredMatchCount > initialMatchCount {
+        return
+      }
+
+      guard hasUnloadedBlueskyPages(for: chatManager),
+        !chatManager.loadingConversations
+      else {
+        return
+      }
     }
   }
 }

@@ -13,6 +13,7 @@ struct ChatInboxFilterPaginationTests {
   }
 
   private let listConvosPath = "/xrpc/chat.bsky.convo.listConvos"
+  private let getUnreadCountsPath = "/xrpc/chat.bsky.convo.getUnreadCounts"
 
   private func makeProfile(did: String, handle: String, name: String) throws -> ChatBskyActorDefs.ProfileViewBasic {
     try ChatBskyActorDefs.ProfileViewBasic(
@@ -71,6 +72,20 @@ struct ChatInboxFilterPaginationTests {
 
   private func listConvosRequestCount(on server: ProfileSectionStubServer) -> Int {
     server.otherRequests.filter { $0 == listConvosPath }.count
+  }
+
+  private func waitUntil(
+    timeout: Duration = .seconds(5),
+    _ condition: () -> Bool
+  ) async throws {
+    let deadline = ContinuousClock.now + timeout
+    while !condition() {
+      if ContinuousClock.now >= deadline {
+        Issue.record("Timed out waiting for pagination state")
+        return
+      }
+      try await Task.sleep(for: .milliseconds(10))
+    }
   }
 
   private func withStubbedChat(
@@ -186,11 +201,70 @@ struct ChatInboxFilterPaginationTests {
     }
   }
 
-  @Test("Failed pagination stops retrying in a loop and allows the empty state to appear")
-  func failedPaginationStopsRetryingAndShowsEmptyState() async throws {
+  @Test("Single pagination start follows several unmatched pages to the end across post-cursor waits")
+  func singleStartFollowsMultipleUnmatchedPagesToEndWithPostCursorWait() async throws {
+    try await withStubbedChat { appState, server in
+      defer { server.releaseHeldPages() }
+      let session = ChatTabSessionController()
+      let firstRead = try makeBlueskyConvo(id: "read-1", meDID: appState.userDID, unreadCount: 0)
+      let secondRead = try makeBlueskyConvo(id: "read-2", meDID: appState.userDID, unreadCount: 0)
+      let thirdRead = try makeBlueskyConvo(id: "read-3", meDID: appState.userDID, unreadCount: 0)
+      let fourthRead = try makeBlueskyConvo(id: "read-4", meDID: appState.userDID, unreadCount: 0)
+
+      server.answer(listConvosPath, with: try encodePage(cursor: "page-2", convos: [firstRead]))
+      await appState.chatManager.loadConversations(refresh: true)
+      session.syncAcceptedConversations(appState.chatManager.acceptedConversations, appState: appState)
+      session.activeFilter = .unread
+
+      // Hold getUnreadCounts so ChatManager.loadConversations pauses after updating conversationsCursor.
+      server.holdRequests(for: getUnreadCountsPath)
+      server.answer(listConvosPath, with: try encodePage(cursor: "page-3", convos: [secondRead]))
+
+      let paginationTask = Task {
+        await session.loadNextBlueskyPage(for: appState.chatManager)
+      }
+
+      try await waitUntil {
+        appState.chatManager.conversationsCursor == "page-3" && server.heldRequestCount == 1
+      }
+      #expect(session.isLoadingNextBlueskyPage)
+      #expect(!session.shouldShowFilteredEmpty(for: appState.chatManager))
+      // A redundant trigger while the cursor has already changed must not break or duplicate the run.
+      await session.loadNextBlueskyPage(for: appState.chatManager)
+      #expect(listConvosRequestCount(on: server) == 2)
+
+      server.answer(listConvosPath, with: try encodePage(cursor: "page-4", convos: [thirdRead]))
+      server.releaseHeldPages()
+      try await waitUntil {
+        appState.chatManager.conversationsCursor == "page-4" && server.heldRequestCount == 2
+      }
+      #expect(session.isLoadingNextBlueskyPage)
+
+      server.answer(listConvosPath, with: try encodePage(cursor: nil, convos: [fourthRead]))
+      server.releaseHeldPages()
+      try await waitUntil {
+        appState.chatManager.conversationsCursor == nil && server.heldRequestCount == 3
+      }
+      server.releaseHeldPages()
+
+      await paginationTask.value
+
+      #expect(listConvosRequestCount(on: server) == 4)
+      #expect(appState.chatManager.conversationsCursor == nil)
+      #expect(!session.isLoadingNextBlueskyPage)
+      #expect(!session.shouldShowPagination(for: appState.chatManager))
+      #expect(!session.shouldShowPaginationFailure(for: appState.chatManager))
+      #expect(session.shouldShowFilteredEmpty(for: appState.chatManager))
+    }
+  }
+
+  @Test("Failed pagination stops retrying, keeps empty state hidden while cursor remains, and supports Try Again")
+  func failedPaginationStopsRetryingAndShowsRetryState() async throws {
     try await withStubbedChat { appState, server in
       let session = ChatTabSessionController()
+      session.coordinator.mlsEnabled = true
       let readConvo = try makeBlueskyConvo(id: "read-1", meDID: appState.userDID, unreadCount: 0)
+      let secondRead = try makeBlueskyConvo(id: "read-2", meDID: appState.userDID, unreadCount: 0)
 
       server.answer(listConvosPath, with: try encodePage(cursor: "page-2", convos: [readConvo]))
       await appState.chatManager.loadConversations(refresh: true)
@@ -198,6 +272,7 @@ struct ChatInboxFilterPaginationTests {
       session.activeFilter = .unread
 
       #expect(session.shouldShowPagination(for: appState.chatManager))
+      #expect(!session.shouldShowPaginationFailure(for: appState.chatManager))
       #expect(!session.shouldShowFilteredEmpty(for: appState.chatManager))
 
       // Fail the next page request while the cursor stays non-nil.
@@ -208,11 +283,30 @@ struct ChatInboxFilterPaginationTests {
       #expect(appState.chatManager.conversationsCursor == "page-2")
       #expect(appState.chatManager.lastConversationsLoadFailed)
       #expect(!session.shouldShowPagination(for: appState.chatManager))
-      #expect(session.shouldShowFilteredEmpty(for: appState.chatManager))
+      #expect(session.shouldShowPaginationFailure(for: appState.chatManager))
+      #expect(!session.shouldShowFilteredEmpty(for: appState.chatManager))
 
       // Calling loadNextBlueskyPage again must not retry in a loop.
       await session.loadNextBlueskyPage(for: appState.chatManager)
       #expect(listConvosRequestCount(on: server) == 2)
+
+      // Retry remains available on other Bluesky-paginated filters, and hidden on Encrypted.
+      session.activeFilter = .all
+      #expect(session.shouldShowPaginationFailure(for: appState.chatManager))
+      session.activeFilter = .encrypted
+      #expect(!session.shouldShowPaginationFailure(for: appState.chatManager))
+      session.activeFilter = .unread
+
+      // Try Again clears the stop, loads the remaining page, and shows the empty state once cursor is nil.
+      server.answer(listConvosPath, with: try encodePage(cursor: nil, convos: [secondRead]))
+      await session.retryBlueskyPagination(for: appState.chatManager)
+
+      #expect(listConvosRequestCount(on: server) == 3)
+      #expect(appState.chatManager.conversationsCursor == nil)
+      #expect(!appState.chatManager.lastConversationsLoadFailed)
+      #expect(!session.shouldShowPagination(for: appState.chatManager))
+      #expect(!session.shouldShowPaginationFailure(for: appState.chatManager))
+      #expect(session.shouldShowFilteredEmpty(for: appState.chatManager))
     }
   }
 }

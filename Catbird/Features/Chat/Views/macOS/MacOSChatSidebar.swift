@@ -246,15 +246,7 @@ struct MacOSChatSidebar: View {
           sidebarConversationRow(for: item)
         }
 
-        if session.shouldShowPagination(for: appState.chatManager) {
-          ProgressView()
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, Space.sm)
-            .listRowBackground(Color.clear)
-            .task(id: appState.chatManager.conversationsCursor) {
-              await session.loadNextBlueskyPage(for: appState.chatManager)
-            }
-        }
+        paginationFooter
       }
     }
 
@@ -338,4 +330,27 @@ struct MacOSChatSidebar: View {
       )
   }
 }
+
+  extension MacOSChatSidebar {
+    @ViewBuilder
+    private var paginationFooter: some View {
+      if session.shouldShowPagination(for: appState.chatManager) {
+        ProgressView()
+          .frame(maxWidth: .infinity)
+          .padding(.vertical, Space.sm)
+          .listRowBackground(Color.clear)
+          .task(id: session.effectiveFilter) {
+            await session.loadNextBlueskyPage(for: appState.chatManager)
+          }
+      } else if session.shouldShowPaginationFailure(for: appState.chatManager) {
+        ChatInboxPaginationFailureRow {
+          Task {
+            await session.retryBlueskyPagination(for: appState.chatManager)
+          }
+        }
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+      }
+    }
+  }
 #endif

@@ -43,7 +43,7 @@ final class ChatTabSessionController {
   var isCustomServerUnauthorizedError: Bool = false
   var dismissedSpacesNoticeKey: String?
   var blueskyPaginationStoppedOnFailure: Bool = false
-  @ObservationIgnored var isLoadingNextBlueskyPage: Bool = false
+  var isLoadingNextBlueskyPage: Bool = false
 
   let userDefaults: UserDefaults
   let triageDefaults: UserDefaults
@@ -107,14 +107,22 @@ final class ChatTabSessionController {
     guard hasMoreBlueskyPages(for: chatManager), !chatManager.loadingConversations else {
       return false
     }
-    if !chatManager.acceptedConversations.isEmpty {
-      return true
+    return isPaginationRowEligible(for: chatManager)
+  }
+
+  func shouldShowPaginationFailure(for chatManager: ChatManager) -> Bool {
+    guard hasUnloadedBlueskyPages(for: chatManager),
+      !chatManager.loadingConversations,
+      !isLoadingNextBlueskyPage,
+      blueskyPaginationStoppedOnFailure || chatManager.lastConversationsLoadFailed
+    else {
+      return false
     }
-    return isFilteredResultEmpty
+    return isPaginationRowEligible(for: chatManager)
   }
 
   func shouldShowFilteredEmpty(for chatManager: ChatManager) -> Bool {
-    isFilteredResultEmpty && !hasMoreBlueskyPages(for: chatManager)
+    isFilteredResultEmpty && !hasUnloadedBlueskyPages(for: chatManager)
   }
 
   func isContactChatDisabled(_ profile: ChatBskyActorDefs.ProfileViewBasic) -> Bool {

@@ -183,6 +183,8 @@
 
           if self.session.shouldShowPagination(for: self.appState.chatManager) {
             self.paginationView
+          } else if self.session.shouldShowPaginationFailure(for: self.appState.chatManager) {
+            self.paginationFailureView
           }
 
           Spacer()
@@ -267,9 +269,20 @@
         .padding(Space.lg)
         .listRowSeparator(.hidden)
         .themedListRowBackground(self.appState.themeManager, appSettings: self.appState.appSettings)
-        .task(id: self.appState.chatManager.conversationsCursor) {
+        .task(id: self.session.effectiveFilter) {
           await self.session.loadNextBlueskyPage(for: self.appState.chatManager)
         }
+    }
+
+    @ViewBuilder
+    private var paginationFailureView: some View {
+      ChatInboxPaginationFailureRow {
+        Task {
+          await self.session.retryBlueskyPagination(for: self.appState.chatManager)
+        }
+      }
+      .listRowSeparator(.hidden)
+      .themedListRowBackground(self.appState.themeManager, appSettings: self.appState.appSettings)
     }
 
     @ViewBuilder
