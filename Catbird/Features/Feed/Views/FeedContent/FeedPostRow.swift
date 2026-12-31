@@ -80,20 +80,11 @@ struct FeedPostRow: View, Identifiable {
   #if os(macOS)
     @Environment(\.catbirdTheme) private var catbirdTheme
   #endif
-  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
     @State private var isSmartFilterRevealed = false
 
     private var effectiveInvalidateHeight: (() -> Void)? {
         onHeightInvalidated ?? inheritedInvalidateFeedRowHeight
     }
-
-  private var effectiveReduceMotion: Bool {
-    AccessibilityAccommodationPolicy.isEnabled(
-      system: systemReduceMotion,
-      app: accessibilityPolicy.reduceMotion
-    )
-  }
 
   private var smartFilterAuthorName: String {
     guard let author = (try? viewModel.post.feedViewPost)?.post.author else { return "" }
@@ -127,12 +118,11 @@ struct FeedPostRow: View, Identifiable {
           ruleID: ruleID,
           authorName: smartFilterAuthorName
         ) {
-          Motion.withAnimation(MotionIntent.enter, reduceMotion: effectiveReduceMotion) {
+          withoutRevealAnimation {
             isSmartFilterRevealed = true
           }
           effectiveInvalidateHeight?()
         }
-        .catbirdTransition(.opacity)
             } else {
                 EnhancedFeedPost(
                     cachedPost: viewModel.post,
@@ -153,7 +143,6 @@ struct FeedPostRow: View, Identifiable {
                         SmartFilterPendingIndicator().id(viewModel.post.id)
                     }
                 }
-        .catbirdTransition(.opacity)
             }
             
             // Full-width divider

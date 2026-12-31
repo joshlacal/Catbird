@@ -51,8 +51,12 @@ struct RepostHeaderView: View {
   /// badge keeps the surrounding typography and truncation.
   private var repostedByText: Text {
     let hideBadges = appState?.preferencesManager.hideVerificationBadges ?? false
-    return RepostHeaderLabel.title(name: reposterName, badge: VerificationBadge.inlineText(
-      for: reposterVerification, did: reposterDID, hideBadges: hideBadges))
+    return RepostHeaderLabel.title(
+      name: reposterName,
+      badge: VerificationBadge.inlineText(
+        for: reposterVerification, did: reposterDID, hideBadges: hideBadges),
+      fontManager: appState?.fontManager ?? .environmentDefault
+    )
   }
 
   private var repostedByAccessibilityLabel: String {
@@ -95,9 +99,14 @@ struct RepostHeaderLabel: View {
     .padding(.leading, Space.xs)
   }
 
-  static func title(name: String, badge: Text?) -> Text {
+  static func title(
+    name: String,
+    badge: Text?,
+    fontManager: FontManager = .environmentDefault
+  ) -> Text {
     if let badge {
-      let nameWithBadge = Text(name) + Text(verbatim: " ") + badge
+      let nameWithBadge =
+        Text(name) + Text(verbatim: " ") + badge.appFont(AppTextRole.caption2, fontManager: fontManager)
       return Text(
         "Reposted by \(nameWithBadge)",
         comment: "Repost attribution header — variable is the reposter's display name or handle"
