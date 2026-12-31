@@ -130,6 +130,47 @@ struct FeedAndChatAccessibilityTests {
     #expect(source.contains(".accessibilityAction {"))
     #expect(source.contains("CatbirdAccessibilityCopy.revealImageAction"))
     #expect(source.contains("CatbirdAccessibilityCopy.openFullscreenAction"))
+    #expect(source.contains("PlatformHaptics.selection()"))
+    #expect(!source.contains("UISelectionFeedbackGenerator()"))
+    #expect(source.contains(".simultaneousGesture(interactionGesture)"))
+    #expect(!source.contains(".highPriorityGesture("))
+    #expect(source.contains(".accessibilityAdjustableAction {"))
+  }
+
+  @Test("GalleryScrubberDrag yields to vertical scrolling and scrubs only on horizontal drags")
+  func galleryScrubberDragDirectionalLocking() {
+    var drag = GalleryScrubberDrag.undecided
+    drag.begin(translation: CGSize(width: 6, height: 2), originIndex: 1)
+    #expect(drag == .undecided)
+    #expect(!drag.isScrubbing)
+    #expect(drag.targetIndex(translationWidth: 6, totalCount: 6) == nil)
+
+    // Vertical drag locks to scrolling and ignores subsequent horizontal drift.
+    drag.begin(translation: CGSize(width: 3, height: -10), originIndex: 1)
+    #expect(drag == .scrolling)
+    #expect(!drag.isScrubbing)
+    drag.begin(translation: CGSize(width: 40, height: -10), originIndex: 1)
+    #expect(drag == .scrolling)
+    #expect(drag.targetIndex(translationWidth: 40, totalCount: 6) == nil)
+
+    // Diagonal drag also yields to vertical scroll.
+    drag.reset()
+    drag.begin(translation: CGSize(width: 10, height: 9), originIndex: 2)
+    #expect(drag == .scrolling)
+    #expect(drag.targetIndex(translationWidth: 36, totalCount: 6) == nil)
+
+    // Horizontal drag locks to scrubbing, steps by pointsPerStep, and clamps to bounds.
+    drag.reset()
+    drag.begin(translation: CGSize(width: 18, height: 2), originIndex: 1)
+    #expect(drag == .scrubbing(originIndex: 1))
+    #expect(drag.isScrubbing)
+    #expect(drag.targetIndex(translationWidth: 18, totalCount: 6) == 2)
+    #expect(drag.targetIndex(translationWidth: 36, totalCount: 6) == 3)
+    #expect(drag.targetIndex(translationWidth: 200, totalCount: 6) == 5)
+    #expect(drag.targetIndex(translationWidth: -200, totalCount: 6) == 0)
+
+    drag.reset()
+    #expect(drag == .undecided)
   }
 
   @Test("ActionButtonsView and UnifiedQuickReactionBar enforce ControlHeight.minHitTarget")

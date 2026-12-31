@@ -36,9 +36,19 @@ public struct FileRuleExemptions: Sendable {
       exempt.insert(.rawFont)
     }
 
+    if normalized.contains("Packages/CatbirdShared/Sources/CatbirdSharedUI/") {
+      exempt.insert(.rawCornerRadius)
+      exempt.insert(.rawFont)
+    }
+
     if normalized.hasSuffix("CatbirdFeedWidget/Shared/WidgetDesignSystem.swift")
       || normalized.hasSuffix("CatbirdNotificationWidget/NotificationWidgetDesignSystem.swift")
     {
+      exempt.insert(.rawColor)
+    }
+
+    // The share extension does not link CatbirdSharedUI, so its token file owns its primitives.
+    if normalized.hasSuffix("SharedDraftImporter/ShareDesignSystem.swift") {
       exempt.insert(.rawCornerRadius)
       exempt.insert(.rawFont)
       exempt.insert(.rawColor)

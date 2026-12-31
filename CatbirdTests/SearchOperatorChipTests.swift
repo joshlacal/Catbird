@@ -134,4 +134,139 @@ struct SearchOperatorChipTests {
     #expect(options.prefix(4).map(\.code) == ["ja", "fr", "es", "en"])
     #expect(Set(options.map(\.code)).count == options.count)
   }
+
+  @Test("strippingEmptyTrailingHandleOperator removes dangling from:/mentions: but preserves partial handles")
+  func strippingEmptyTrailingHandleOperator() {
+    #expect(SearchOperatorQueryEditor.strippingEmptyTrailingHandleOperator(from: "") == "")
+    #expect(SearchOperatorQueryEditor.strippingEmptyTrailingHandleOperator(from: "atproto") == "atproto")
+    #expect(SearchOperatorQueryEditor.strippingEmptyTrailingHandleOperator(from: "from:") == "")
+    #expect(SearchOperatorQueryEditor.strippingEmptyTrailingHandleOperator(from: "FROM:") == "")
+    #expect(SearchOperatorQueryEditor.strippingEmptyTrailingHandleOperator(from: "mentions:") == "")
+    #expect(SearchOperatorQueryEditor.strippingEmptyTrailingHandleOperator(from: "from:@") == "")
+    #expect(SearchOperatorQueryEditor.strippingEmptyTrailingHandleOperator(from: "atproto from:") == "atproto ")
+    #expect(
+      SearchOperatorQueryEditor.strippingEmptyTrailingHandleOperator(from: "from:alice.bsky.social mentions:")
+        == "from:alice.bsky.social "
+    )
+    // Non-empty partial handles and whitespace-terminated tokens remain intact.
+    #expect(
+      SearchOperatorQueryEditor.strippingEmptyTrailingHandleOperator(from: "atproto from:ali")
+        == "atproto from:ali"
+    )
+    #expect(
+      SearchOperatorQueryEditor.strippingEmptyTrailingHandleOperator(from: "atproto from: ")
+        == "atproto from: "
+    )
+  }
+
+  @Test("Tapping since:, until:, or lang: with incomplete handle switches picker and clears dangling token")
+  func switchFromIncompleteHandleToDateOrLanguagePicker() {
+    let fromQuery = SearchOperatorQueryEditor.insertOperator(.from, into: "atproto")
+    var picker = SearchOperatorActivePicker.initial(for: fromQuery)
+    #expect(picker == .handle(SearchOperatorHandleContext(operatorToken: .from, partialHandle: "")))
+    #expect(SearchOperatorQueryEditor.isTokenSelected(.from, activePicker: picker, in: fromQuery))
+
+    // Tap since: while from: is incomplete.
+    let toSince = picker.transitioningOnTap(of: .since, query: fromQuery)
+    #expect(toSince.activePicker == .date(.since))
+    #expect(toSince.updatedQuery == "atproto ")
+
+    let queryAfterSince = toSince.updatedQuery ?? fromQuery
+    picker = toSince.activePicker.syncing(withQuery: queryAfterSince)
+    #expect(picker == .date(.since))
+    #expect(picker.isActive)
+    #expect(SearchOperatorQueryEditor.isTokenSelected(.since, activePicker: picker, in: queryAfterSince))
+    #expect(!SearchOperatorQueryEditor.isTokenSelected(.from, activePicker: picker, in: queryAfterSince))
+
+    // Switch directly from since: to until:, then to lang:.
+    let toUntil = picker.transitioningOnTap(of: .until, query: queryAfterSince)
+    #expect(toUntil.activePicker == .date(.until))
+    #expect(toUntil.updatedQuery == nil)
+
+    let toLang = toUntil.activePicker.transitioningOnTap(of: .lang, query: queryAfterSince)
+    #expect(toLang.activePicker == .language)
+    #expect(toLang.updatedQuery == nil)
+    #expect(SearchOperatorQueryEditor.isTokenSelected(.lang, activePicker: toLang.activePicker, in: queryAfterSince))
+    #expect(!SearchOperatorQueryEditor.isTokenSelected(.until, activePicker: toLang.activePicker, in: queryAfterSince))
+
+    // Tapping lang: again toggles it off.
+    let toggledOff = toLang.activePicker.transitioningOnTap(of: .lang, query: queryAfterSince)
+    #expect(toggledOff.activePicker == .none)
+    #expect(!toggledOff.activePicker.isActive)
+    #expect(toggledOff.updatedQuery == nil)
+  }
+
+  @Test("Tapping lang: while mentions: is empty strips dangling mentions: and highlights only lang:")
+  func switchFromEmptyMentionsToLanguagePicker() {
+    let mentionsQuery = "mentions:"
+    let picker = SearchOperatorActivePicker.initial(for: mentionsQuery)
+    #expect(picker == .handle(SearchOperatorHandleContext(operatorToken: .mentions, partialHandle: "")))
+
+    let toLang = picker.transitioningOnTap(of: .lang, query: mentionsQuery)
+    #expect(toLang.activePicker == .language)
+    #expect(toLang.updatedQuery == "")
+
+    let synced = toLang.activePicker.syncing(withQuery: "")
+    #expect(synced == .language)
+    #expect(SearchOperatorQueryEditor.isTokenSelected(.lang, activePicker: synced, in: ""))
+    #expect(!SearchOperatorQueryEditor.isTokenSelected(.mentions, activePicker: synced, in: ""))
+  }
+
+  @Test("Tapping non-date/non-language operators or editing into a handle clears active date or language picker")
+  func clearingDateAndLanguagePickersWithoutStaleReopen() {
+    // Tapping from:, mentions:, domain:, has:media, has:links clears .date / .language.
+    let fromTransition = SearchOperatorActivePicker.date(.since).transitioningOnTap(of: .from, query: "swift")
+    #expect(fromTransition.updatedQuery == "swift from:")
+    #expect(
+      fromTransition.activePicker
+        == .handle(SearchOperatorHandleContext(operatorToken: .from, partialHandle: ""))
+    )
+
+    let mentionsTransition = SearchOperatorActivePicker.language.transitioningOnTap(of: .mentions, query: "swift")
+    #expect(mentionsTransition.updatedQuery == "swift mentions:")
+    #expect(
+      mentionsTransition.activePicker
+        == .handle(SearchOperatorHandleContext(operatorToken: .mentions, partialHandle: ""))
+    )
+
+    let domainTransition = SearchOperatorActivePicker.date(.until).transitioningOnTap(of: .domain, query: "swift")
+    #expect(domainTransition.updatedQuery == "swift domain:")
+    #expect(domainTransition.activePicker == .none)
+
+    let mediaTransition = SearchOperatorActivePicker.language.transitioningOnTap(of: .hasMedia, query: "swift")
+    #expect(mediaTransition.updatedQuery == "swift has:media ")
+    #expect(mediaTransition.activePicker == .none)
+
+    let linksTransition = SearchOperatorActivePicker.date(.since).transitioningOnTap(of: .hasLinks, query: "swift")
+    #expect(linksTransition.updatedQuery == "swift has:links ")
+    #expect(linksTransition.activePicker == .none)
+
+    // Typing a handle token while date picker is open transitions to handle suggestions and clears date state.
+    let resumedHandle = SearchOperatorActivePicker.date(.since).syncing(withQuery: "swift from:ali")
+    #expect(
+      resumedHandle
+        == .handle(SearchOperatorHandleContext(operatorToken: .from, partialHandle: "ali"))
+    )
+
+    // Completing or spacing past the handle token returns to .none — never reopening the prior date picker.
+    let afterCompletingHandle = resumedHandle.syncing(withQuery: "swift from:alice.bsky.social ")
+    #expect(afterCompletingHandle == .none)
+    #expect(!afterCompletingHandle.isActive)
+  }
+
+  @Test("Switching from non-empty partial handle to date picker preserves text and never reopens after dismiss")
+  func nonEmptyPartialHandleToDatePickerAndDismiss() {
+    let partialQuery = "swift from:ali"
+    var picker = SearchOperatorActivePicker.initial(for: partialQuery)
+    #expect(picker == .handle(SearchOperatorHandleContext(operatorToken: .from, partialHandle: "ali")))
+
+    let toDate = picker.transitioningOnTap(of: .since, query: partialQuery)
+    #expect(toDate.activePicker == .date(.since))
+    #expect(toDate.updatedQuery == nil)
+
+    // Dismissing date picker transitions to .none; spacing past the handle token keeps picker .none.
+    picker = .none
+    let afterSpace = picker.syncing(withQuery: "swift from:ali ")
+    #expect(afterSpace == .none)
+  }
 }

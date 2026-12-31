@@ -34,6 +34,8 @@ final class CircleFeedModel {
   /// Opening results for encrypted items, by post URI. Plaintext items are
   /// never entered here.
   private(set) var opened: [ATProtocolURI: CircleOpenedItem] = [:]
+  /// Short failure messages from the last single-post retry, by post URI.
+  private(set) var retryErrors: [ATProtocolURI: String] = [:]
   /// Owner handles (by DID) for the "waiting for access" row.
   private(set) var ownerHandles: [String: String] = [:]
   let service: CircleService
@@ -42,9 +44,9 @@ final class CircleFeedModel {
   private let cache: CircleFeedCache
   @ObservationIgnored private let authCoordinator: CircleAppViewAuthCoordinator
   private let activeDIDProvider: (@MainActor () -> String?)?
-  @ObservationIgnored private let openerProvider: (@MainActor () -> CirclePostOpener?)?
+  @ObservationIgnored let openerProvider: (@MainActor () -> CirclePostOpener?)?
   @ObservationIgnored private let ownerHandleResolver: (@Sendable (DID) async -> String?)?
-  private var currentGeneration: Int = 0
+  var currentGeneration: Int = 0
   @ObservationIgnored private var muteObserver: NSObjectProtocol?
   @ObservationIgnored private var deleteObserver: NSObjectProtocol?
   @ObservationIgnored private var accountInvalidatedObserver: NSObjectProtocol?
@@ -169,7 +171,7 @@ final class CircleFeedModel {
     }
   }
 
-  private func resolveActiveDID(override: (@MainActor () -> String?)? = nil) -> String? {
+  func resolveActiveDID(override: (@MainActor () -> String?)? = nil) -> String? {
     if let override {
       return override()
     }
@@ -199,6 +201,13 @@ final class CircleFeedModel {
     let requestGeneration = currentGeneration
     try await fetchNextPage(activeAccountCheck: activeAccountCheck)
     await openEncryptedItems(generation: requestGeneration, activeAccountCheck: activeAccountCheck)
+  }
+
+  func clearRetryError(for uri: ATProtocolURI) { retryErrors[uri] = nil }
+  func setRetryError(_ message: String, for uri: ATProtocolURI) { retryErrors[uri] = message }
+  func applyRetryOutcome(_ item: CircleOpenedItem, failureMessage: String?, for uri: ATProtocolURI) {
+    opened[uri] = item
+    retryErrors[uri] = failureMessage
   }
 
   /// The owner handle shown on a `.pendingKey` row, once resolved.
@@ -366,11 +375,12 @@ final class CircleFeedModel {
     let liveURIs = Set(items.compactMap { $0.post.postURI })
     for (uri, item) in results where liveURIs.contains(uri) {
       opened[uri] = item
+      if case .post = item { retryErrors[uri] = nil }
     }
     await resolveOwnerHandles(for: targets.filter { opened[$0.post.postURI ?? CirclePostOpener.unknownURI]?.isPendingKey == true })
   }
 
-  private func resolveOwnerHandles(for pendingItems: [BlueCatbirdCircleDefs.FeedItem]) async {
+  func resolveOwnerHandles(for pendingItems: [BlueCatbirdCircleDefs.FeedItem]) async {
     var owners: [String: DID] = [:]
     for item in pendingItems where ownerHandles[item.circle.owner.didString()] == nil {
       owners[item.circle.owner.didString()] = item.circle.owner
@@ -426,6 +436,7 @@ final class CircleFeedModel {
   private func pruneOpened() {
     let live = Set(items.compactMap { $0.post.postURI })
     opened = opened.filter { live.contains($0.key) }
+    retryErrors = retryErrors.filter { live.contains($0.key) }
   }
 
   /// Purges in-memory cached posts and images for an unavailable Space.
@@ -473,6 +484,7 @@ final class CircleFeedModel {
     } else if self.space?.uriString() == deletedSpace.uriString() {
       items.removeAll()
       opened.removeAll()
+      retryErrors.removeAll()
       accessState = .removed
       cursor = nil
       Task { [accountDID, cache] in
@@ -487,6 +499,7 @@ final class CircleFeedModel {
     currentGeneration += 1
     items.removeAll()
     opened.removeAll()
+    retryErrors.removeAll()
     ownerHandles.removeAll()
     cursor = nil
     error = nil
