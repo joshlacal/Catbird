@@ -244,7 +244,7 @@ struct TimelineScrubberRail: View {
   @Environment(\.catbirdTheme) private var theme
   @State private var scrollOffset: CGFloat = 0
 
-  static func stopIndex(
+  nonisolated static func stopIndex(
     forViewportY viewportY: CGFloat,
     scrollOffset: CGFloat,
     rowHeight: CGFloat,
@@ -274,11 +274,8 @@ struct TimelineScrubberRail: View {
               )
               .foregroundStyle(isActive || stop.isYear ? theme.accentText : theme.text(.secondary))
               .lineLimit(1)
-              .frame(
-                minWidth: ControlHeight.minHitTarget,
-                height: ControlHeight.minHitTarget,
-                alignment: .trailing
-              )
+              .frame(minWidth: ControlHeight.minHitTarget, alignment: .trailing)
+              .frame(height: ControlHeight.minHitTarget)
               .padding(.trailing, Space.sm)
               .contentShape(Rectangle())
           }

@@ -42,7 +42,7 @@ struct RepositoryUniversalSearchView: View {
     .background(theme.surface(.canvas))
     .onAppear {
       viewModel.setModelContext(modelContext)
-      syncSearchQuery(searchQuery, immediate: true)
+      syncSearchQuery(searchQuery, immediate: searchQuery.count >= 2)
     }
     .onChange(of: searchQuery) { _, newValue in
       syncSearchQuery(newValue, immediate: false)
