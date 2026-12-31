@@ -307,9 +307,11 @@ struct NativeFeedRowRepostContent: @unchecked Sendable {
       self.reposterDID = reposterDID
       self.reposterName = reposterName
       self.verification = verification
-      self.text = text ?? String(
-        localized: "Reposted by \(reposterName)",
-        comment: "Repost attribution header — variable is the reposter's display name or handle")
+      self.text =
+        text
+        ?? String(
+          localized: "Reposted by \(reposterName)",
+          comment: "Repost attribution header — variable is the reposter's display name or handle")
       self.attributedText = attributedText
       self.accessibilityLabel = accessibilityLabel
     }

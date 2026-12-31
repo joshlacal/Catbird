@@ -205,11 +205,11 @@ struct NativeFeedRowControllerTests {
     }
     #expect(hidden != nil)
   }
-}
+  }
 
-// MARK: - Safe areas
+  // MARK: - Safe areas
 
-extension NativeFeedRowControllerTests {
+  extension NativeFeedRowControllerTests {
     @Test("Landscape horizontal safe-area insets settle without a reconfigure loop and align every row")
   func landscapeSafeAreaInsetsSettleWithoutHorizontalLoop() async throws {
     let appState = try await makeAppState("nativerowlandscape")

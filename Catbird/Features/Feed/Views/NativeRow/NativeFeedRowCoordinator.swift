@@ -754,17 +754,17 @@ final class NativeFeedRowCoordinator {
           entry.signature == signature, case .native(let row) = entry.decision else {
       return nil
     }
-    func extractVideo(from embed: Row.PreparedEmbed?) -> NativeFeedRowEmbedContent.VideoContent? {
-      switch embed {
-      case .video(let video), .recordWithVideo(let video, _):
-        return video
-      case .quote(let quote), .recordWithMedia(_, let quote), .recordWithExternal(_, let quote),
-           .recordWithGallery(_, let quote):
-        return quote.video
+      func extractVideo(from embed: Row.PreparedEmbed?) -> NativeFeedRowEmbedContent.VideoContent? {
+        switch embed {
+        case .video(let video), .recordWithVideo(let video, _):
+          return video
+        case .quote(let quote), .recordWithMedia(_, let quote), .recordWithExternal(_, let quote),
+          .recordWithGallery(_, let quote):
+          return quote.video
         case .images, .external, .galleryCarousel, .leaf, nil:
-        return nil
+          return nil
+        }
       }
-    }
     let videoContent = extractVideo(from: row.embed) ?? extractVideo(from: row.parentPost?.embed)
       guard let video = videoContent, !video.isGif, let cid = video.cid else { return nil }
     return VideoModel(
@@ -2427,7 +2427,8 @@ final class NativeFeedRowCoordinator {
         contentAccessibilityIdentifier: "post.\(uri)",
         avatarAccessibilityLabel: String(
           localized: "\(handle), view profile",
-          comment: "VoiceOver label for a post author's avatar button — variable is the author's display name or handle."
+          comment:
+            "VoiceOver label for a post author's avatar button — variable is the author's display name or handle."
         ),
         createdAt: post.indexedAt.date,
         displayName: "",

@@ -85,8 +85,8 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
     var quoteTimeText: String? {
       switch self {
       case .quote(let quote), .recordWithMedia(_, _, let quote),
-          .recordWithVideo(_, _, let quote), .recordWithExternal(_, let quote),
-           .recordWithGallery(_, let quote):
+        .recordWithVideo(_, _, let quote), .recordWithExternal(_, let quote),
+        .recordWithGallery(_, let quote):
         return quote.timeText
       case .leaf(_, let quote):
         return quote?.timeText
@@ -103,8 +103,8 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
     var quoteIsAutomated: Bool {
       switch self {
       case .quote(let quote), .recordWithMedia(_, _, let quote),
-          .recordWithVideo(_, _, let quote), .recordWithExternal(_, let quote),
-           .recordWithGallery(_, let quote):
+        .recordWithVideo(_, _, let quote), .recordWithExternal(_, let quote),
+        .recordWithGallery(_, let quote):
         return quote.isAutomated
       case .leaf(_, let quote):
         return quote?.isAutomated ?? false
@@ -289,21 +289,21 @@ enum FeedRowEmbedLayout: Equatable, Sendable {
       case .galleryCarousel(let galleryFrame): return galleryFrame
       case .recordWithGallery(let galleryFrame, let quote): return galleryFrame.union(quote.frame)
       case .leaf(let leafFrame, let quote): return quote.map { leafFrame.union($0.frame) } ?? leafFrame
+      }
     }
-  }
 
-  /// The quoted post's card, if the embed has one.
-  var quote: QuoteLayout? {
-    switch self {
-    case .quote(let quote), .recordWithMedia(_, let quote), .recordWithVideo(_, let quote),
-      .recordWithExternal(_, let quote), .recordWithGallery(_, let quote):
-      return quote
-    case .leaf(_, let quote):
-      return quote
-    case .images, .external, .video, .galleryCarousel:
-      return nil
+    /// The quoted post's card, if the embed has one.
+    var quote: QuoteLayout? {
+      switch self {
+      case .quote(let quote), .recordWithMedia(_, let quote), .recordWithVideo(_, let quote),
+        .recordWithExternal(_, let quote), .recordWithGallery(_, let quote):
+        return quote
+      case .leaf(_, let quote):
+        return quote
+      case .images, .external, .video, .galleryCarousel:
+        return nil
+      }
     }
-  }
 
   struct ImagesLayout: Equatable, Sendable {
     let frame: CGRect

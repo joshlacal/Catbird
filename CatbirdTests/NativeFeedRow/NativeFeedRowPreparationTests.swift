@@ -133,8 +133,8 @@ struct NativeFeedRowPreparationTests {
     let prepared = try #require(fixture.coordinator.decision(forPostID: post.id))
     let built = try #require(fixture.reference.decision(forPostID: post.id))
     switch (prepared, built) {
-      case (.unreadable, .unreadable):
-        break
+    case (.unreadable, .unreadable):
+      break
     case (.native(let preparedRow), .native(let builtRow)):
       try expectSameNativeRow(preparedRow, builtRow, post: post, in: fixture)
     default:
