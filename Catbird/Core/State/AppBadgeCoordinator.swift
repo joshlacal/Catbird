@@ -12,11 +12,6 @@ final class AppBadgeCoordinator {
   typealias BadgeWriteCompletion = @MainActor (Error?) -> Void
   typealias BadgeWriter = @MainActor (Int, @escaping BadgeWriteCompletion) -> Void
 
-  private struct InFlightWrite {
-    let generation: UInt64
-    let target: Int
-  }
-
   private static let logger = Logger(subsystem: "blue.catbird", category: "AppBadge")
 
   private(set) var socialUnreadCount = 0
@@ -28,7 +23,7 @@ final class AppBadgeCoordinator {
   }
 
   private var lastConfirmedBadgeCount: Int?
-  private var inFlightWrite: InFlightWrite?
+  private var inFlightBadgeTarget: Int?
   private var writeGeneration: UInt64 = 0
   private let canWriteBadge: @MainActor () -> Bool
   private let canClearBadgeOnCleanup: @MainActor () -> Bool
@@ -75,7 +70,7 @@ final class AppBadgeCoordinator {
     socialUnreadCount = 0
     chatUnreadCount = 0
     mlsUnreadCount = 0
-    inFlightWrite = nil
+    inFlightBadgeTarget = nil
     lastConfirmedBadgeCount = nil
 
     guard canClearBadgeOnCleanup() else {
@@ -90,7 +85,7 @@ final class AppBadgeCoordinator {
     guard canWriteBadge() else { return }
 
     let target = totalUnreadCount
-    let effectiveBadgeCount = inFlightWrite?.target ?? lastConfirmedBadgeCount
+    let effectiveBadgeCount = inFlightBadgeTarget ?? lastConfirmedBadgeCount
     if !force, effectiveBadgeCount == target {
       return
     }
@@ -101,7 +96,7 @@ final class AppBadgeCoordinator {
   private func dispatchBadgeWrite(_ target: Int, isCleanup: Bool) {
     writeGeneration &+= 1
     let generation = writeGeneration
-    inFlightWrite = InFlightWrite(generation: generation, target: target)
+    inFlightBadgeTarget = target
 
     badgeWriter(target) { [weak self] error in
       self?.handleWriteCompletion(
@@ -121,7 +116,7 @@ final class AppBadgeCoordinator {
   ) {
     guard generation == writeGeneration else { return }
 
-    inFlightWrite = nil
+    inFlightBadgeTarget = nil
 
     let isAuthorized = isCleanup ? canClearBadgeOnCleanup() : canWriteBadge()
     guard error == nil, isAuthorized else {
