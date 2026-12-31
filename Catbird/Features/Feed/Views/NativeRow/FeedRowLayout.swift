@@ -657,13 +657,13 @@ enum FeedRowLayoutEngine {
 
     /// Stacks the views between the header and the text: the body gate, then the label chips.
     private static func bodyLeafFrames(
-      _ extras: FeedRowSectionExtras, x: CGFloat, top: CGFloat, width: CGFloat
+      _ extras: FeedRowSectionExtras, x leading: CGFloat, top: CGFloat, width: CGFloat
     ) -> (frames: [FeedRowLeafSlot: CGRect], bottom: CGFloat) {
       var frames: [FeedRowLeafSlot: CGRect] = [:]
       var bottom = top
       for slot in [FeedRowLeafSlot.gate, .labels] {
         guard let height = extras.leafHeights[slot], slot == .gate || !extras.concealsBody else { continue }
-        let frame = CGRect(x: x, y: bottom + Space.xs, width: width, height: height)
+        let frame = CGRect(x: leading, y: bottom + Space.xs, width: width, height: height)
         frames[slot] = frame
         bottom = frame.maxY
       }
