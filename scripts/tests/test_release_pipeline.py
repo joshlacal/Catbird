@@ -742,6 +742,20 @@ class WorkflowValidationTests(unittest.TestCase):
     self.assertIn("needs.verify-macos-build.result == 'success'", gate_if)
     self.assertIn("needs.verify-macos-build.result == 'skipped'", gate_if)
 
+    # Every job after release-gate must explicitly guard against transitive skips from
+    # verify-macos-build by starting with !cancelled() and requiring success for every job in its needs list.
+    post_gate_jobs = self._assert_post_release_gate_conditions(jobs)
+    self.assertEqual(
+        post_gate_jobs,
+        {
+            "archive-ios",
+            "archive-macos",
+            "upload-glitchtip-symbols",
+            "upload-testflight",
+            "publish-release",
+        },
+    )
+
     # release-gate must have checks: read, export is_prerelease + version outputs,
     # stay within 10 minutes on Linux, and run inline entitlement, dependency, and OSV audits
     self.assertEqual(jobs["release-gate"]["runs-on"], "ubuntu-24.04")
@@ -1129,6 +1143,139 @@ class WorkflowValidationTests(unittest.TestCase):
       finally:
         server3.shutdown()
         server3.server_close()
+
+  def _assert_post_release_gate_conditions(self, jobs: dict) -> set[str]:
+    def normalize_needs(job_cfg: dict) -> list[str]:
+      raw_needs = job_cfg.get("needs", [])
+      if isinstance(raw_needs, str):
+        return [raw_needs]
+      if isinstance(raw_needs, list):
+        return list(raw_needs)
+      return []
+
+    job_names = list(jobs.keys())
+    self.assertIn("release-gate", job_names)
+    gate_index = job_names.index("release-gate")
+
+    # Collect every job declared after release-gate as well as every job transitively depending on it.
+    post_gate: set[str] = set(job_names[gate_index + 1 :])
+    frontier = {"release-gate"}
+    while frontier:
+      next_frontier: set[str] = set()
+      for name, cfg in jobs.items():
+        if name == "release-gate" or name in post_gate:
+          continue
+        if any(dep in frontier for dep in normalize_needs(cfg)):
+          post_gate.add(name)
+          next_frontier.add(name)
+      frontier = next_frontier
+
+    self.assertTrue(post_gate, msg="Expected at least one job after release-gate")
+
+    for name in sorted(post_gate):
+      cfg = jobs[name]
+      needs = normalize_needs(cfg)
+      self.assertTrue(needs, msg=f"Job '{name}' after release-gate must declare needs")
+
+      raw_if = cfg.get("if")
+      self.assertIsInstance(
+          raw_if,
+          str,
+          msg=f"Job '{name}' after release-gate must define a string 'if:' condition",
+      )
+      expr = raw_if.strip()
+      if expr.startswith("${{") and expr.endswith("}}"):
+        expr = expr[3:-2].strip()
+
+      clauses = [clause.strip() for clause in expr.split("&&")]
+      self.assertTrue(
+          clauses and clauses[0] == "!cancelled()",
+          msg=(
+              f"Job '{name}' after release-gate must start its 'if:' condition with '!cancelled()' "
+              f"(got {raw_if!r})"
+          ),
+      )
+      for dep in needs:
+        expected_clause = f"needs.{dep}.result == 'success'"
+        self.assertIn(
+            expected_clause,
+            clauses[1:],
+            msg=(
+                f"Job '{name}' after release-gate must require {expected_clause!r} "
+                f"via '&&' in its 'if:' condition (got {raw_if!r})"
+            ),
+        )
+
+    return post_gate
+
+  def test_post_release_gate_condition_validator_rejects_missing_or_incomplete_ifs(self):
+    valid_jobs = {
+        "check-macos-build": {},
+        "verify-macos-build": {"needs": ["check-macos-build"]},
+        "release-gate": {"needs": ["check-macos-build", "verify-macos-build"]},
+        "archive-ios": {
+            "needs": ["release-gate"],
+            "if": "${{ !cancelled() && needs.release-gate.result == 'success' }}",
+        },
+        "publish-release": {
+            "needs": ["release-gate", "archive-ios"],
+            "if": (
+                "${{ !cancelled() && needs.release-gate.result == 'success' "
+                "&& needs.archive-ios.result == 'success' }}"
+            ),
+        },
+    }
+    self.assertEqual(
+        self._assert_post_release_gate_conditions(valid_jobs),
+        {"archive-ios", "publish-release"},
+    )
+
+    invalid_cases = [
+        (
+            "missing if",
+            {
+                **valid_jobs,
+                "archive-ios": {"needs": ["release-gate"]},
+            },
+        ),
+        (
+            "does not start with !cancelled()",
+            {
+                **valid_jobs,
+                "archive-ios": {
+                    "needs": ["release-gate"],
+                    "if": "${{ always() && !cancelled() && needs.release-gate.result == 'success' }}",
+                },
+            },
+        ),
+        (
+            "missing one needed job result check",
+            {
+                **valid_jobs,
+                "publish-release": {
+                    "needs": ["release-gate", "archive-ios"],
+                    "if": "${{ !cancelled() && needs.release-gate.result == 'success' }}",
+                },
+            },
+        ),
+        (
+            "uses || instead of &&",
+            {
+                **valid_jobs,
+                "publish-release": {
+                    "needs": ["release-gate", "archive-ios"],
+                    "if": (
+                        "${{ !cancelled() && needs.release-gate.result == 'success' "
+                        "|| needs.archive-ios.result == 'success' }}"
+                    ),
+                },
+            },
+        ),
+    ]
+    for label, broken_jobs in invalid_cases:
+      with self.subTest(case=label):
+        with self.assertRaises(AssertionError):
+          self._assert_post_release_gate_conditions(broken_jobs)
 
   def test_entitlement_audit_workflow_runs_on_linux(self):
     data = self._check_workflow_shell_steps(ENTITLEMENT_AUDIT_WORKFLOW)
