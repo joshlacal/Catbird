@@ -6,7 +6,7 @@
   // MARK: - Native Post Section Content
 
   /// Shared view-model adapter over `NativeFeedRowContent` (main post) and
-  /// `NativeFeedRowContent.ParentPostContent` (parent post in a 2-post reply row),
+  /// `NativeFeedRowContent.ParentPostContent` (a post above it in a reply or thread row),
   /// retaining `NativeFeedRowPostBox` by reference to avoid copying `AppBskyFeedDefs.PostView`.
   struct NativePostSectionContent {
     let postBox: NativeFeedRowPostBox
@@ -32,6 +32,7 @@
     let cardColors: NativeFeedRowCardColors
     let largerAltTextBadges: Bool
     let autoplayVideos: Bool
+    let extras: NativeFeedRowSectionExtras
 
     init(rowContent content: NativeFeedRowContent) {
       self.postBox = content.postBox
@@ -56,6 +57,7 @@
       self.cardColors = content.cardColors
       self.largerAltTextBadges = content.largerAltTextBadges
       self.autoplayVideos = content.autoplayVideos
+      self.extras = content.extras
     }
 
     init(parentContent content: NativeFeedRowContent.ParentPostContent, from rowContent: NativeFeedRowContent) {
@@ -81,6 +83,7 @@
       self.cardColors = rowContent.cardColors
       self.largerAltTextBadges = rowContent.largerAltTextBadges
       self.autoplayVideos = rowContent.autoplayVideos
+      self.extras = content.extras
     }
   }
 
@@ -103,6 +106,7 @@
     var hasQuoteCard = false
     var hasVideoEmbed = false
     var hasGalleryCarousel = false
+    var hasLeaf = false
 
     static let none = NativePostEmbedFlags()
   }
