@@ -31,6 +31,6 @@ enum CircleErrorLabel {
   }
 
   private static func withoutAddresses(_ text: String) -> String {
-    text.replacing(/[A-Za-z]+:\/\/[^\s"')]+/, with: "address")
+    text.replacing(#/[A-Za-z]+://[^\s"')]+/#, with: "address")
   }
 }
