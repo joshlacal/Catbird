@@ -4,6 +4,7 @@ import Petrel
 
 struct LabelerEmbedCardIdentity: Equatable, Hashable, Sendable {
   let accountDID: String
+  // periphery:ignore - read only through the synthesized Equatable/Hashable conformance.
   let labelerURI: String
 
   init(accountDID: String, labelerURI: ATProtocolURI) {
@@ -11,6 +12,7 @@ struct LabelerEmbedCardIdentity: Equatable, Hashable, Sendable {
     self.labelerURI = labelerURI.uriString()
   }
 
+  // periphery:ignore - LabelerEmbedCardStateTests constructs identities with String URIs.
   init(accountDID: String, labelerURI: String) {
     self.accountDID = accountDID
     self.labelerURI = labelerURI

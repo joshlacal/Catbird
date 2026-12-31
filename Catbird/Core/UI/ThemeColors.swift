@@ -1223,6 +1223,7 @@ extension Color {
     static let systemGray = Color(platformColor: PlatformColor.platformSystemGray)
     static let systemGray2 = Color(platformColor: PlatformColor.platformSystemGray2)
     static let systemGray4 = Color(platformColor: PlatformColor.platformSystemGray4)
+  // periphery:ignore - EnhancedTextEditor uses Color.systemGray6 on macOS; the Periphery scan builds for iOS.
     static let systemGray6 = Color(platformColor: PlatformColor.platformSystemGray6)
     static let separator = Color(platformColor: PlatformColor.platformSeparator)
     static let opaqueSeparator = Color(platformColor: PlatformColor.platformOpaqueSeparator)
@@ -1333,7 +1334,6 @@ extension UIColor {
 }
 #elseif os(macOS)
 extension NSColor {
-    
     /// Convert our theme system colors to NSColor for macOS components
     static func themed(_ color: (ThemeManager) -> Color, with themeManager: ThemeManager) -> NSColor {
         return NSColor(color(themeManager))
