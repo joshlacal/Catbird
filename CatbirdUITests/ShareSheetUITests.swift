@@ -21,6 +21,32 @@ final class ShareSheetUITests: SocialActionsUITestCase {
     XCTAssertTrue(send.waitForNonExistence(timeout: 5))
   }
 
+  func testMixedRecipientsUpdatePrivacyNoticeAndDeliveryCount() {
+    let app = launch()
+    app.buttons["shareButton"].tap()
+    let maya = app.buttons["Maya Okafor, encrypted chat"]
+    let theo = app.buttons["Theo Lindqvist"]
+    let send = app.buttons["postShareSend"]
+    let notice = app.descendants(matching: .any)["postShareMixedPrivacy"].firstMatch
+    XCTAssertTrue(maya.waitForExistence(timeout: 5))
+    maya.tap()
+    XCTAssertTrue(send.waitForExistence(timeout: 5))
+    XCTAssertFalse(notice.exists)
+    theo.tap()
+    XCTAssertTrue(notice.waitForExistence(timeout: 5))
+    XCTAssertEqual(send.label, "Send to 2 chats")
+    attach(app, name: "share-sheet-mixed-recipients")
+
+    app.buttons["Remove Theo Lindqvist"].tap()
+    XCTAssertTrue(notice.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(send.label, "Send to Maya Okafor, encrypted chat")
+    theo.tap()
+    XCTAssertTrue(notice.waitForExistence(timeout: 5))
+    send.tap()
+    XCTAssertTrue(app.staticTexts["Sent to 2 chats"].waitForExistence(timeout: 5))
+    XCTAssertTrue(send.waitForNonExistence(timeout: 5))
+  }
+
   func testFailedSendKeepsTheMessageAndCanBeRetried() {
     let app = launch()
     app.buttons["shareButton"].tap()
@@ -68,6 +94,30 @@ final class ShareSheetUITests: SocialActionsUITestCase {
     XCTAssertTrue(app.buttons["Maya Okafor, encrypted chat"].waitForExistence(timeout: 5))
   }
 
+  func testSearchShowsEncryptedUnlockAndLoadsInPlace() {
+    let app = launch(extraArguments: ["--share-encrypted-closed"])
+    app.buttons["shareButton"].tap()
+    let search = app.textFields["Search chats and people"]
+    XCTAssertTrue(search.waitForExistence(timeout: 5))
+    search.tap()
+    search.typeText("birders")
+
+    let open = app.buttons["postShareShowEncrypted"]
+    XCTAssertTrue(open.waitForExistence(timeout: 5))
+    let blueskyHeader = app.staticTexts
+      .matching(NSPredicate(format: "label CONTAINS %@", "New Bluesky chat"))
+      .firstMatch
+    XCTAssertTrue(blueskyHeader.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["Saturday Birders, encrypted chat"].exists)
+    attach(app, name: "share-sheet-search-encrypted-closed")
+
+    open.tap()
+    XCTAssertTrue(app.buttons["Saturday Birders, encrypted chat"].waitForExistence(timeout: 5))
+    XCTAssertTrue(open.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(search.value as? String, "birders")
+    attach(app, name: "share-sheet-search-encrypted-unlocked")
+  }
+
   func testShareSheetWithNoChats() {
     let app = launch(extraArguments: ["--share-no-chats"])
     app.buttons["shareButton"].tap()
@@ -109,11 +159,18 @@ final class ShareSheetUITests: SocialActionsUITestCase {
     let more = app.buttons["morePostSharing"]
     XCTAssertTrue(more.waitForExistence(timeout: 5))
     more.tap()
-    let close = app.buttons["Close"]
-    XCTAssertTrue(close.waitForExistence(timeout: 5))
+    // The system share service loads its controls after dimming the presenting view.
+    let close = app.buttons["Close"].firstMatch
+    let ready = XCTNSPredicateExpectation(
+      predicate: NSPredicate { _, _ in close.exists && close.isHittable }, object: close)
+    guard XCTWaiter.wait(for: [ready], timeout: 20) == .completed else {
+      attach(app, name: "native-sharing-not-ready")
+      return XCTFail("The native share sheet did not present a usable Close button")
+    }
     attach(app, name: "native-sharing")
     close.tap()
-    XCTAssertTrue(app.buttons["shareButton"].waitForExistence(timeout: 5))
+    XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["shareButton"].wait(for: \.isHittable, toEqual: true, timeout: 5))
   }
 
   func testShareSheetAtLargeText() {

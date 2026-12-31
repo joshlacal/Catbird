@@ -253,7 +253,10 @@
         conversationId: self.conversationId,
         reportedDid: did,
         reportedDisplayName: displayName,
-        messageId: messageId
+        messageId: messageId,
+        onConversationLeft: { [weak self] in
+          self?.dismissOrPopSelf()
+        }
       )
       self.presentHostedSheet(sheet)
     }

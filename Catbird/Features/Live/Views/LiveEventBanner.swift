@@ -149,7 +149,7 @@ struct LiveEventBanner: View {
         Button {
             openEventFeed()
         } label: {
-            ZStack(alignment: .bottomLeading) {
+      ZStack {
                 // Background image or gradient
                 if let imageStr = layout?.image, let imageURL = URL(string: imageStr) {
                     AsyncImage(url: imageURL) { phase in
@@ -166,65 +166,64 @@ struct LiveEventBanner: View {
                     fallbackBackground
                 }
 
-                // Gradient overlay
-                LinearGradient(
-                    colors: [Color.black.opacity(0.1), Color.black.opacity(0.75)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
+        // Upward dark atmospheric scrim
+        CatbirdScrim.bottomGradient
+          .allowsHitTesting(false)
 
-                // Content
-                HStack(alignment: .bottom) {
-                    VStack(alignment: .leading, spacing: Space.xs) {
-                        HStack(spacing: Space.xs) {
-                            Circle()
-                                .fill(theme.semantic(.danger))
-                                .frame(width: Space.sm, height: Space.sm)
-                            Text("LIVE", comment: "Badge indicating an active live event")
-                                .appFont(AppTextRole.caption2.weight(.bold))
-                                .foregroundStyle(.white)
-                        }
-                        .padding(.horizontal, Space.sm)
-                        .padding(.vertical, Space.hairline)
-                        .background(Color.black.opacity(0.6))
-                        .clipShape(Capsule())
+        // Content: dot-free LIVE label + title bottom-leading, frosted dismiss top-trailing
+        VStack(alignment: .leading, spacing: 0) {
+          HStack {
+            Spacer()
+
+            Menu {
+              Button {
+                Task { await hideThisEvent() }
+              } label: {
+                Label("Hide this event", systemImage: "eye.slash")
+              }
+
+              Button(role: .destructive) {
+                Task { await hideAllEvents() }
+              } label: {
+                Label("Hide all live events", systemImage: "xmark.circle")
+              }
+            } label: {
+              CatbirdIconCircleLabel(
+                systemImage: "xmark",
+                kind: .glass,
+                size: .sm
+              )
+              .catbirdForcedDarkTheme()
+              .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+              .contentShape(Circle())
+            } primaryAction: {
+              Task { await hideThisEvent() }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss live event")
+          }
+
+          Spacer(minLength: 0)
+
+          VStack(alignment: .leading, spacing: Space.xs) {
+            Text("LIVE", comment: "Badge indicating an active live event")
+              .appFont(AppTextRole.caption2.weight(.bold))
+              .foregroundStyle(CatbirdScrim.inkPrimary)
+              .padding(.horizontal, Space.sm)
+              .padding(.vertical, Space.hairline)
+              .background(CatbirdScrim.statusBackdrop)
+              .catbirdClipCapsule()
 
                         Text(layout?.title ?? event.title)
                             .appFont((style == .wide ? AppTextRole.headline : AppTextRole.subheadline).weight(.bold))
-                            .foregroundStyle(.white)
+              .foregroundStyle(CatbirdScrim.inkPrimary)
                             .lineLimit(2)
                     }
-
-                    Spacer()
-
-                    Menu {
-                        Button {
-                            Task { await hideThisEvent() }
-                        } label: {
-                            Label("Hide this event", systemImage: "eye.slash")
-                        }
-
-                        Button(role: .destructive) {
-                            Task { await hideAllEvents() }
-                        } label: {
-                            Label("Hide all live events", systemImage: "xmark.circle")
-                        }
-                    } label: {
-                        CatbirdIconCircleLabel(
-                            systemImage: "xmark",
-                            kind: .glass,
-                            size: .sm
-                        )
-                    } primaryAction: {
-                        Task { await hideThisEvent() }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Dismiss live event")
                 }
                 .padding(style == .wide ? Space.md : Space.sm)
             }
             .frame(height: style == .wide ? 120 : 80)
-            .catbirdClip(.md)
+      .catbirdClip(style == .wide ? .lg : .md)
         }
         .buttonStyle(.plain)
         .padding(.horizontal, Space.screenMargin)
