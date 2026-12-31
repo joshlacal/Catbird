@@ -7,6 +7,7 @@
   extension ProfileViewController {
     func setupPostListController() {
       self.postListController.extendingUnderTopBar = true
+      self.postListController.pinnedHeaderBackground = .scrollEdge
       self.postListController.refreshingFromHeaderPull = true
       self.postListController.appState = self.appState
       self.postListController.sceneContext = self.sceneContext

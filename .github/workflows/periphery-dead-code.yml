@@ -28,8 +28,9 @@ on:
       - "scripts/ci/resolve_pr_base.sh"
   workflow_dispatch:
   schedule:
-    # Weekly Monday 07:00 UTC full-repository monotonic ratchet audit
-    - cron: "0 7 * * 1"
+    # Weekly Sunday 18:00 UTC full-repository monotonic ratchet audit,
+    # staggered away from nightly iOS and macOS release schedules.
+    - cron: "0 18 * * 0"
 
 concurrency:
   group: periphery-dead-code-${{ github.event.pull_request.number || github.ref }}

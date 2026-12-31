@@ -88,7 +88,42 @@ struct TrendingInterstitialCellTests {
     }
   }
 
-  @Test("The cell is as tall as its layout and exposes the presentation's accessibility")
+    @Test("A Home fallback shows its real source and preserves the saved choice")
+    func scopedTrendSource() async throws {
+      let appState = try await makeAppState()
+      defer { appState.cleanup() }
+      appState.appSettings.resolvedTrendingTopicsSource = .communities
+      let global = TrendingFeedContent(trends: [makeTopic()])
+      let fallback = TrendingInterstitialModel.make(content: global, appState: appState)
+      #expect(fallback.availableSources == [.global])
+      #expect(fallback.effectiveSource == .global)
+      #expect(fallback.topicsHeading == "Trending on Bluesky")
+      #expect(appState.appSettings.resolvedTrendingTopicsSource == .communities)
+
+      let trend = ClusterTrendItem(
+        trendId: "nature-watch", dedupKey: "tok:birds", scope: "scene_rollup",
+        communityId: 91, communityLabel: "Local birders", sceneSlug: "nature", sceneTitle: "Nature",
+        label: "Returning swifts", metrics: .init(authors6h: 4, posts6h: 5))
+      let both = TrendingFeedContent(trends: global.trends, clusterTrends: [trend])
+      let restored = TrendingInterstitialModel.make(content: both, appState: appState)
+      #expect(restored.availableSources == [.global, .communities])
+      #expect(restored.effectiveSource == .communities)
+      #expect(restored.topicsHeading == "Community trends")
+      let topic = try #require(restored.topics.first)
+      #expect(topic.item.filterChipTitle == "Across Nature")
+      #expect(topic.layout.categoryName == "Across Nature")
+      #expect(topic.item.clusterTrend == trend)
+      #expect(topic.layout.postCountText == nil)
+      #expect(!topic.accessibilityLabel.contains("5 posts"))
+      let cell = TrendingInterstitialCell(frame: .zero)
+      _ = layOut(cell, content: both, appState: appState)
+      let card = try #require(descendants(of: TrendingTopicCardView.self, in: cell).first)
+      #expect(card.accessibilityLabel?.contains("Across Nature") == true)
+      #expect(card.accessibilityLabel?.contains("Local birders") == false)
+      #expect(card.accessibilityLabel?.contains("5 posts") == false)
+    }
+
+    @Test("The cell is as tall as its layout and exposes the presentation's accessibility")
   func sizeAndAccessibility() async throws {
     let appState = try await makeAppState()
     let cell = TrendingInterstitialCell(frame: .zero)
