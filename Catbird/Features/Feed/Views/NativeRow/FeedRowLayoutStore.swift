@@ -60,8 +60,8 @@ final class FeedRowLayoutStore {
     let parentQuoteIsAutomated: Bool
       // periphery:ignore - used by synthesized Hashable conformance.
       let hasPinnedBanner: Bool
-      /// The heights of the row's SwiftUI views, and what else changes a post's layout.
       // periphery:ignore - used by synthesized Hashable conformance.
+      /// The heights of the row's SwiftUI views, and what else changes a post's layout.
       let extras: [FeedRowSectionExtras]
       // periphery:ignore - used by synthesized Hashable conformance.
       let embedLeafHeights: [CGFloat?]
