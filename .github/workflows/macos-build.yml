@@ -27,8 +27,9 @@ on:
       - "ci_scripts/macros.json"
       - "scripts/verify_ios_ci_dependencies.py"
   schedule:
-    # Every 6 hours fallback so main always gets a completed macOS build signal.
-    - cron: "30 */6 * * *"
+    # Twice-daily fallback (11:30 and 23:30 UTC), staggered away from nightly
+    # iOS test runs and Release Build (macOS) windows.
+    - cron: "30 11,23 * * *"
   workflow_dispatch:
 
 concurrency:

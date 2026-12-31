@@ -264,33 +264,33 @@ final class StartupPresentationCoordinator {
     isNewAccount: Bool,
     pendingContext: StarterPackPendingContext?
   ) -> Bool {
-    if isPendingReplay { return true }
-    if isNewAccount { return true }
-    return pendingContext?.entryIntent == .signup
+    isPendingReplay || isNewAccount || pendingContext?.entryIntent == .signup
   }
 
   private func evaluateWelcomeOnboarding(for appState: AppState) async {
     let did = appState.userDID
     let onboarding = appState.onboardingManager
-    let pendingReplay = onboarding.consumePendingWelcomeReplay(for: did)
-    guard pendingReplay || !onboarding.hasCompletedWelcome(for: did) else { return }
-    let isNewAccount = NewAccountOnboardingMarker.consumeRecentSignup()
-    let pendingContext = StarterPackOnboardingManager.shared.pendingContext
-    if pendingReplay {
-      onboarding.isManualWelcomeReplay = true
-      await onboarding.checkForWelcomeOnboarding(client: appState.client, for: did, isFirstLogin: true)
-    } else if Self.shouldPresentWelcomeOnboarding(
-      isPendingReplay: false,
-      isNewAccount: isNewAccount,
-      pendingContext: pendingContext
-    ) {
-      await onboarding.checkForWelcomeOnboarding(client: appState.client, for: did)
-    } else {
-      // For existing accounts (including `.existingAccountLogin` starter packs),
-      // mark welcome onboarding complete while keeping `pendingContext` intact
-      // for main-app starter pack finalization.
-      onboarding.completeWelcomeOnboarding(for: did)
-    }
+    guard Self.prepareWelcome(for: did, onboarding: onboarding, packs: .shared) else { return }
+    await onboarding.checkForWelcomeOnboarding(
+      client: appState.client, for: did, isFirstLogin: onboarding.isManualWelcomeReplay)
+  }
+
+  static func prepareWelcome(
+    for did: String, onboarding: OnboardingManager, packs: StarterPackOnboardingManager,
+    defaults: UserDefaults = .standard
+  ) -> Bool {
+    guard !did.isEmpty, onboarding.accountDID == did else { return false }
+    let replay = onboarding.consumePendingWelcomeReplay(for: did)
+    // An unbound starter pack may have been saved for a different login.
+    let signup = shouldPresentWelcomeOnboarding(
+      isPendingReplay: false, isNewAccount: NewAccountOnboardingMarker.consumeRecentSignup(defaults: defaults),
+      pendingContext: packs.joinAccountDID == did ? packs.pendingContext : nil)
+    guard replay || !onboarding.hasCompletedWelcome(for: did) else { return false }
+    onboarding.isManualWelcomeReplay = replay
+    if replay || onboarding.beginOrResumeWelcome(for: did, isSignup: signup) { return true }
+    // Existing accounts skip setup without affecting an accepted starter pack.
+    onboarding.completeWelcomeOnboarding(for: did)
+    return false
   }
 
   private func currentNotificationAuthorizationStatus() async -> UNAuthorizationStatus {

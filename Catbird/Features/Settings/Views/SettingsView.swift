@@ -42,24 +42,14 @@ struct SettingsView: View {
 
     private var home: some View {
         ScrollViewReader { proxy in
+      let filtering = !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             Form {
                 SettingsPersistenceStatusSection(settings: appState.appSettings)
-                Section {
-                    accountHeader.id(HomeScrollAnchor.accountHeader)
-                    if !appState.userDID.isEmpty {
-                        Button {
-                            requestDeparture(.profile)
-                        } label: {
-                            SettingsNavigationRow(
-                                title: "View Profile",
-                                systemImage: "person.crop.circle",
-                                family: .account
-                            )
-                        }
-                        .accessibilityIdentifier("settings.viewProfile")
-                    }
-                }
-                if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        // With a persistence warning and the keyboard up, keep the first result above the search field.
+        if !filtering || !SettingsPersistenceStatusSection.isShown(for: appState.appSettings) {
+          accountShortcuts
+        }
+        if !filtering {
                     ForEach(SettingsCatalog.homeGroups, id: \.0) { group in
                         Section(group.0) {
                             ForEach(group.1, id: \.self) { screen in
@@ -93,7 +83,7 @@ struct SettingsView: View {
             // toolbar, so results shown after scrolling would start above the top edge.
             .onChange(of: searchQuery) { _, query in
                 guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-                // The Local Settings warning, when it shows, sits above the account header.
+        // Keep the warning reachable while filtering, even after scrolling to the last category.
                 if SettingsPersistenceStatusSection.isShown(for: appState.appSettings) {
                     proxy.scrollTo(SettingsPersistenceStatusSection.firstRowID, anchor: .top)
                 } else {
@@ -137,6 +127,24 @@ struct SettingsView: View {
       await profileLoader.loadProfile(for: appState.userDID, appState: appState)
         }
     }
+
+  private var accountShortcuts: some View {
+    Section {
+      accountHeader.id(HomeScrollAnchor.accountHeader)
+      if !appState.userDID.isEmpty {
+        Button {
+          requestDeparture(.profile)
+        } label: {
+          SettingsNavigationRow(
+            title: "View Profile",
+            systemImage: "person.crop.circle",
+            family: .account
+          )
+        }
+        .accessibilityIdentifier("settings.viewProfile")
+      }
+    }
+  }
 
     private enum HomeScrollAnchor: Hashable {
         case accountHeader

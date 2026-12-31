@@ -15,6 +15,10 @@ actor ChatAvatarStore {
   /// Longest side of a saved picture, in pixels. A notification avatar is far smaller.
   static let maxPixelSize = 192
 
+  /// Default cap on concurrent avatar downloads per batch, matching `HardenedURLFetcher`'s
+  /// `httpMaximumConnectionsPerHost`.
+  static let defaultMaxConcurrentDownloads = 4
+
   /// The only CDN hosts avatar downloads may contact.
   static let allowedHosts: Set<String> = ["cdn.bsky.app", "video.bsky.app"]
 
@@ -30,35 +34,80 @@ actor ChatAvatarStore {
     headers: ["Accept": "image/*"]
   )
 
-  private let logger = Logger(subsystem: "blue.catbird", category: "ChatAvatarStore")
+  struct SaveContext: Sendable {
+    let accountHash: String
+    let accountDir: URL
+    let container: URL
+    let generationToMatch: UInt64
+  }
+
+  struct LatestRequest: Equatable {
+    let sequence: UInt64
+    let sourceDigest: String
+  }
+
+  struct PendingAvatar: Sendable {
+    let file: URL
+    let sourceRecord: URL
+    let avatarURL: URL
+    let sourceDigest: String
+    let requestSequence: UInt64
+  }
+
+  struct InFlightDownload {
+    let token: UUID
+    let accountHash: String
+    let generation: UInt64
+    let requestSequence: UInt64
+    let sourceDigest: String
+    let task: Task<Data?, Error>
+  }
+
+  let logger = Logger(subsystem: "blue.catbird", category: "ChatAvatarStore")
   private let container: URL?
-  private let download: @Sendable (URL) async throws -> Data
+  private let maxConcurrentDownloads: Int
+  let download: @Sendable (URL) async throws -> Data
   /// The hashed source digest each saved file (by path) is known to match, or "" for a file
   /// known to be absent, so a repeated save of the same members touches neither the disk nor
   /// the network. A failed download records nothing, so the next save tries it again.
-  private var knownSources: [String: String] = [:]
+  var knownSources: [String: String] = [:]
   /// Bumped by `clear(accountDID:)`. A writer that captured a generation before a purge drops
   /// its late write so a departed account's avatar files are not recreated.
-  private var purgeGenerations: [String: UInt64] = [:]
+  var purgeGenerations: [String: UInt64] = [:]
+  /// Active downloads keyed by destination file path so overlapping saves coalesce onto a single
+  /// network fetch and `clear(accountDID:)` can cancel work for a purged account.
+  var inFlightDownloads: [String: InFlightDownload] = [:]
+  /// Latest requested source digest per destination path so queued or in-flight older work is
+  /// invalidated before cache checks and cannot resurrect a removed or superseded avatar.
+  var nextRequestSequence: UInt64 = 0
+  var latestRequests: [String: LatestRequest] = [:]
+  /// Cached directory protection state to avoid repeating filesystem metadata writes per avatar.
+  var protectedRootDir = false
+  var protectedAccountHashes: Set<String> = []
 
   init(
     container: URL? = FileManager.default.containerURL(
       forSecurityApplicationGroupIdentifier: MLSAccountPreferenceKeys.appGroupSuiteName),
     fetcher: HardenedURLFetcher = .shared,
-    policy: HardenedFetchPolicy = ChatAvatarStore.fetchPolicy
+    policy: HardenedFetchPolicy = ChatAvatarStore.fetchPolicy,
+    maxConcurrentDownloads: Int = ChatAvatarStore.defaultMaxConcurrentDownloads
   ) {
     self.container = container
+    self.maxConcurrentDownloads = max(1, maxConcurrentDownloads)
     self.download = { url in
       try await Self.downloadAvatar(from: url, using: fetcher, policy: policy)
     }
   }
 
+  // periphery:ignore - used by unit tests to inject stubbed avatar downloads
   init(
     container: URL? = FileManager.default.containerURL(
       forSecurityApplicationGroupIdentifier: MLSAccountPreferenceKeys.appGroupSuiteName),
+    maxConcurrentDownloads: Int = ChatAvatarStore.defaultMaxConcurrentDownloads,
     download: @escaping @Sendable (URL) async throws -> Data
   ) {
     self.container = container
+    self.maxConcurrentDownloads = max(1, maxConcurrentDownloads)
     self.download = download
   }
 
@@ -122,56 +171,30 @@ actor ChatAvatarStore {
       return
     }
 
-    for (did, avatarURL) in avatars {
-      guard purgeGenerations[accountHash, default: 0] == generationToMatch else {
-        logger.debug("Stopped a chat avatar write because the account was purged mid-batch")
-        return
+    let context = SaveContext(
+      accountHash: accountHash, accountDir: accountDir,
+      container: container, generationToMatch: generationToMatch
+    )
+    let pendingWork = preparePendingAvatars(from: avatars, context: context)
+    guard !pendingWork.isEmpty else { return }
+
+    let workerLimit = min(maxConcurrentDownloads, pendingWork.count)
+    var iterator = pendingWork.makeIterator()
+
+    await withTaskGroup(of: Void.self) { group in
+      for _ in 0..<workerLimit {
+        guard let item = iterator.next() else { break }
+        group.addTask { await self.fetchAndSave(item, context: context) }
       }
-      guard let file = ChatAvatarFiles.fileURL(forDID: did, accountHash: accountHash, container: container) else {
-        continue
-      }
-      let sourceRecord = ChatAvatarFiles.sourceRecordURL(for: file)
-      let sourceDigest = avatarURL.map(ChatAvatarFiles.sourceDigest(for:)) ?? ""
-      if knownSources[file.path] == sourceDigest { continue }
-      guard let avatarURL else {
-        try? FileManager.default.removeItem(at: file)
-        try? FileManager.default.removeItem(at: sourceRecord)
-        knownSources[file.path] = ""
-        continue
-      }
-      if FileManager.default.fileExists(atPath: file.path),
-         (try? String(contentsOf: sourceRecord, encoding: .utf8)) == sourceDigest
-      {
-        knownSources[file.path] = sourceDigest
-        continue
-      }
-      do {
-        let data = try await download(avatarURL)
-        // Re-check purge generation after the network suspension point so a concurrent
-        // `clear(accountDID:)` always wins.
+      while await group.next() != nil {
         guard purgeGenerations[accountHash, default: 0] == generationToMatch else {
-          logger.debug("Dropped a downloaded chat avatar because the account was purged")
-          return
+          logger.debug("Stopped a chat avatar write because the account was purged mid-batch")
+          group.cancelAll()
+          break
         }
-        guard let jpeg = Self.thumbnailJPEG(from: data) else {
-          logger.debug("Chat member picture could not be decoded; not saved")
-          // Not an image at this address: wait for the member's picture to change.
-          knownSources[file.path] = sourceDigest
-          continue
+        if let nextItem = iterator.next() {
+          group.addTask { await self.fetchAndSave(nextItem, context: context) }
         }
-        let rootDir = ChatAvatarFiles.directory(in: container)
-        try FileManager.default.createDirectory(at: accountDir, withIntermediateDirectories: true)
-        LocalCacheFileProtection.protect(rootDir, logger: logger)
-        LocalCacheFileProtection.protect(accountDir, logger: logger)
-        // The extension runs while the phone is locked, any time after its first unlock.
-        try jpeg.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        LocalCacheFileProtection.protect(file, logger: logger)
-        try Data(sourceDigest.utf8).write(
-          to: sourceRecord, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        LocalCacheFileProtection.protect(sourceRecord, logger: logger)
-        knownSources[file.path] = sourceDigest
-      } catch {
-        logger.debug("Chat member picture not saved: \(error.localizedDescription)")
       }
     }
   }
@@ -181,13 +204,16 @@ actor ChatAvatarStore {
   func clear(accountDID: String) async {
     guard let accountHash = ChatAvatarFiles.accountDidHash(for: accountDID) else { return }
     purgeGenerations[accountHash, default: 0] &+= 1
+    cancelInFlightDownloads(forAccountHash: accountHash)
+    protectedAccountHashes.remove(accountHash)
+    protectedRootDir = false
+
     guard let container,
           let accountDir = ChatAvatarFiles.accountDirectory(forAccountHash: accountHash, container: container)
     else { return }
     let prefix = accountDir.path + "/"
-    knownSources = knownSources.filter { key, _ in
-      key != accountDir.path && !key.hasPrefix(prefix)
-    }
+    knownSources = knownSources.filter { key, _ in key != accountDir.path && !key.hasPrefix(prefix) }
+    latestRequests = latestRequests.filter { key, _ in key != accountDir.path && !key.hasPrefix(prefix) }
     if FileManager.default.fileExists(atPath: accountDir.path) {
       do {
         try FileManager.default.removeItem(at: accountDir)
