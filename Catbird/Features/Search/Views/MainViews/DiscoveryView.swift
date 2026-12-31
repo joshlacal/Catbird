@@ -29,7 +29,7 @@ struct DiscoveryView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.x3l) {
-                // SRCH-015: Saved Searches Section
+        CommunitySearchLanding(path: $path)
                 if !viewModel.savedSearches.isEmpty {
                     SavedSearchesSection(
                         savedSearches: viewModel.savedSearches,
@@ -155,10 +155,26 @@ private struct DiscoveryTrendingTopicsContainer: View {
     @Binding var showAllTrendingTopics: Bool
     let onSelectTopic: ((AppBskyUnspeccedDefs.TrendView) -> Void)?
 
-    var body: some View {
+  // An account with read-only settings can still switch lists for this visit.
+  @State private var pendingSource: TrendingTopicsSource?
+
+  private var source: TrendingTopicsSource {
+    pendingSource ?? viewModel.selectedTrendSource
+  }
+
+  private var isLoading: Bool {
+    #if os(iOS)
+      if source == .communities {
+        return viewModel.isClusterTrendsLoading || !viewModel.hasLoadedClusterTrends
+      }
+    #endif
+    return viewModel.isTrendingTopicsLoading || !viewModel.hasLoadedTrendingTopics
+  }
+
+  var body: some View {
         TrendingTopicsSection(
             topics: viewModel.trendingTopics,
-            isLoading: viewModel.isTrendingTopicsLoading || !viewModel.hasLoadedTrendingTopics,
+      isLoading: isLoading,
             onSelect: { term in
                 viewModel.searchQuery = term
                 viewModel.commitSearch(client: client)
@@ -170,11 +186,16 @@ private struct DiscoveryTrendingTopicsContainer: View {
             maxItems: 5,
             clusterTrends: viewModel.clusterTrends,
             isClusterTrendsAvailable: viewModel.isClusterTrendsAvailable,
-            selectedSource: viewModel.selectedTrendSource,
+      selectedSource: source,
             onSelectSource: { source in
                 viewModel.selectedTrendSource = source
+        #if os(iOS)
+          pendingSource = source
+        #endif
             }
         )
+    .onChange(of: viewModel.selectedTrendSource) { pendingSource = nil }
+    .onChange(of: showAllTrendingTopics) { pendingSource = nil }
     }
 }
 
@@ -337,37 +358,54 @@ struct AllTrendingTopicsView: View {
     }
   }
 
-  let topics: [AppBskyUnspeccedDefs.TrendView]
-  let clusterTrends: [ClusterTrendItem]
+  // UIKit presents the sheet once. Read live arrays while it is open so
+  // newly loaded results and moderation invalidations reach it too.
+  private let liveModel: RefinedSearchViewModel?
+  private let initialTopics: [AppBskyUnspeccedDefs.TrendView]
+  private let initialClusterTrends: [ClusterTrendItem]
+  var topics: [AppBskyUnspeccedDefs.TrendView] { liveModel?.trendingTopics ?? initialTopics }
+  var clusterTrends: [ClusterTrendItem] { liveModel?.clusterTrends ?? initialClusterTrends }
   let onSelect: (AppBskyUnspeccedDefs.TrendView) -> Void
   let onSelectClusterTrend: ((ClusterTrendItem) -> Void)?
   let onSelectSource: ((TrendingTopicsSource) -> Void)?
 
   init(
-    topics: [AppBskyUnspeccedDefs.TrendView],
+    liveModel: RefinedSearchViewModel? = nil,
+    topics: [AppBskyUnspeccedDefs.TrendView] = [],
     clusterTrends: [ClusterTrendItem] = [],
     selectedSource: TrendingTopicsSource = .global,
     onSelect: @escaping (AppBskyUnspeccedDefs.TrendView) -> Void,
     onSelectClusterTrend: ((ClusterTrendItem) -> Void)? = nil,
     onSelectSource: ((TrendingTopicsSource) -> Void)? = nil
   ) {
-    self.topics = topics
-    self.clusterTrends = clusterTrends
+    self.liveModel = liveModel
+    self.initialTopics = topics
+    self.initialClusterTrends = clusterTrends
     self.onSelect = onSelect
     self.onSelectClusterTrend = onSelectClusterTrend
     self.onSelectSource = onSelectSource
-    _activeSource = State(initialValue: selectedSource)
+    _activeSource = State(initialValue: liveModel?.selectedTrendSource ?? selectedSource)
   }
 
   private var hasCommunities: Bool { !clusterTrends.isEmpty }
   private var hasGlobal: Bool { !topics.isEmpty }
-  private var showSourceBar: Bool { hasCommunities && hasGlobal }
+  private var showSourceBar: Bool {
+    #if os(iOS)
+      true
+    #else
+      hasCommunities && hasGlobal
+    #endif
+  }
 
   private var effectiveSource: TrendingTopicsSource {
-    if activeSource == .communities && hasCommunities { return .communities }
-    if activeSource == .global && hasGlobal { return .global }
-    if hasCommunities { return .communities }
-    return .global
+    #if os(iOS)
+      activeSource
+    #else
+      if activeSource == .communities && hasCommunities { return .communities }
+      if activeSource == .global && hasGlobal { return .global }
+      if hasCommunities { return .communities }
+      return .global
+    #endif
   }
 
   private var sourceItems: [TrendingTopicDisplayItem] {
@@ -419,6 +457,15 @@ struct AllTrendingTopicsView: View {
             }
           }
 
+          #if os(iOS)
+            if !sourceItems.isEmpty {
+              Text(effectiveSource.trendSourceDescription)
+                .appFont(AppTextRole.footnote)
+                .foregroundStyle(catbirdTheme.text(.secondary))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, Space.screenMargin)
+            }
+          #endif
           if !filterChips.isEmpty {
             filterBarView
           }
@@ -470,6 +517,11 @@ struct AllTrendingTopicsView: View {
         }
       }
     }
+    .onChange(of: liveModel?.selectedTrendSource) { _, source in
+      guard let source, source != activeSource else { return }
+      activeSource = source
+      selectedFilterKey = nil
+    }
     .task(id: previewPrefetchIdentity) {
       switch effectiveSource {
       case .communities:
@@ -489,7 +541,23 @@ struct AllTrendingTopicsView: View {
     .onDisappear { appState.cancelTopicPreviewPrefetch(owner: .search) }
   }
 
+  @ViewBuilder
   private var emptyStateView: some View {
+    #if os(iOS)
+      if liveModel?.isLoadingTrends(from: effectiveSource) == true {
+        ProgressView("Loading trending topics…")
+      } else {
+        let message: LocalizedStringResource =
+          hasGlobal || hasCommunities
+          ? effectiveSource.emptyTrendsMessage
+          : "No trending topics right now. Close this list and pull to refresh in Search."
+        Text(message)
+          .appFont(AppTextRole.body)
+          .foregroundStyle(catbirdTheme.text(.secondary))
+          .multilineTextAlignment(.center)
+          .padding(.horizontal, Space.screenMargin)
+      }
+    #else
     VStack(spacing: Space.md) {
       Image(systemName: "chart.line.uptrend.xyaxis")
         .appFont(AppTextRole.largeTitle)
@@ -506,6 +574,7 @@ struct AllTrendingTopicsView: View {
     }
     .padding(.top, Space.x6l)
     .padding(.horizontal, Space.x3l)
+    #endif
   }
 
   private var filterBarView: some View {
@@ -558,6 +627,10 @@ struct AllTrendingTopicsView: View {
   }
 
   private func handleSelection(_ item: TrendingTopicDisplayItem) {
+    #if os(iOS)
+      // A tap can race a moderation invalidation while the sheet is open.
+      guard !appState.isAccountSwitchSuspended, sourceItems.contains(item) else { return }
+    #endif
     switch item {
     case .global(let topic):
       onSelect(topic)
@@ -628,21 +701,21 @@ struct AllTrendingTopicsView: View {
         TrendingTopicArtwork(link: item.previewKey, actors: item.seedActors)
         InlineTopicSummaryLine(description: item.description)
 
-        VStack(alignment: .leading, spacing: Space.xs) {
-          Text(verbatim: ClusterTrendVelocityFormatter.postsLabel(count: item.postCount, locale: locale))
-            .appFont(AppTextRole.subheadline.weight(.medium))
-            .foregroundStyle(catbirdTheme.text(.primary))
+        if let count = item.postCount {
+          VStack(alignment: .leading, spacing: Space.xs) {
+            Text(verbatim: ClusterTrendVelocityFormatter.postsLabel(count: count, locale: locale))
+              .appFont(AppTextRole.subheadline.weight(.medium))
+              .foregroundStyle(catbirdTheme.text(.primary))
 
-          if item.isCommunity {
             if let authors = item.authorsCount {
               Text(verbatim: ClusterTrendVelocityFormatter.authorsLabel(count: authors, locale: locale))
                 .appFont(AppTextRole.caption)
                 .foregroundStyle(catbirdTheme.text(.secondary))
+            } else if let startedAt = item.startedAt {
+              Text(formatTimeSince(startedAt))
+                .appFont(AppTextRole.caption)
+                .foregroundStyle(catbirdTheme.text(.secondary))
             }
-          } else if let startedAt = item.startedAt {
-            Text(formatTimeSince(startedAt))
-              .appFont(AppTextRole.caption)
-              .foregroundStyle(catbirdTheme.text(.secondary))
           }
         }
 
@@ -766,15 +839,20 @@ private extension AllTrendingTopicsView {
 
   @ViewBuilder
   func largeTopicStatistics(_ item: TrendingTopicDisplayItem) -> some View {
-    largeTopicStatistic(
-      value: formatCompactCount(item.postCount),
-      title: LocalizedStringResource("Posts", comment: "Label under the post count statistic for a trending topic")
-    )
-    if item.isCommunity {
+    if let count = item.postCount {
+      largeTopicStatistic(
+        value: formatCompactCount(count),
+        title: LocalizedStringResource("Posts", comment: "Label under the post count statistic for a trending topic")
+      )
       if let authors = item.authorsCount {
         largeTopicStatistic(
           value: formatCompactCount(authors),
           title: LocalizedStringResource("People", comment: "Label under the author count statistic for a community trend")
+        )
+      } else if let startedAt = item.startedAt {
+        largeTopicStatistic(
+          value: formatTimeSince(startedAt),
+          title: LocalizedStringResource("Trending", comment: "Time since a global topic started trending")
         )
       }
       if let lift = item.lift, lift >= 2.0 {
@@ -783,11 +861,6 @@ private extension AllTrendingTopicsView {
           title: LocalizedStringResource("Usual", comment: "Label under the velocity multiplier statistic for a community trend")
         )
       }
-    } else if let startedAt = item.startedAt {
-      largeTopicStatistic(
-        value: formatTimeSince(startedAt),
-        title: LocalizedStringResource("Trending", comment: "Label under the elapsed time statistic for a trending topic")
-      )
     }
   }
 

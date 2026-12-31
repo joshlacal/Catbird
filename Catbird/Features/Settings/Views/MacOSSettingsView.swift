@@ -44,40 +44,41 @@ enum MacOSSettingsPane: Hashable, Sendable {
     }
   }
 
-  /// Resolves any deep-linked `SettingsScreenID` to its top-level sidebar category.
-  static func rootPane(for screen: SettingsScreenID) -> MacOSSettingsPane {
-    switch screen {
-    case .home, .accountSecurity, .accountDetails, .automationLabel:
-      return .screen(.accountSecurity)
-    case .privacyInteractions, .visibility, .activityPrivacy, .defaultPostInteractions:
-      return .screen(.privacyInteractions)
-    case .messages:
-      return .screen(.messages)
-    case .notifications, .activitySubscriptions:
-      return .screen(.notifications)
-    case .feedsDiscovery, .feedFiltering, .smartFilters, .threads, .discovery, .interests,
-         .intelligenceOnboarding, .originalsOnlyAccounts, .feedLibrary, .verification:
-      return .screen(.feedsDiscovery)
-    case .askCatbird:
-      return .screen(.askCatbird)
-    case .moderation, .moderationInbox, .moderationInboxNotifications, .labelers, .mutedAccounts, .mutedThreads, .blockedAccounts:
-      return .screen(.moderation)
-    case .mediaLinks, .externalMedia:
-      return .screen(.mediaLinks)
-    case .language:
-      return .screen(.language)
-    case .appearance, .appIcon:
-      return .screen(.appearance)
-    case .accessibility, .textReadability:
-      return .screen(.accessibility)
-    case .supportCatbird:
-      return .screen(.supportCatbird)
-    case .helpAbout, .help, .blueskyHelpCenter, .about, .licenses:
-      return .screen(.helpAbout)
-    case .advanced, .providers, .systemLogs, .cache, .troubleshooting:
-      return .screen(.advanced)
+    /// Resolves any deep-linked `SettingsScreenID` to its top-level sidebar category.
+    static func rootPane(for screen: SettingsScreenID) -> MacOSSettingsPane {
+      switch screen {
+      case .home, .accountSecurity, .accountDetails, .automationLabel:
+        return .screen(.accountSecurity)
+      case .privacyInteractions, .visibility, .activityPrivacy, .defaultPostInteractions:
+        return .screen(.privacyInteractions)
+      case .messages:
+        return .screen(.messages)
+      case .notifications, .activitySubscriptions:
+        return .screen(.notifications)
+      case .feedsDiscovery, .feedFiltering, .smartFilters, .threads, .discovery, .interests,
+        .intelligenceOnboarding, .originalsOnlyAccounts, .feedLibrary:
+        return .screen(.feedsDiscovery)
+      case .askCatbird:
+        return .screen(.askCatbird)
+      case .moderation, .moderationInbox, .moderationInboxNotifications, .labelers,
+        .mutedAccounts, .mutedThreads, .blockedAccounts, .verification:
+        return .screen(.moderation)
+      case .mediaLinks, .externalMedia:
+        return .screen(.mediaLinks)
+      case .language:
+        return .screen(.language)
+      case .appearance, .appIcon:
+        return .screen(.appearance)
+      case .accessibility, .textReadability:
+        return .screen(.accessibility)
+      case .supportCatbird:
+        return .screen(.supportCatbird)
+      case .helpAbout, .help, .blueskyHelpCenter, .about, .licenses:
+        return .screen(.helpAbout)
+      case .advanced, .providers, .systemLogs, .cache, .troubleshooting:
+        return .screen(.advanced)
+      }
     }
-  }
 
     /// Filters `SettingsCatalog.search` for macOS, omitting iOS-only App Icon entries.
     static func filteredSearchResults(for query: String, supportsBiometrics: Bool = false) -> [SettingsSearchEntry] {

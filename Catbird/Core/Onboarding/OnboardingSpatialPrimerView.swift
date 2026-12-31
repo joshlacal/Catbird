@@ -2,51 +2,149 @@ import Petrel
 import PhotosUI
 import SwiftUI
 
-/// Pillar 1: 15-second swipeable Liquid Glass spatial primer ("The Perch") with inline optional avatar picker.
+/// Show the lookup before the first request, including for accounts without known follows.
+enum CommunitySetupCopy {
+  static var followLookup: LocalizedStringKey {
+    "For suggestions, Catbird can look up your public follows and send the IDs of accounts you follow to its servers."
+  }
+}
+
 public struct OnboardingSpatialPrimerView: View {
   @Environment(AppState.self) private var appState
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Environment(\.catbirdTheme) private var catbirdTheme
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.dynamicTypeSize) private var typeSize
 
   let cohort: OnboardingCohortBranch
-  let onContinueToCalibration: (Int) -> Void
-  let onSkipToTimeline: () -> Void
+  let onContinueToCalibration: () -> Void
 
-  @State private var currentPage: Int = 0
-  @State private var focusSliderDetent: Int = 2
   @State private var selectedPhotoItem: PhotosPickerItem?
   @State private var avatarPreviewImage: Image?
   @State private var isUploadingAvatar = false
   @State private var avatarUploadFailure: OnboardingAvatarUploadFailure?
-  @Namespace private var glassUnionNamespace
 
   public init(
     cohort: OnboardingCohortBranch,
-    onContinueToCalibration: @escaping (Int) -> Void,
-    onSkipToTimeline: @escaping () -> Void
+    onContinueToCalibration: @escaping () -> Void
   ) {
     self.cohort = cohort
     self.onContinueToCalibration = onContinueToCalibration
-    self.onSkipToTimeline = onSkipToTimeline
-  }
-
-  private var cardCount: Int {
-    cohort.isWarmStart ? 2 : 3
-  }
-
-  private var displayHandle: String {
-    let raw = appState.currentUserProfile?.handle.description ?? ""
-    if !raw.isEmpty { return raw }
-    return "friend"
   }
 
   public var body: some View {
-    VStack(spacing: 0) {
-      inlineGreetingHeader
-        .padding(.horizontal, Space.xl)
-        .padding(.top, Space.sm)
-        .padding(.bottom, Space.sm)
+    ScrollView {
+      VStack(alignment: .leading, spacing: Space.xxl) {
+        accountHeader
+        introduction
+        steps
+        continueSection
+      }
+      .padding(Space.xl)
+      .catbirdMeasure(.form)
+    }
+    .defaultScrollAnchor(.center, for: .alignment)
+    .scrollBounceBehavior(.basedOnSize)
+    .onChange(of: selectedPhotoItem) { _, newItem in
+      guard let newItem else { return }
+      Task { await uploadInlineAvatar(from: newItem) }
+    }
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("onboarding.spatialPrimer")
+  }
 
+  private var introduction: some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      Text(cohort.isWarmStart ? "Find more feeds and people" : "Find feeds and people")
+        .appFont(AppTextRole.display)
+        .foregroundStyle(theme.text(.primary))
+        .accessibilityAddTraits(.isHeader)
+      Text("Communities bring together public Bluesky posts about a topic. You can read without joining anything.")
+        .appFont(AppTextRole.body)
+        .foregroundStyle(theme.text(.secondary))
+    }
+    .fixedSize(horizontal: false, vertical: true)
+  }
+
+  private var steps: some View {
+    VStack(alignment: .leading, spacing: Space.lg) {
+      step(
+        "Preview a community", systemImage: "person.3.fill", hue: .laurel,
+        detail: "Choose one or more communities to see suggestions."
+      )
+      step(
+        "Review before applying", systemImage: "checklist", hue: .goldenrod,
+        detail: "You decide which feeds to pin and who to follow. Follows are public."
+      )
+      step(
+        "Come back anytime", systemImage: "bookmark.fill", hue: .thistle,
+        detail: "Open Communities in Search to save a private shortcut on this device."
+      )
+    }
+  }
+
+  private func step(
+    _ title: LocalizedStringKey, systemImage: String, hue: CatbirdHue, detail: LocalizedStringKey
+  ) -> some View {
+    HStack(alignment: .top, spacing: Space.md) {
+      if !typeSize.isAccessibilitySize {
+        CatbirdKindMark(systemImage: systemImage, hue: hue)
+      }
+      VStack(alignment: .leading, spacing: Space.xs) {
+        Text(title)
+          .appFont(AppTextRole.headline)
+          .foregroundStyle(theme.text(.primary))
+        Text(detail)
+          .appFont(AppTextRole.subheadline)
+          .foregroundStyle(theme.text(.secondary))
+      }
+      .fixedSize(horizontal: false, vertical: true)
+    }
+    .accessibilityElement(children: .combine)
+  }
+
+  private var continueSection: some View {
+    VStack(alignment: .leading, spacing: Space.md) {
+      Text(CommunitySetupCopy.followLookup)
+        .appFont(AppTextRole.footnote)
+        .foregroundStyle(theme.text(.secondary))
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityIdentifier("onboarding.primer.followLookup")
+      Button("Explore Communities") {
+        OnboardingTelemetry.emitPrimerCompleted(skipped: false)
+        onContinueToCalibration()
+      }
+      .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
+      .accessibilityIdentifier("onboarding.primer.primaryCTA")
+    }
+  }
+
+  private var accountHeader: some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      HStack(spacing: Space.md) {
+        PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+          avatar
+        }
+        .buttonStyle(.plain)
+        .disabled(isUploadingAvatar)
+        .accessibilityLabel("Choose public profile photo")
+        .accessibilityHint("Choosing a photo updates your public profile immediately.")
+        .accessibilityIdentifier("onboarding.inlineAvatarPicker")
+
+        VStack(alignment: .leading, spacing: Space.xs) {
+          Group {
+            if let handle = appState.currentUserProfile?.handle.description, !handle.isEmpty {
+              Text("Welcome, @\(handle)")
+            } else {
+              Text("Welcome to Catbird")
+            }
+          }
+          .appFont(AppTextRole.subheadline.weight(.semibold))
+          .foregroundStyle(theme.text(.primary))
+          Text(isUploadingAvatar ? "Updating your public photo…" : "Choose a photo to update your public profile now.")
+            .appFont(AppTextRole.footnote)
+            .foregroundStyle(theme.text(.secondary))
+        }
+        .fixedSize(horizontal: false, vertical: true)
+      }
       if let avatarUploadFailure {
         let retryItem = avatarUploadFailure.canRetry ? selectedPhotoItem : nil
         CatbirdNotice(
@@ -58,193 +156,47 @@ public struct OnboardingSpatialPrimerView: View {
             { Task { await uploadInlineAvatar(from: item) } }
           }
         )
-        .padding(.horizontal, Space.xl)
-        .padding(.bottom, Space.sm)
         .accessibilityIdentifier("onboarding.inlineAvatarError")
       }
-
-      primerDeck
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-      bottomActionDock
-        .padding(.horizontal, Space.xl)
-        .padding(.top, Space.md)
-        .padding(.bottom, Space.xl)
-    }
-    .onChange(of: selectedPhotoItem) { _, newItem in
-      guard let newItem else { return }
-      Task { await uploadInlineAvatar(from: newItem) }
-    }
-    .accessibilityIdentifier("onboarding.spatialPrimer")
-  }
-
-  // MARK: - Inline Greeting & Optional 36x36 Avatar Picker
-
-  private var inlineGreetingHeader: some View {
-    HStack(spacing: Space.md) {
-      PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-        ZStack(alignment: .bottomTrailing) {
-          Group {
-            if let avatarPreviewImage {
-              avatarPreviewImage
-                .resizable()
-                .scaledToFill()
-            } else if let urlStr = appState.currentUserProfile?.avatar?.uriString(),
-              let url = URL(string: urlStr)
-            {
-              AsyncProfileImage(
-                url: url,
-                displayName: appState.currentUserProfile?.displayName,
-                handle: appState.currentUserProfile?.handle.description,
-                size: 36,
-                did: appState.userDID
-              )
-            } else {
-              Circle()
-                .fill(catbirdTheme.surface(.elevated))
-                .overlay {
-                  Image(systemName: "person.crop.circle.badge.plus")
-                    .appFont(AppTextRole.subheadline.weight(.semibold))
-                    .foregroundStyle(catbirdTheme.accentChrome)
-                }
-            }
-          }
-          .frame(width: 36, height: 36)
-          .clipShape(Circle())
-
-          if isUploadingAvatar {
-            ProgressView()
-              .controlSize(.mini)
-              .padding(Space.hairline)
-              .catbirdGlass(.regular, in: Circle())
-          } else {
-            Image(systemName: "camera.circle.fill")
-              .appFont(AppTextRole.caption)
-              .foregroundStyle(catbirdTheme.onAccent, catbirdTheme.accentChrome)
-          }
-        }
-      }
-      .buttonStyle(.plain)
-      .accessibilityLabel("Choose profile photo")
-      .accessibilityIdentifier("onboarding.inlineAvatarPicker")
-
-      VStack(alignment: .leading, spacing: Space.hairline) {
-        Text("Welcome, @\(displayHandle)")
-          .appFont(AppTextRole.subheadline.weight(.semibold))
-          .foregroundStyle(catbirdTheme.text(.primary))
-          .lineLimit(1)
-        Text(cohort.isWarmStart ? "Your follows & feeds are ready" : "Tap photo anytime to add an avatar")
-          .appFont(AppTextRole.caption2)
-          .foregroundStyle(catbirdTheme.text(.secondary))
-          .lineLimit(1)
-      }
-
-      Spacer()
-
-      HStack(spacing: Space.sm) {
-        ForEach(0..<cardCount, id: \.self) { index in
-          Capsule()
-            .fill(index == currentPage ? catbirdTheme.accentChrome : catbirdTheme.border(.prominent))
-            .frame(width: index == currentPage ? 20 : 8, height: 8)
-            .catbirdAnimation(Motion.instant, value: currentPage)
-        }
-      }
     }
   }
 
-  // MARK: - Horizontal Paging Deck
-
-  @ViewBuilder
-  private var primerDeck: some View {
-    if #available(iOS 26.0, macOS 26.0, *) {
-      GlassEffectContainer(spacing: 16) {
-        pagingScrollContent
-      }
-    } else {
-      pagingScrollContent
-    }
-  }
-
-  private var pagingScrollContent: some View {
-    ScrollView(.horizontal, showsIndicators: false) {
-      LazyHStack(spacing: 0) {
-        if cohort.isWarmStart {
-          OnboardingPrimerLensCard(focusSliderDetent: $focusSliderDetent)
-            .containerRelativeFrame(.horizontal)
-            .id(0)
-          OnboardingPrimerTwoRoomsCard(glassUnionNamespace: glassUnionNamespace)
-            .containerRelativeFrame(.horizontal)
-            .id(1)
+  private var avatar: some View {
+    ZStack(alignment: .bottomTrailing) {
+      Group {
+        if let avatarPreviewImage {
+          avatarPreviewImage.resizable().scaledToFill()
         } else {
-          OnboardingPrimerTwoRoomsCard(glassUnionNamespace: glassUnionNamespace)
-            .containerRelativeFrame(.horizontal)
-            .id(0)
-          OnboardingPrimerLensCard(focusSliderDetent: $focusSliderDetent)
-            .containerRelativeFrame(.horizontal)
-            .id(1)
-          OnboardingPrimerPocketKeysCard()
-            .containerRelativeFrame(.horizontal)
-            .id(2)
+          CatbirdAvatar(
+            url: appState.currentUserProfile?.avatar.flatMap { URL(string: $0.uriString()) },
+            displayName: appState.currentUserProfile?.displayName,
+            handle: appState.currentUserProfile?.handle.description,
+            size: AvatarSize.lg,
+            did: appState.userDID
+          )
         }
       }
-      .scrollTargetLayout()
+      .frame(width: AvatarSize.lg, height: AvatarSize.lg)
+      .clipShape(Circle())
+
+      if isUploadingAvatar {
+        ProgressView()
+          .controlSize(.mini)
+          .padding(Space.hairline)
+          .catbirdGlass(.regular, in: Circle())
+      } else {
+        Image(systemName: "camera.circle.fill")
+          .appFont(AppTextRole.subheadline)
+          .foregroundStyle(theme.onAccent, theme.accentChrome)
+      }
     }
-    .scrollTargetBehavior(.viewAligned)
-    .scrollPosition(
-      id: Binding(
-        get: { currentPage },
-        set: { if let next = $0 { currentPage = next } }
-      )
-    )
+    .contentShape(Rectangle())
   }
 }
 
-// MARK: - Bottom Action Dock & Optional Inline Avatar Upload
+// MARK: - Optional public profile photo upload
 
 extension OnboardingSpatialPrimerView {
-  private var bottomActionDock: some View {
-    let isLastCard = currentPage >= cardCount - 1
-    let primaryLabel: String = {
-      if !isLastCard {
-        return "Next"
-      }
-      return cohort.isWarmStart ? "Tune My Orbit" : "Focus My Lens"
-    }()
-
-    return VStack(spacing: Space.md) {
-      Button {
-        OnboardingHaptics.selection()
-        if !isLastCard {
-          Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
-            currentPage += 1
-          }
-        } else {
-          OnboardingTelemetry.emitPrimerCompleted(skipped: false)
-          onContinueToCalibration(focusSliderDetent)
-        }
-      } label: {
-        HStack(spacing: Space.sm) {
-          Text(primaryLabel)
-          Image(systemName: isLastCard ? "sparkles" : "arrow.right")
-        }
-        .frame(maxWidth: .infinity)
-      }
-      .buttonStyle(.catbird(.primary, size: .lg))
-      .accessibilityIdentifier("onboarding.primer.primaryCTA")
-
-      if !isLastCard {
-        Button {
-          OnboardingHaptics.selection()
-          OnboardingTelemetry.emitPrimerCompleted(skipped: false)
-          onContinueToCalibration(focusSliderDetent)
-        } label: {
-          Text(cohort.isWarmStart ? "Jump straight to Tune My Orbit" : "Jump straight to Focus My Lens")
-        }
-        .buttonStyle(.catbird(.quiet, size: .sm))
-      }
-    }
-  }
-
   private static func previewImage(from data: Data) -> Image? {
     #if os(iOS)
       return UIImage(data: data).map { Image(uiImage: $0) }

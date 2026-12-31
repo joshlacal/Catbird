@@ -4,14 +4,8 @@ import Petrel
 import PetrelCatbird
 import SwiftUI
 
-/// Two-pillar Welcome Onboarding flow:
-/// - Pillar 1: `OnboardingSpatialPrimerView` ("The Perch": one handle, two rooms, your own lens) with an
-///   inline optional avatar picker.
-/// - Pillar 2: `SceneIntelligenceOnboardingView` (Choose Topics, then the unified on-device lens surface
-///   in `UnifiedFocusPreviewBeatView`).
-///
-/// Every screen carries the 5-second Zero-Tax Skip: cold-start skippers land on the moderated Editorial Calm
-/// feed with a resumable "Tune your lens" pill, warm-start accounts go straight to their timeline.
+/// A primer followed by optional profile identity and community suggestions. Only the explicit
+/// review sheet can apply follows and pins from those suggestions.
 public struct WelcomeOnboardingView: View {
   @Environment(SceneNavigationContext.self) var sceneContext
   @Environment(AppState.self) var appState
@@ -22,17 +16,42 @@ public struct WelcomeOnboardingView: View {
   @State var flowState: OnboardingFlowState = .spatialPrimer(
     cohort: .coldStart(cameFromStarterPack: false)
   )
-  /// Persisted resume position: 0 = primer, 1 = Choose Topics, 2 = lens surface (lineup), 3 = profile identity.
-  @State var resumeStep: Int = 0
+  @State var resumeStep = 0
+  @State var awaitingDraftCatalog = false
   @State var sceneViewModel: SceneOnboardingViewModel?
-  @State var boundUserDID: String?
-  @State var didFailToLoadInterests = false
+  @State var boundScope: CommunityPageScope?
+  @State var confirmedFollowCount: Int?
   @State var isShowingUnsavedConfirmation = false
-  @State var pendingPrimerFocusDetent: Int?
+  @State var hasLeftSetup = false
   @State var existingProfileDisplayName: String?
   @State var existingProfileBio: String?
+  @State var loadedProfileIdentityAccount: String?
   @State var visitedProfileIdentity = false
   @State var isSavingProfileIdentity = false
+
+  struct LoadKey: Equatable {
+    let scope: CommunityPageScope
+    let allowed: Bool
+    let exploring: Bool
+  }
+
+  var loadKey: LoadKey {
+    let exploring: Bool
+    if case .lensCalibration = flowState { exploring = true } else { exploring = false }
+    return LoadKey(
+      scope: CommunityPageScope(appState),
+      allowed: !hasLeftSetup && !sceneContext.isInvalidated && sceneContext.accountDID == appState.userDID
+        && !appState.userDID.isEmpty && !appState.isAccountSwitchSuspended && !appState.isTransitioningAccounts
+        && appState.ageAccess.allows(.generalContent) && !appState.onboardingManager.isSignupQueued,
+      exploring: exploring
+    )
+  }
+
+  var progress: WelcomeSetupProgress {
+    WelcomeSetupProgress(
+      manager: appState.onboardingManager, viewer: appState.userDID,
+      isReplay: isReplay || preconfiguredSceneViewModel != nil || injectedService != nil)
+  }
 
   let isReplay: Bool
   let initialStep: Int?
@@ -53,7 +72,7 @@ public struct WelcomeOnboardingView: View {
     self.injectedService = service
     self.preconfiguredSceneViewModel = preconfiguredSceneViewModel
     self.onDismissOverride = onDismissOverride
-    if let initialStep {
+    if let initialStep, preconfiguredSceneViewModel != nil {
       let clamped = min(max(initialStep, 0), OnboardingResumeStep.profileIdentity.rawValue)
       _resumeStep = State(initialValue: clamped)
       let cohort = preconfiguredSceneViewModel?.cohortBranch ?? .coldStart(cameFromStarterPack: false)
@@ -67,23 +86,13 @@ public struct WelcomeOnboardingView: View {
     }
   }
 
-  var activeCohort: OnboardingCohortBranch {
-    switch flowState {
-    case .spatialPrimer(let cohort), .profileIdentity(let cohort), .lensCalibration(let cohort):
-      return cohort
-    case .offlineFallbackSuggestedAccounts, .completed:
-      return sceneViewModel?.cohortBranch
-        ?? .coldStart(cameFromStarterPack: StarterPackOnboardingManager.shared.pendingContext != nil)
-    }
-  }
-
   var hasUnsavedChanges: Bool {
     guard case .lensCalibration = flowState else { return false }
     return sceneViewModel?.hasUnsavedCalibrationChanges ?? false
   }
 
   private var isBusy: Bool {
-    sceneViewModel?.isCommitting == true || isSavingProfileIdentity
+    isSavingProfileIdentity
   }
 
   var resolvedExistingDisplayName: String? {
@@ -102,12 +111,10 @@ public struct WelcomeOnboardingView: View {
         initialEstimatedTimeMs: appState.onboardingManager.signupQueueState?.estimatedTimeMs,
         onActivated: {
           appState.onboardingManager.isSignupQueued = false
-          restoreSavedState()
         },
         onSignOut: {
           Task { @MainActor in
             let did = appState.userDID
-            appState.onboardingManager.cancelAllDetachedCommitTasks()
             appState.onboardingManager.isSignupQueued = false
             appState.onboardingManager.signupQueueState = nil
             appState.onboardingManager.showWelcomeSheet = false
@@ -124,7 +131,7 @@ public struct WelcomeOnboardingView: View {
           activeStepContent
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .catbirdAnimation(Motion.enter, value: starterPackBannerAnimationValue)
+        .catbirdAnimation(Motion.enter, value: resolvedStarterPackStatus)
         .catbirdAnimation(Motion.enter, value: flowState)
         .background(catbirdTheme.surface(.canvas))
         .navigationTitle(showsProfileIdentityTitle ? "Catbird" : "")
@@ -142,7 +149,7 @@ public struct WelcomeOnboardingView: View {
           if isReplay {
             ToolbarItem(placement: .confirmationAction) {
               Button("Close", systemImage: "xmark") {
-                finishOnboarding()
+                closeOnboardingSheet()
               }
               .disabled(isBusy)
               .accessibilityIdentifier("onboarding.replay.close")
@@ -163,36 +170,27 @@ public struct WelcomeOnboardingView: View {
           }
         }
         .confirmationDialog(
-          "Save your tuned lens to Timeline, or skip for now?",
+          "Leave community setup?",
           isPresented: $isShowingUnsavedConfirmation,
           titleVisibility: .visible
         ) {
-          Button("Apply & Open Timeline") {
-            if let viewModel = sceneViewModel {
-              Task { await commitLens(viewModel: viewModel) }
-            } else {
-              finishOnboarding()
-            }
-          }
-          Button("Skip Without Saving", role: .destructive) {
+          Button("Skip to Timeline", role: .destructive) {
             skipToTimelineImmediately(step: "lensCalibrationDiscarded")
           }
-          Button("Keep Tuning", role: .cancel) {}
+          Button("Keep Choosing", role: .cancel) {}
         }
-        .task(id: appState.userDID) {
-          if boundUserDID != appState.userDID {
-            isSavingProfileIdentity = false
-            existingProfileDisplayName = nil
-            existingProfileBio = nil
-            visitedProfileIdentity = false
-          }
-          if let client = appState.atProtoClient, preconfiguredSceneViewModel == nil, injectedService == nil {
-            _ = try? await appState.onboardingManager.checkSignupQueue(client: client)
-          }
-          restoreSavedState()
-          await loadExistingProfileIdentityIfNeeded()
-          await ensureSceneViewModelPrepared()
-          finalizeStarterPackIfNeeded()
+        .task(id: loadKey) {
+          await handleLoadKeyChange()
+        }
+        .task(id: sceneViewModel?.catalogVersion) {
+          let key = loadKey
+          guard awaitingDraftCatalog, key.allowed, key.exploring, boundScope == key.scope,
+            let sceneViewModel, !sceneViewModel.catalogVersion.isEmpty
+          else { return }
+          await restoreSelections(in: sceneViewModel, key: key)
+          guard !Task.isCancelled, key == loadKey else { return }
+          awaitingDraftCatalog = false
+          persistLensProgress(beat: sceneViewModel.currentBeat)
         }
         .onChange(of: sceneViewModel?.currentBeat) { _, beat in
           persistLensProgress(beat: beat)
@@ -211,13 +209,9 @@ extension WelcomeOnboardingView {
   private var activeStepContent: some View {
     switch flowState {
     case .spatialPrimer(let cohort):
-      OnboardingSpatialPrimerView(
-        cohort: cohort,
-        onContinueToCalibration: { focusDetent in
-          advanceFromPrimerToCalibration(cohort: cohort, focusDetent: focusDetent)
-        },
-        onSkipToTimeline: { skipToTimelineImmediately(step: "spatialPrimer") }
-      )
+      OnboardingSpatialPrimerView(cohort: cohort) {
+        advanceFromPrimerToCalibration(cohort: cohort)
+      }
       .transition(.opacity)
 
     case .profileIdentity(let cohort):
@@ -243,12 +237,10 @@ extension WelcomeOnboardingView {
       .catbirdTransition(.opacity)
 
     case .lensCalibration:
-      lensCalibrationStepView
-        .transition(.opacity)
-
-    case .offlineFallbackSuggestedAccounts:
-      suggestedAccountsFallback(interests: sceneViewModel?.interestsToPersist ?? [])
-        .transition(.opacity)
+      PlatformAgeProtectedContent(operation: .generalContent) {
+        lensCalibrationStepView
+      }
+      .transition(.opacity)
 
     case .completed:
       Color.clear
@@ -258,80 +250,42 @@ extension WelcomeOnboardingView {
 
   @ViewBuilder
   private var lensCalibrationStepView: some View {
-    if let viewModel = sceneViewModel {
-      if viewModel.shouldFallbackToLegacySuggested, !isReplay {
-        suggestedAccountsFallback(interests: viewModel.interestsToPersist)
-      } else {
-        SceneIntelligenceOnboardingView(
-          mode: isReplay ? .tuneExistingFeed : .newAccountOnboarding,
-          preconfiguredViewModel: viewModel,
-          onComplete: { finishOnboarding() },
-          onSkip: {
-            if isReplay {
-              finishOnboarding()
-            } else {
-              skipToTimelineImmediately(step: "lensCalibration")
-            }
+    if let model = sceneViewModel, boundScope == loadKey.scope, loadKey.allowed,
+      !awaitingDraftCatalog || model.catalogVersion.isEmpty
+    {
+      SceneIntelligenceOnboardingView(
+        mode: isReplay ? .tuneExistingFeed : .newAccountOnboarding,
+        preconfiguredViewModel: model,
+        onComplete: { finishOnboarding() },
+        onSkip: {
+          if isReplay {
+            closeOnboardingSheet()
+          } else {
+            skipToTimelineImmediately(step: "lensCalibration")
           }
-        )
-      }
+        }
+      )
+      .id(ObjectIdentifier(model))
     } else {
       loadingSceneStepPlaceholder
     }
   }
 
-  private func suggestedAccountsFallback(interests: [String]) -> some View {
-    OnboardingSuggestedAccountsStep(
-      selectedInterests: interests,
-      onContinue: { finishOnboarding() },
-      onSkip: { skipToTimelineImmediately(step: "offlineFallback") }
-    )
-  }
-
-  @ViewBuilder
   private var loadingSceneStepPlaceholder: some View {
-    if didFailToLoadInterests {
-      CatbirdNotice(
-        tone: .warning,
-        message: Text("Couldn’t load your saved interests."),
-        actionTitle: Text("Try Again"),
-        action: { Task { await ensureSceneViewModelPrepared() } }
-      )
-      .padding(Space.screenMargin)
-    } else {
-      VStack(spacing: Space.md) {
-        BirdSpinner(mood: .thinking)
-        Text("Focusing your lens…")
-          .appFont(AppTextRole.subheadline)
-          .foregroundStyle(catbirdTheme.text(.secondary))
-      }
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
+    VStack(spacing: Space.md) {
+      BirdSpinner(mood: .thinking)
+      Text("Loading communities…")
+        .appFont(AppTextRole.subheadline)
+        .foregroundStyle(catbirdTheme.text(.secondary))
     }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 
-  private var resolvedStarterPackStatus: StarterPackJoinStatus {
-    let manager = StarterPackOnboardingManager.shared
-    let ownedFlowID = sceneContext.ownedStarterPackFlowID
-    if manager.status != .idle,
-      manager.status.accountDID == appState.userDID,
-      ownedFlowID == nil || manager.status.flowID == ownedFlowID
-    {
-      return manager.status
-    }
-    if let pending = manager.pendingContext,
-      ownedFlowID == nil || pending.flowID == ownedFlowID
-    {
-      return .finalizing(
-        flowID: pending.flowID,
-        accountDID: appState.userDID,
-        packTitle: pending.displayTitle
-      )
-    }
-    return .idle
-  }
-
-  private var starterPackBannerAnimationValue: StarterPackJoinStatus {
-    resolvedStarterPackStatus
+  var resolvedStarterPackStatus: StarterPackJoinStatus {
+    guard !isReplay, preconfiguredSceneViewModel == nil, injectedService == nil, loadKey.allowed else { return .idle }
+    let status = StarterPackOnboardingManager.shared.status
+    return status.matches(flowID: sceneContext.ownedStarterPackFlowID, accountDID: appState.userDID)
+      ? status : .idle
   }
 
   @ViewBuilder
@@ -347,7 +301,7 @@ extension WelcomeOnboardingView {
       )
       .padding(.horizontal, Space.screenMargin)
       .padding(.bottom, Space.sm)
-      .transition(.opacity.combined(with: .move(edge: .top)))
+      .catbirdTransition(.opacity.combined(with: .move(edge: .top)))
       .accessibilityIdentifier("onboarding.starterPack.status")
     case .succeeded(_, _, let packTitle, let result):
       CatbirdNotice(
@@ -360,7 +314,7 @@ extension WelcomeOnboardingView {
       )
       .padding(.horizontal, Space.screenMargin)
       .padding(.bottom, Space.sm)
-      .transition(.opacity.combined(with: .move(edge: .top)))
+      .catbirdTransition(.opacity.combined(with: .move(edge: .top)))
       .accessibilityIdentifier("onboarding.starterPack.status")
     case .failed(_, _, let packTitle, let message, let retryContext):
       CatbirdNotice(
@@ -372,7 +326,7 @@ extension WelcomeOnboardingView {
       )
       .padding(.horizontal, Space.screenMargin)
       .padding(.bottom, Space.sm)
-      .transition(.opacity.combined(with: .move(edge: .top)))
+      .catbirdTransition(.opacity.combined(with: .move(edge: .top)))
       .accessibilityIdentifier("onboarding.starterPack.status")
     }
   }

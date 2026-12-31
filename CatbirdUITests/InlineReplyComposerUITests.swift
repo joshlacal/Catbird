@@ -258,7 +258,7 @@ final class InlineReplyComposerUITests: XCTestCase {
                            "-defaultComposerLanguage", "en",
                            "-UIPreferredContentSizeCategoryName",
                            accessibilityLarge ? "UICTContentSizeCategoryAccessibilityL" : "UICTContentSizeCategoryL"]
-    if pasteImage { app.launchArguments.append("--inline-reply-test-image-paste") }
+    applyKeyboardLaunchArguments(to: app, pasteImage: pasteImage)
     app.launch()
     launchedApp = app
     let open = app.buttons["inline-reply.open"]

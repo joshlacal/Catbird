@@ -2,50 +2,52 @@ import Foundation
 import OSLog
 import Petrel
 
-// MARK: - Account Scoped Queries, Onboarding Actions & Signup Queue
+// MARK: - Account Scoped Queries, Onboarding Actions, Signup Queue & Welcome Completion
 
 extension OnboardingManager {
-  /// Check if a specific account DID has completed welcome onboarding
   func hasCompletedWelcome(for did: String) -> Bool {
-    let key = scopedKey(UserDefaultsKeys.hasCompletedWelcome, for: did)
-    return defaults.bool(forKey: key)
+    defaults.bool(forKey: scopedKey(UserDefaultsKeys.hasCompletedWelcome, for: did))
   }
 
-  /// Set onboarding completion for a specific account DID
   func setCompletedWelcome(_ completed: Bool, for did: String) {
-    let key = scopedKey(UserDefaultsKeys.hasCompletedWelcome, for: did)
-    defaults.set(completed, forKey: key)
+    defaults.set(completed, forKey: scopedKey(UserDefaultsKeys.hasCompletedWelcome, for: did))
+    defaults.removeObject(forKey: scopedKey(UserDefaultsKeys.welcomeInProgress, for: did))
     if accountDID == did || accountDID == nil {
       hasCompletedWelcome = completed
     }
   }
 
-  /// Get saved step for an account DID
-  func savedStep(for did: String) -> Int {
-    let key = scopedKey(UserDefaultsKeys.currentStep, for: did)
-    return defaults.integer(forKey: key)
+  /// Persist the signed-in first run before the signup queue check can suspend.
+  /// Only versioned selections identify a Communities draft from before this marker.
+  func beginOrResumeWelcome(for did: String, isSignup: Bool) -> Bool {
+    guard accountDID == did, !did.isEmpty, !hasCompletedWelcome(for: did) else { return false }
+    let key = scopedKey(UserDefaultsKeys.welcomeInProgress, for: did)
+    guard
+      isSignup || defaults.bool(forKey: key)
+        || (savedStep(for: did) == 2 && savedExplorerSnapshot(for: did)?.catalogVersion?.isEmpty == false)
+    else { return false }
+    defaults.set(true, forKey: key)
+    return true
   }
 
-  /// Save step progress for an account DID
+  func savedStep(for did: String) -> Int {
+    defaults.integer(forKey: scopedKey(UserDefaultsKeys.currentStep, for: did))
+  }
+
   func saveStep(_ step: Int, for did: String) {
-    let key = scopedKey(UserDefaultsKeys.currentStep, for: did)
-    defaults.set(step, forKey: key)
+    defaults.set(step, forKey: scopedKey(UserDefaultsKeys.currentStep, for: did))
   }
 
   /// Persist Step 1 (`Choose Topics`) selections for `did` before advancing to Step 2.
   func saveExplorerSnapshot(_ snapshot: ExplorerSelectionSnapshot, for did: String) {
-    guard !did.isEmpty else { return }
-    let key = scopedKey(UserDefaultsKeys.explorerSnapshot, for: did)
-    if let encoded = try? JSONEncoder().encode(snapshot) {
-      defaults.set(encoded, forKey: key)
-    }
+    guard !did.isEmpty, let encoded = try? JSONEncoder().encode(snapshot) else { return }
+    defaults.set(encoded, forKey: scopedKey(UserDefaultsKeys.explorerSnapshot, for: did))
   }
 
   /// Load persisted Step 1 (`Choose Topics`) selections for `did`, if any.
   func savedExplorerSnapshot(for did: String) -> ExplorerSelectionSnapshot? {
     guard !did.isEmpty else { return nil }
-    let key = scopedKey(UserDefaultsKeys.explorerSnapshot, for: did)
-    guard let data = defaults.data(forKey: key) else { return nil }
+    guard let data = defaults.data(forKey: scopedKey(UserDefaultsKeys.explorerSnapshot, for: did)) else { return nil }
     return try? JSONDecoder().decode(ExplorerSelectionSnapshot.self, from: data)
   }
 
@@ -55,11 +57,10 @@ extension OnboardingManager {
     defaults.removeObject(forKey: scopedKey(UserDefaultsKeys.explorerSnapshot, for: did))
   }
 
-  // periphery:ignore - FeedDiscoveryOnboardingTests verifies pending welcome replay state.
+  // periphery:ignore - Exercised by AccountLocalDataPurgerPreferenceTests and FeedDiscoveryOnboardingTests.
   /// True when the user asked to replay onboarding on the next launch for `did`.
   func hasPendingWelcomeReplay(for did: String) -> Bool {
-    let key = scopedKey(UserDefaultsKeys.pendingWelcomeReplay, for: did)
-    return defaults.bool(forKey: key)
+    defaults.bool(forKey: scopedKey(UserDefaultsKeys.pendingWelcomeReplay, for: did))
   }
 
   /// Consumes a queued manual onboarding replay for `did`.
@@ -174,6 +175,7 @@ extension OnboardingManager {
     }
     saveOnboardingState(for: targetDID)
 
+    // TipKit can only reset its datastore before Tips.configure runs, so defer it to the next launch.
     defaults.set(true, forKey: Self.resetTipsOnNextLaunchKey)
 
     logger.info("All onboarding state reset for: \(targetDID ?? "global")")
@@ -218,5 +220,58 @@ extension OnboardingManager {
       return output
     }
     return nil
+  }
+
+  func markWelcomeComplete(for did: String?, skippedAtStep: String?) {
+    let targetDID = did ?? accountDID
+    hasCompletedWelcome = true
+    showWelcomeSheet = false
+    isManualWelcomeReplay = false
+    requestedWelcomeStartStep = nil
+
+    if let targetDID, !targetDID.isEmpty {
+      setCompletedWelcome(true, for: targetDID)
+      saveStep(0, for: targetDID)
+      clearExplorerSnapshot(for: targetDID)
+      defaults.removeObject(forKey: scopedKey(UserDefaultsKeys.pendingWelcomeReplay, for: targetDID))
+      if let skippedAtStep {
+        defaults.set(skippedAtStep, forKey: scopedKey(UserDefaultsKeys.skippedAtStep, for: targetDID))
+      } else {
+        defaults.removeObject(forKey: scopedKey(UserDefaultsKeys.skippedAtStep, for: targetDID))
+      }
+    } else {
+      saveOnboardingState()
+    }
+  }
+
+  // periphery:ignore - Exercised by CommunityWelcomeExitTests and WelcomeSetupSafetyTests.
+  func isEditorialCalmLandingActive(for did: String? = nil) -> Bool {
+    defaults.bool(forKey: scopedKey(UserDefaultsKeys.editorialCalmLanding, for: did))
+  }
+
+  @MainActor
+  func dismissResumableLensPill(for did: String? = nil) {
+    let targetDID = did ?? accountDID
+    showResumableLensPill = false
+    defaults.set(false, forKey: scopedKey(UserDefaultsKeys.editorialCalmLanding, for: targetDID))
+  }
+
+  /// 5-second Zero-Tax Skip guarantee. Cold-start skippers (`followsCount == 0`, no starter pack)
+  /// route immediately to the moderated `EditorialCalmFeedGenerator` with a non-modal resumable pill.
+  @MainActor
+  func skipToTimelineImmediately(
+    for did: String,
+    cohort: OnboardingCohortBranch,
+    skippedAtStep: String
+  ) {
+    markWelcomeComplete(for: did, skippedAtStep: skippedAtStep)
+
+    if case .coldStart(let cameFromStarterPack) = cohort, !cameFromStarterPack {
+      defaults.set(true, forKey: scopedKey(UserDefaultsKeys.editorialCalmLanding, for: did))
+      showResumableLensPill = true
+      NotificationCenter.default.post(name: .onboardingRouteToEditorialCalmFeed, object: did)
+    }
+
+    OnboardingTelemetry.emitCalibrationCommitted(batchCount: 0, skipped: true)
   }
 }

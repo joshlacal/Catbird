@@ -19,17 +19,7 @@ public enum OnboardingFlowState: Equatable, Sendable {
   case spatialPrimer(cohort: OnboardingCohortBranch)
   case profileIdentity(cohort: OnboardingCohortBranch)
   case lensCalibration(cohort: OnboardingCohortBranch)
-  case offlineFallbackSuggestedAccounts  // ONLY entered if CatbirdIntelligenceService is unreachable
   case completed
-}
-
-/// Persisted step indices for `WelcomeOnboardingView` resume across app restarts.
-/// Raw values `0`, `1`, and `2` preserve backwards compatibility with existing persisted state.
-public enum OnboardingResumeStep: Int, Equatable, Sendable {
-  case spatialPrimer = 0
-  case lensExplorer = 1
-  case lensLineup = 2
-  case profileIdentity = 3
 }
 
 public enum DiscourseTemperature: Int, CaseIterable, Identifiable, Sendable {
@@ -67,12 +57,21 @@ public enum DiscourseTemperature: Int, CaseIterable, Identifiable, Sendable {
 public enum EditorialCalmFeedGenerator {
   public static let defaultURIString = "at://did:plc:jfhpnnst6flqway4eaeqzj2a/app.bsky.feed.generator/for-science"
   public static let displayName = "Calm Starter · Craft & Science"
-  public static let resumablePillCopy = "Ready to focus your lens? Tune anytime in 30 seconds."
+  public static let resumablePillCopy = String(localized: "Find feeds and people using your public follows")
 
   public static var defaultURI: ATProtocolURI {
     // Validated static AT-URI constant
     try! ATProtocolURI(uriString: defaultURIString)
   }
+}
+
+/// Persisted step indices for `WelcomeOnboardingView` resume across app restarts.
+/// Raw values `0`, `1`, and `2` preserve backwards compatibility with existing persisted state.
+public enum OnboardingResumeStep: Int, Equatable, Sendable {
+  case spatialPrimer = 0
+  case lensExplorer = 1
+  case lensLineup = 2
+  case profileIdentity = 3
 }
 
 public struct LensCalibrationCommitPayload: Equatable, Sendable {
@@ -106,24 +105,37 @@ public struct LensCalibrationCommitPayload: Equatable, Sendable {
   }
 }
 
-/// Account-scoped pending retry state for onboarding follow chunks and pinned feeds that failed.
-public struct PendingCommitRetryState: Codable, Equatable, Sendable {
-  public var failedFollowDIDs: [String]
-  public var failedPinnedFeedURIs: [String]
+/// A previous version could leave unconfirmed follow or pin attempts on this
+/// device. Their outcome is unknown. Never replay them or create a new receipt.
+struct PreviousSetupNotice: Equatable, Sendable {
+  let accountDID: String
 
-  public var isEmpty: Bool {
-    failedFollowDIDs.isEmpty && failedPinnedFeedURIs.isEmpty
+  private struct Record: Decodable {
+    let failedFollowDIDs: [String]
+    let failedPinnedFeedURIs: [String]
   }
 
-  public init(failedFollowDIDs: [String] = [], failedPinnedFeedURIs: [String] = []) {
-    self.failedFollowDIDs = failedFollowDIDs
-    self.failedPinnedFeedURIs = failedPinnedFeedURIs
+  private nonisolated static func key(_ did: String) -> String {
+    "onboarding.\(did).onboarding.pendingCommitRetry"
+  }
+
+  init?(accountDID: String, defaults: UserDefaults) {
+    guard !accountDID.isEmpty,
+      let data = defaults.data(forKey: Self.key(accountDID)),
+      let record = try? JSONDecoder().decode(Record.self, from: data),
+      !record.failedFollowDIDs.isEmpty || !record.failedPinnedFeedURIs.isEmpty
+    else { return nil }
+    self.accountDID = accountDID
+  }
+
+  nonisolated static func erase(accountDID: String, in defaults: UserDefaults) {
+    guard !accountDID.isEmpty else { return }
+    defaults.removeObject(forKey: key(accountDID))
   }
 }
 
 extension Notification.Name {
   static let onboardingRouteToEditorialCalmFeed = Notification.Name("OnboardingRouteToEditorialCalmFeed")
-  static let onboardingFirstFollowBatchApplied = Notification.Name("OnboardingFirstFollowBatchApplied")
 }
 
 /// Manages user onboarding state and progress tracking
@@ -148,11 +160,9 @@ final class OnboardingManager {
   /// Optional one-shot starting step when launching welcome onboarding manually (0...3).
   var requestedWelcomeStartStep: Int?
 
-  // Non-modal resumable Tune Lens pill shown when a cold-start user skips to Editorial Calm feed
   var showResumableLensPill: Bool = false
-  /// Account-scoped pending retry state when background onboarding writes fail.
-  var pendingCommitRetry: PendingCommitRetryState?
-  var isRetryingPendingCommit: Bool = false
+  private(set) var previousSetupNotice: PreviousSetupNotice?
+  @ObservationIgnored private var dismissedPreviousSetups: Set<String> = []
 
   // Signup Queue Gate (G67)
   var isSignupQueued: Bool = false
@@ -160,20 +170,17 @@ final class OnboardingManager {
   // TipKit instance
   let settingsAccessTip = SettingsAccessTip()
 
-  @ObservationIgnored var detachedCommitTasks: [String: Task<Void, Never>] = [:]
-  @ObservationIgnored var activeCommitIDs: [String: UUID] = [:]
-
   // UserDefaults keys for persistence
   enum UserDefaultsKeys {
     static let hasCompletedWelcome = "onboarding.hasCompletedWelcome"
     static let hasSeenSettingsTip = "onboarding.hasSeenSettingsTip"
     static let onboardingVersion = "onboarding.version"
+    static let welcomeInProgress = "onboarding.welcomeInProgress"
     static let currentStep = "onboarding.currentStep"
     static let pendingWelcomeReplay = "onboarding.pendingWelcomeReplay"
     static let explorerSnapshot = "onboarding.explorerSnapshot"
     static let skippedAtStep = "onboarding.skippedAtStep"
     static let editorialCalmLanding = "onboarding.editorialCalmLanding"
-    static let pendingCommitRetry = "onboarding.pendingCommitRetry"
   }
 
   /// Set when the user asks to replay tips; the app resets TipKit's datastore before configuring it on next launch.
@@ -195,37 +202,29 @@ final class OnboardingManager {
 
   /// Configure manager for a specific account DID
   func configure(accountDID: String) {
-    if let previousDID = self.accountDID, previousDID != accountDID {
-      cancelDetachedCommitTask(for: previousDID)
-    }
     self.accountDID = accountDID
     loadOnboardingState()
   }
 
-  /// Cancels any active detached background onboarding commit task for `did` (or the current account).
-  func cancelDetachedCommitTask(for did: String? = nil) {
-    guard let targetDID = did ?? accountDID, !targetDID.isEmpty else { return }
-    detachedCommitTasks[targetDID]?.cancel()
-    detachedCommitTasks.removeValue(forKey: targetDID)
-    activeCommitIDs.removeValue(forKey: targetDID)
-  }
-
-  /// Cancels all active detached background onboarding commit tasks across accounts.
-  func cancelAllDetachedCommitTasks() {
-    for task in detachedCommitTasks.values {
-      task.cancel()
-    }
-    detachedCommitTasks.removeAll()
-    activeCommitIDs.removeAll()
-  }
-
-  /// Helper to generate scoped UserDefaults keys
+  /// A supplied DID takes precedence over the manager's current account.
   func scopedKey(_ key: String, for did: String? = nil) -> String {
-    let targetDID = did ?? accountDID
-    if let targetDID, !targetDID.isEmpty {
-      return "onboarding.\(targetDID).\(key)"
-    }
-    return key
+    Self.accountKey(key, for: did ?? accountDID)
+  }
+
+  private nonisolated static func accountKey(_ key: String, for did: String?) -> String {
+    guard let did, !did.isEmpty else { return key }
+    return "onboarding.\(did).\(key)"
+  }
+
+  /// Welcome can resume from either the signup marker or a saved preview.
+  /// Erase both, including older drafts, without resetting completion or tips.
+  nonisolated static func eraseWelcomeProgress(accountDID: String, in defaults: UserDefaults) {
+    guard !accountDID.isEmpty else { return }
+    let keys = [
+      UserDefaultsKeys.welcomeInProgress, UserDefaultsKeys.currentStep,
+      UserDefaultsKeys.explorerSnapshot, UserDefaultsKeys.pendingWelcomeReplay
+    ]
+    for key in keys { defaults.removeObject(forKey: accountKey(key, for: accountDID)) }
   }
 
   // MARK: - State Management
@@ -242,8 +241,12 @@ final class OnboardingManager {
     self.hasCompletedWelcome = defaults.bool(forKey: welcomeKey)
     self.hasSeenSettingsTip = defaults.bool(forKey: UserDefaultsKeys.hasSeenSettingsTip)
     self.showResumableLensPill = defaults.bool(forKey: scopedKey(UserDefaultsKeys.editorialCalmLanding))
-    self.pendingCommitRetry = pendingCommitRetryState(for: accountDID)
+    previousSetupNotice = accountDID.flatMap { did in
+      guard !dismissedPreviousSetups.contains(did) else { return nil }
+      return PreviousSetupNotice(accountDID: did, defaults: defaults)
+    }
 
+    // Invalidate tip if already seen
     Task {
       if self.hasSeenSettingsTip {
         self.settingsAccessTip.invalidate(reason: .actionPerformed)
@@ -269,12 +272,22 @@ final class OnboardingManager {
   private func resetOnboardingForNewVersion() {
     defaults.set(self.currentOnboardingVersion, forKey: UserDefaultsKeys.onboardingVersion)
   }
+
+  /// Hiding the notice for this session leaves the original record untouched.
+  func dismissPreviousSetupNotice(_ notice: PreviousSetupNotice) {
+    guard accountDID == notice.accountDID, previousSetupNotice == notice else { return }
+    dismissedPreviousSetups.insert(notice.accountDID)
+    previousSetupNotice = nil
+  }
 }
 
 extension OnboardingManager {
   /// Account-scoped snapshot of Step 1 (`Choose Topics`) selections so resuming onboarding on
   /// Step 2 (`Feeds & Accounts`) restores the chosen topics, groups, feeds, and accounts.
   public struct ExplorerSelectionSnapshot: Codable, Equatable, Sendable {
+    /// Absent on older snapshots. Never apply a group ID to an unverified generation.
+    public var catalogVersion: String?
+
     public struct PickedCommunity: Codable, Equatable, Sendable {
       public let communityId: Int
       public let weight: Int
