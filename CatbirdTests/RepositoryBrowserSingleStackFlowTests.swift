@@ -198,10 +198,7 @@ struct RepositoryUniversalSearchTests {
     let context = ModelContext(container)
     try seedMultiTypeRecords(in: context, repositoryID: repositoryID, otherRepositoryID: otherRepositoryID)
 
-    let viewModel = UniversalSearchViewModel(
-      repositoryID: repositoryID,
-      accountDID: "did:plc:repository-search-tests"
-    )
+    let viewModel = UniversalSearchViewModel(repositoryID: repositoryID, accountDID: "did:plc:test")
     let results = try await viewModel.performUniversalSearch(query: "atproto", context: context)
 
     #expect(results.count == 5)
@@ -217,10 +214,7 @@ struct RepositoryUniversalSearchTests {
     let context = ModelContext(container)
     try seedFilterableRecords(in: context, repositoryID: repositoryID)
 
-    let viewModel = UniversalSearchViewModel(
-      repositoryID: repositoryID,
-      accountDID: "did:plc:repository-search-tests"
-    )
+    let viewModel = UniversalSearchViewModel(repositoryID: repositoryID, accountDID: "did:plc:test")
     viewModel.searchResults = try await viewModel.performUniversalSearch(query: "folio", context: context)
 
     #expect(viewModel.groupedResults.flatMap(\.results).map(\.recordKey).count == 2)
@@ -249,10 +243,7 @@ struct RepositoryUniversalSearchTests {
     context.insert(makeTestPost(repositoryID: repositoryID, key: "post-1", text: "hello archival world", date: Date()))
     try context.save()
 
-    let viewModel = UniversalSearchViewModel(
-      repositoryID: repositoryID,
-      accountDID: "did:plc:repository-search-tests"
-    )
+    let viewModel = UniversalSearchViewModel(repositoryID: repositoryID, accountDID: "did:plc:test")
     viewModel.setModelContext(context)
 
     let unmatched = try await viewModel.performUniversalSearch(query: "nonexistent-token", context: context)

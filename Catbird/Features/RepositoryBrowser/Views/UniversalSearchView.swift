@@ -314,11 +314,7 @@ final class UniversalSearchViewModel {
     var confidenceThreshold: Double = 0.0
     var includeParseErrors = false
     
-  init(
-    repositoryID: UUID,
-    accountDID: String,
-    defaults: UserDefaults = .standard
-  ) {
+  init(repositoryID: UUID, accountDID: String, defaults: UserDefaults = .standard) {
         self.repositoryID = repositoryID
     self.accountDID = accountDID
     self.defaults = defaults
