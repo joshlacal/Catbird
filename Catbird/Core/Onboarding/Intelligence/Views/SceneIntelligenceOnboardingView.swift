@@ -1,12 +1,10 @@
-import Petrel
-import PetrelCatbird
 import SwiftUI
 
-/// Streamlined 2-Step Topic Feeds & Public Activity Groups container used by Settings
-/// (`IntelligenceOnboardingHubView`, `InterestsSettingsView`, `AddFeedSheet`) and standalone previews.
+/// The same optional preview and review flow is used from Welcome, Settings and the feed library.
 public struct SceneIntelligenceOnboardingView: View {
   @Environment(AppState.self) private var appState
   @Environment(\.catbirdTheme) private var theme
+  @Environment(\.dismiss) private var dismiss
 
   let mode: SceneOnboardingViewModel.ExperienceMode
   let entryPoint: SceneOnboardingViewModel.EntryPoint
@@ -17,8 +15,8 @@ public struct SceneIntelligenceOnboardingView: View {
   let onSkip: (() -> Void)?
 
   @State private var viewModel: SceneOnboardingViewModel?
-  @State private var boundUserDID: String?
-  @State private var didFailToLoadInterests = false
+  @State private var boundScope: CommunityPageScope?
+  @State private var appliedReviewScope: CommunityPageScope?
 
   public init(
     mode: SceneOnboardingViewModel.ExperienceMode = .newAccountOnboarding,
@@ -39,176 +37,95 @@ public struct SceneIntelligenceOnboardingView: View {
   }
 
   public var body: some View {
-    Group {
-      if let vm = viewModel {
-        if vm.shouldFallbackToLegacySuggested, mode == .newAccountOnboarding {
-          OnboardingSuggestedAccountsStep(
-            selectedInterests: vm.interestsToPersist,
-            onContinue: onComplete,
-            onSkip: { (onSkip ?? onComplete)() }
-          )
-        } else {
-          activeExperienceBody(vm: vm)
-        }
-      } else if didFailToLoadInterests {
-        CatbirdNotice(
-          tone: .warning,
-          message: Text("Couldn’t load your saved interests."),
-          actionTitle: Text("Try Again"),
-          action: { Task { await prepareViewModel() } }
-        )
-        .padding(Space.screenMargin)
-      } else {
-        VStack(spacing: Space.md) {
-          BirdSpinner(mood: .thinking)
-          Text("Loading topics and groups…")
-            .appFont(AppTextRole.subheadline)
-            .foregroundStyle(theme.text(.secondary))
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-      }
-    }
-    .background(theme.surface(.canvas))
-    .task(id: appState.userDID) {
-      await prepareViewModel()
+    PlatformAgeProtectedContent(operation: .generalContent) {
+      setup
+        .task(id: activeScope) { await prepareViewModel() }
     }
   }
 
-  @MainActor
-  private func prepareViewModel() async {
-    if let preconfiguredViewModel {
-      if viewModel == nil {
-        self.viewModel = preconfiguredViewModel
-      }
-      return
-    }
-    let accountDID = appState.userDID
-    if viewModel != nil && boundUserDID == accountDID { return }
-    viewModel = nil
-    didFailToLoadInterests = false
+  private var activeScope: CommunityPageScope? {
+    guard !appState.userDID.isEmpty, !appState.isAccountSwitchSuspended, !appState.isTransitioningAccounts,
+      appState.ageAccess.allows(.generalContent)
+    else { return nil }
+    return CommunityPageScope(appState)
+  }
 
-    let initialInterests: [String]
-    do {
-      if let selectedInterests, mode != .tuneExistingFeed {
-        initialInterests = selectedInterests
+  private var setup: some View {
+    Group {
+      if let viewModel, let scope = activeScope, scope == boundScope {
+        experience(viewModel, scope: scope)
+          .id(scope)
+      } else if activeScope?.canBindSetup(replacing: boundScope) != true {
+        CatbirdNotice(
+          tone: .warning,
+          message: "Open Communities again from the active account.",
+          actionTitle: "Close",
+          action: { dismiss() }
+        )
+        .padding(Space.screenMargin)
       } else {
-        let preferences = try await appState.preferencesManager.getPreferences()
-        initialInterests = preferences.interests
+        BirdSpinner(mood: .thinking)
+          .accessibilityLabel("Loading communities")
       }
-    } catch {
-      guard !Task.isCancelled, appState.userDID == accountDID else { return }
-      didFailToLoadInterests = true
+    }
+    .background(theme.surface(.canvas))
+  }
+
+  private func prepareViewModel() async {
+    guard !Task.isCancelled, let scope = activeScope, scope.canBindSetup(replacing: boundScope) else { return }
+    if boundScope == scope, let viewModel {
+      if viewModel.catalogVersion.isEmpty, viewModel.errorBannerMessage == nil {
+        await viewModel.startEntry(entryPoint)
+      }
       return
     }
-    guard !Task.isCancelled, appState.userDID == accountDID else { return }
+    viewModel?.cancelExplorerRequests()
+    appliedReviewScope = nil
+    boundScope = scope
+    if let preconfiguredViewModel {
+      viewModel = preconfiguredViewModel
+      return
+    }
 
     let service: any CatbirdIntelligenceServicing
     if let injectedService {
       service = injectedService
-    } else if let client = appState.atProtoClient,
-              !accountDID.isEmpty,
-              !appState.isAccountSwitchSuspended {
+    } else if let client = appState.atProtoClient {
       service = LiveCatbirdIntelligenceService(appState: appState, client: client)
     } else {
       service = UnavailableCatbirdIntelligenceService()
     }
-    let created = SceneOnboardingViewModel(service: service, mode: mode, initialInterests: initialInterests)
-    boundUserDID = accountDID
+    let created = SceneOnboardingViewModel(
+      service: service, mode: mode, initialInterests: selectedInterests ?? []
+    )
     viewModel = created
     await created.startEntry(entryPoint)
   }
 
-  @ViewBuilder
-  private func activeExperienceBody(vm: SceneOnboardingViewModel) -> some View {
-    VStack(spacing: 0) {
-      if vm.currentBeat != .explorer {
-        compactBackBar(vm: vm)
-      }
-
-      ZStack {
-        switch vm.currentBeat {
-        case .explorer:
-          // Warm-start accounts with a detected orbit land straight on the unified focus surface.
-          if vm.cohortBranch.isWarmStart && !vm.detectedOrbitClusters.isEmpty {
-            unifiedFocusSurface(vm: vm)
-          } else {
-            SceneExplorerBeatView(viewModel: vm)
-          }
-        case .calibration, .preview, .lineup:
-          unifiedFocusSurface(vm: vm)
-        }
-      }
-      .catbirdAnimation(Motion.enter, value: vm.currentBeat)
-    }
-    .modifier(WelcomeOnboardingSheetsModifier(viewModel: vm))
-  }
-
-  /// Pillar 2: taste duels, signal dials, live preview and the starting lineup on one surface.
-  private func unifiedFocusSurface(vm: SceneOnboardingViewModel) -> some View {
-    UnifiedFocusPreviewBeatView(
-      viewModel: vm,
-      onCommit: {
-        Task { await commitCalibration(vm: vm) }
-      },
-      onSkipToTimeline: { (onSkip ?? onComplete)() }
-    )
-    .task { await vm.prepareUnifiedFocusSurface() }
-    .transition(.opacity)
-  }
-
-  /// Saves interests, then hands the lens settings and follow writes to `OnboardingManager`, which
-  /// finishes them in detached batches so dismissing the sheet never drops a follow.
-  @MainActor
-  private func commitCalibration(vm: SceneOnboardingViewModel) async {
-    let payload = await vm.commitCalibrationAndDismiss(
-      appState: appState,
-      onboardingManager: appState.onboardingManager,
-      userDID: appState.userDID,
-      persistInterests: { interests in
-        try await self.appState.preferencesManager.updateInterests(interests)
-      },
-      onDismiss: nil
-    )
-    guard let payload else { return }
-    if mode == .tuneExistingFeed {
-      let pinned = payload.pinnedFeedURIs.count
-      let followed = payload.didsToFollow.count
-      let msg: String
-      if pinned > 0 && followed > 0 {
-        msg = String(
-          localized: "Pinned \(pinned) feeds and followed \(followed) accounts.",
-          comment: "Toast message after saving feeds and accounts in Settings."
-        )
-      } else if pinned > 0 {
-        msg = String(
-          localized: "Pinned \(pinned) feeds to your home bar.",
-          comment: "Toast message after pinning feeds in Settings."
-        )
-      } else {
-        msg = String(
-          localized: "Followed \(followed) accounts.",
-          comment: "Toast message after following accounts in Settings."
-        )
-      }
-      appState.toastManager.show(ToastItem(message: msg, icon: "checkmark.circle.fill"))
-    }
+  /// Done, Close and a swipe all dismiss the same sheet. An unsubmitted
+  /// draft returns to the explorer without advancing setup.
+  private func finishAppliedReview() {
+    defer { appliedReviewScope = nil }
+    guard let scope = appliedReviewScope, scope == boundScope, scope == activeScope else { return }
     onComplete()
   }
 
-  private func compactBackBar(vm: SceneOnboardingViewModel) -> some View {
-    HStack(spacing: Space.sm) {
-      CatbirdChip(
-        title: Text(vm.previousBeatTitle),
-        systemImage: "chevron.backward",
-        size: .sm,
-        action: { vm.goBackOneBeat() }
-      )
-      .disabled(vm.isCommitting)
-      .accessibilityIdentifier("intel.nav.back")
-
-      Spacer()
-    }
-    .padding(.horizontal, Space.screenMargin)
-    .padding(.vertical, Space.xs)
+  private func experience(_ model: SceneOnboardingViewModel, scope: CommunityPageScope) -> some View {
+    SceneExplorerBeatView(viewModel: model, viewerDID: scope.account, onSkip: onSkip)
+      .sheet(
+        isPresented: Binding(
+          get: { model.currentBeat != .explorer },
+          set: { presented in
+            if !presented { model.closeSetup() }
+          }
+        ),
+        onDismiss: finishAppliedReview
+      ) {
+        UnifiedFocusPreviewBeatView(viewModel: model, viewerDID: scope.account) {
+          guard viewModel === model, boundScope == scope, activeScope == scope else { return }
+          appliedReviewScope = scope
+        }
+        .catbirdSheetChrome(detents: [.large])
+      }
   }
 }
