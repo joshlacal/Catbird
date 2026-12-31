@@ -177,11 +177,11 @@ struct CircleMemberListScreenTests {
       spaceURI: EncryptedManagementHarness.encryptedCircle.uri.uriString(),
       did: EncryptedManagementHarness.bob.didString(), reason: "epoch chain changed since last wrap")
 
-    await harness.crypto.setWrapError(CircleCryptoError.unavailable("offline"))
+    await harness.crypto.setFailingVersions([1])
     #expect(await harness.service.resumeOwnedCircles().count == 1)
     #expect(await harness.transport.keyReasons.isEmpty)
 
-    await harness.crypto.setWrapError(nil)
+    await harness.crypto.setFailingVersions([])
     #expect(await harness.service.resumeOwnedCircles().count == 1)
     #expect(await harness.transport.keyReasons.count == 1)
     #expect(await harness.crypto.wraps.last?.memberDIDs == [EncryptedManagementHarness.bob.didString()])
