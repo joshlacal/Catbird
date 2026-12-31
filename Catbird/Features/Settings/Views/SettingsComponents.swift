@@ -58,10 +58,10 @@ extension SettingsScreenID {
     case .notifications, .activitySubscriptions:
       .notifications
     case .feedsDiscovery, .feedFiltering, .smartFilters, .threads, .discovery, .interests,
-      .intelligenceOnboarding, .originalsOnlyAccounts, .feedLibrary, .verification, .askCatbird:
+      .intelligenceOnboarding, .originalsOnlyAccounts, .feedLibrary, .askCatbird:
       .feeds
     case .moderation, .moderationInbox, .moderationInboxNotifications, .labelers,
-      .mutedAccounts, .mutedThreads, .blockedAccounts:
+      .mutedAccounts, .mutedThreads, .blockedAccounts, .verification:
       .moderation
     case .mediaLinks, .externalMedia:
       .media

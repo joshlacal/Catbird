@@ -83,28 +83,29 @@ import OSLog
       }
 
       let refreshWork = Task<Bool, Never> {
-        guard let activeState = await BackgroundTaskReadiness.restoredAppState(),
-          activeState.isAuthenticated
-        else {
+        let activeState = await BackgroundTaskReadiness.restoredAppState()
+        if Task.isCancelled { return false }
+
+        guard let appState = activeState, appState.isAuthenticated else {
           logger.info("Skipping chat refresh - user not authenticated")
           return true
         }
 
-        let appState = activeState
-
         // After a cold launch, push registration can finish shortly after the account.
-        _ = await BackgroundTaskReadiness.waitUntil(timeout: .seconds(8)) {
-          appState.notificationManager.status == .registered
-        }
+        let pushReady = await BackgroundTaskReadiness.waitForPushRegistration(
+          on: appState.notificationManager,
+          timeout: .seconds(8)
+        )
 
         // P186: In-memory chat conversations are discarded on background task completion;
         // only persistable state (notifications/badges) is updated in background.
         if Task.isCancelled { return false }
-        if appState.notificationManager.notificationsEnabled,
-          appState.notificationManager.status == .registered
-        {
-          await appState.notificationManager.checkUnreadNotifications()
+        guard pushReady else {
+          logger.info("Skipping chat refresh - push notifications not ready")
+          return true
         }
+
+        await appState.notificationManager.checkUnreadNotifications()
 
         if Task.isCancelled { return false }
         logger.info("Chat BGTask finished successfully")

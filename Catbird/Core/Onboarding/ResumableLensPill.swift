@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Pill shown above the home timeline after a cold-start "Skip to Timeline" (The Perch).
-/// Tapping it reopens the lens tuner; the close button retires it for the account.
+/// Optional Home shortcut to the community suggestions skipped during setup.
 struct ResumableLensPill: View {
   let onOpen: () -> Void
   let onDismiss: () -> Void
@@ -15,12 +14,12 @@ struct ResumableLensPill: View {
         onOpen()
       } label: {
         HStack(spacing: Space.sm) {
-          Image(systemName: "camera.aperture")
+          Image(systemName: "person.badge.plus")
             .foregroundStyle(catbirdTheme.accentText)
             .accessibilityHidden(true)
           Text(verbatim: EditorialCalmFeedGenerator.resumablePillCopy)
             .foregroundStyle(catbirdTheme.text(.primary))
-            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
             .multilineTextAlignment(.leading)
         }
         .appFont(AppTextRole.caption.weight(.semibold))
@@ -28,61 +27,72 @@ struct ResumableLensPill: View {
         .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
+      .accessibilityHint(Text(CommunitySetupCopy.followLookup))
+      .accessibilityIdentifier("home.openCommunitySuggestions")
 
       CatbirdIconButton(
         systemImage: "xmark",
-        label: "Dismiss lens prompt",
+        label: "Dismiss community suggestions",
         size: .sm,
         style: .quiet,
         action: onDismiss
       )
     }
     .padding(.horizontal, Space.md)
-    .catbirdGlass(.clear)
+    .catbirdGlass(.regular, in: Radius.xl.shape)
     .padding(.horizontal, Space.md)
     .padding(.vertical, Space.xs)
+    .accessibilityElement(children: .contain)
     .accessibilityIdentifier("home.resumableLensPill")
   }
 }
 
-/// Non-blocking banner shown on Home when background onboarding follows or pinned feeds failed.
-struct OnboardingCommitRetryBanner: View {
-  let pendingState: PendingCommitRetryState
-  let isRetrying: Bool
-  let onRetry: () -> Void
-  let onDismiss: () -> Void
+/// An earlier attempt may have partially succeeded. Open a fresh explorer
+/// without handing any targets from the old record to the chooser.
+struct PreviousSetupNoticeBanner: View {
+  let notice: PreviousSetupNotice
+  let onOpen: () -> Void
 
-  private var messageText: String {
-    let followCount = pendingState.failedFollowDIDs.count
-    let feedCount = pendingState.failedPinnedFeedURIs.count
-    if followCount > 0 && feedCount > 0 {
-      return String(
-        localized: "Couldn’t finish \(followCount) follows and \(feedCount) pinned feeds from setup.",
-        comment: "Home banner message when both onboarding follows and pinned feeds failed."
-      )
-    }
-    if followCount > 0 {
-      return String(
-        localized: "Couldn’t finish \(followCount) follows from setup.",
-        comment: "Home banner message when onboarding follows failed."
-      )
-    }
-    return String(
-      localized: "Couldn’t pin \(feedCount) feeds from setup.",
-      comment: "Home banner message when onboarding pinned feeds failed."
-    )
+  @Environment(AppState.self) private var appState
+  @State private var showLookupDisclosure = false
+
+  private var isCurrent: Bool {
+    notice.accountDID == appState.userDID && appState.onboardingManager.previousSetupNotice == notice
+      && !appState.isTransitioningAccounts && !appState.isAccountSwitchSuspended
+      && appState.ageAccess.allows(.generalContent)
   }
 
   var body: some View {
-    CatbirdNotice(
-      tone: .warning,
-      message: Text(verbatim: messageText),
-      onDismiss: onDismiss,
-      actionTitle: isRetrying ? Text("Retrying…") : Text("Retry"),
-      action: isRetrying ? nil : onRetry
-    )
-    .padding(.horizontal, Space.md)
-    .padding(.vertical, Space.xs)
-    .accessibilityIdentifier("home.onboardingCommitRetryBanner")
+    if isCurrent {
+      CatbirdNotice(
+        tone: .warning,
+        message:
+          "Some follows or feed pins from an earlier setup may already be in place. Check Following and Feeds before choosing again.",
+        onDismiss: {
+          guard isCurrent else { return }
+          OnboardingHaptics.selection()
+          appState.onboardingManager.dismissPreviousSetupNotice(notice)
+        },
+        actionTitle: "Choose again",
+        action: {
+          guard isCurrent else { return }
+          OnboardingHaptics.selection()
+          showLookupDisclosure = true
+        }
+      )
+      .padding(.horizontal, Space.md)
+      .padding(.vertical, Space.xs)
+      .accessibilityIdentifier("home.previousSetupNotice")
+      .alert("Choose communities again?", isPresented: $showLookupDisclosure) {
+        Button("Continue") {
+          guard isCurrent, AppStateManager.shared.lifecycle.appState === appState else { return }
+          OnboardingHaptics.selection()
+          onOpen()
+        }
+        Button("Cancel", role: .cancel) {}
+      } message: {
+        Text(CommunitySetupCopy.followLookup)
+      }
+    }
   }
 }

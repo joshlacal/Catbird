@@ -1,48 +1,82 @@
-#if os(iOS)
-  import Petrel
-  import SwiftUI
+import Petrel
+import SwiftUI
 
-  // MARK: - Search Support Views
+// MARK: - Search Support Views
 
-  struct SearchPostResultRowHostView: View {
-    let post: AppBskyFeedDefs.PostView
-    let viewModel: RefinedSearchViewModel
-    @Binding var path: CatbirdNavigationPath
-    let appState: AppState
+struct SearchPostResultRowHostView: View {
+  let post: AppBskyFeedDefs.PostView
+  let viewModel: RefinedSearchViewModel
+  @Binding var path: CatbirdNavigationPath
+  let appState: AppState
 
-    var body: some View {
-      let parentDID = RefinedSearchViewModel.replyParentDID(for: post)
-      let isToYou = parentDID != nil && parentDID == appState.userDID
-      let replyParentAuthor = isToYou ? nil : viewModel.replyParentAuthor(for: post)
+  var body: some View {
+    let parentDID = RefinedSearchViewModel.replyParentDID(for: post)
+    let isToYou = parentDID != nil && parentDID == appState.userDID
+    let replyParentAuthor = isToYou ? nil : viewModel.replyParentAuthor(for: post)
 
-      Button {
-        path.append(NavigationDestination.post(post.uri))
-      } label: {
-        VStack(spacing: 0) {
-          PostView(
-            post: post,
-            grandparentAuthor: replyParentAuthor,
-            isParentPost: false,
-            isSelectable: false,
-            path: $path,
-            appState: appState,
-            isToYou: isToYou
-          )
-          .mainContentFrame()
-          .padding(.horizontal, Space.xs)
-          .padding(.top, Space.md)
+    Button {
+      path.append(NavigationDestination.post(post.uri))
+    } label: {
+      VStack(spacing: 0) {
+        PostView(
+          post: post,
+          grandparentAuthor: replyParentAuthor,
+          isParentPost: false,
+          isSelectable: false,
+          path: $path,
+          appState: appState,
+          isToYou: isToYou
+        )
+        .mainContentFrame()
+        .padding(.horizontal, Space.xs)
+        .padding(.top, Space.md)
 
-          CatbirdHairline(extent: .fullWidth)
-            .platformIgnoresSafeArea(.container, edges: .horizontal)
-        }
+        CatbirdHairline(extent: .fullWidth)
+          .platformIgnoresSafeArea(.container, edges: .horizontal)
       }
-      .buttonStyle(.plain)
+    }
+    .buttonStyle(.plain)
+  }
+}
+
+/// Shared by the native post list and the SwiftUI post list.
+struct SearchPostSummary: View {
+  let viewModel: RefinedSearchViewModel
+  let appState: AppState
+  let communitySearch: CommunitySearchSession?
+  @Binding var path: CatbirdNavigationPath
+  @Environment(\.locale) private var locale
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      let languages = viewModel.languagesToOffer(
+        contentLanguages: appState.appSettings.contentLanguages, locale: locale)
+      if !languages.isEmpty {
+        DetectedQueryLanguagesAdmonition(
+          detectedLanguages: languages,
+          onSelectLanguage: { langCode in
+            if let client = appState.atProtoClient {
+              viewModel.selectDetectedLanguage(langCode, client: client)
+            }
+          }
+        )
+      }
+      if let communitySearch {
+        CommunitySearchMatches(search: viewModel, session: communitySearch, path: $path)
+      }
+    }
+    .onChange(of: CommunitySearchRequest(search: viewModel, appState: appState)) { _, request in
+      communitySearch?.discardUnlessCurrent(request)
     }
   }
+}
 
+#if os(iOS)
   struct SearchPostResultsHeaderView: View {
     let viewModel: RefinedSearchViewModel
     let appState: AppState
+    let communitySearch: CommunitySearchSession
+    @Binding var path: CatbirdNavigationPath
     let onOpenFilters: @MainActor () -> Void
     @Environment(\.locale) private var locale
 
@@ -67,18 +101,7 @@
           }
         )
 
-        let languages = viewModel.languagesToOffer(
-          contentLanguages: appState.appSettings.contentLanguages, locale: locale)
-        if !languages.isEmpty {
-          DetectedQueryLanguagesAdmonition(
-            detectedLanguages: languages,
-            onSelectLanguage: { langCode in
-              if let client = appState.atProtoClient {
-                viewModel.selectDetectedLanguage(langCode, client: client)
-              }
-            }
-          )
-        }
+        SearchPostSummary(viewModel: viewModel, appState: appState, communitySearch: communitySearch, path: $path)
       }
     }
 
@@ -190,6 +213,7 @@
               viewModel: viewModel,
               path: $path,
               selectedContentType: $bindableVM.selectedContentType,
+              communitySearch: bridgeState.communitySearch,
               onReset: onReset
             )
           }

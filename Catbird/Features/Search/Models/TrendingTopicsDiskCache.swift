@@ -59,6 +59,11 @@ struct TrendingTopicsDiskCache {
     storeItems(trends, key: Self.clusterKey(for: accountDID), accountDID: accountDID, savedAt: savedAt)
   }
 
+  func removeGlobalTrends(accountDID: String) {
+    guard !accountDID.isEmpty else { return }
+    defaults.removeObject(forKey: Self.key(for: accountDID))
+  }
+
   func removeClusterTrends(accountDID: String) {
     guard !accountDID.isEmpty else { return }
     defaults.removeObject(forKey: Self.clusterKey(for: accountDID))

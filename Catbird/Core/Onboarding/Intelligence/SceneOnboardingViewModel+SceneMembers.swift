@@ -74,7 +74,11 @@ extension SceneOnboardingViewModel {
     let lineupCount = weight >= 2 ? peek.boostedLineupCount ?? peek.defaultLineupCount : peek.defaultLineupCount
     let postsByAuthor = Dictionary(grouping: peek.posts, by: \.authorDID).mapValues { $0.map(\.text) }
     return Self.splitPeekMembers(
-      peek.members,
+      // Keep pending references for lazy loading, never expose a settled lookup
+      // that did not establish a visible profile.
+      peek.members.filter {
+        !sceneProfiles.isSettled($0.did) || sceneProfiles.profilesByDID[$0.did.didString()] != nil
+      },
       lineupCount: lineupCount,
       profilesByDID: sceneProfiles.profilesByDID,
       excludedDIDs: excludedDIDs,
