@@ -107,8 +107,11 @@ struct CircleMemberAccessRefreshTests {
 
     try await harness.manager.reconcileEpochs(circle: KeyFixtures.circle)
 
-    #expect(try await harness.store.memberHeads(spaceURI: KeyFixtures.space).keys.sorted() == [KeyFixtures.carol.didString()])
-    #expect(await harness.crypto.wraps.dropFirst(wrapsBefore).allSatisfy { !$0.memberDIDs.contains(KeyFixtures.bob.didString()) })
+    let remembered = try await harness.store.memberHeads(spaceURI: KeyFixtures.space)
+    #expect(remembered.keys.sorted() == [KeyFixtures.carol.didString()])
+    let bob = KeyFixtures.bob.didString()
+    #expect(
+      await harness.crypto.wraps.dropFirst(wrapsBefore).allSatisfy { !$0.memberDIDs.contains(bob) })
   }
 
   @Test("The published keys are read fresh each time, and an account without any has none")
