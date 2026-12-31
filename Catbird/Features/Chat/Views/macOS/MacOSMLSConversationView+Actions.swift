@@ -161,16 +161,19 @@
             displayName: controller.peerDisplayName(for: peerDID)
           )
         },
-        onSendSoloViaBluesky: { _ in
-          showingGroupInfo = true
+        onSendSoloViaBluesky: { inviteLink in
+          membershipSheets.presentSoloDMShare(inviteLink)
         },
-        onInvitePeople: { showingGroupInfo = true },
-        onOpenJoinRequests: { showingGroupInfo = true },
+        onInvitePeople: { membershipSheets.presentAddMembers() },
+        onOpenJoinRequests: { membershipSheets.presentJoinRequests() },
         onCancelPendingCreation: {
           Task {
-            if await controller.cancelPendingCreation(appState: appState) {
-              showingGroupInfo = false
-            }
+            let succeeded = await controller.cancelPendingCreation(appState: appState)
+            membershipSheets.applyConversationExit(
+              succeeded: succeeded,
+              hasError: controller.groupInfoError != nil,
+              showingGroupInfo: &showingGroupInfo
+            )
           }
         },
         onOpenChatCheckup: { showingChatCheckup = true }

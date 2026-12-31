@@ -2,6 +2,7 @@
   import Foundation
   import Observation
   import Petrel
+  import SwiftUI
   import Testing
   @testable import Catbird
 
@@ -199,21 +200,29 @@
     private func withTimeline(
       emptyPage: Bool = false, _ body: (FeedStateManager, [CachedFeedViewPost]) async throws -> Void
     ) async throws {
+      try await withFeed(fetchType: .timeline, emptyPage: emptyPage, body)
+    }
+
+    private func withFeed(
+      fetchType: FetchType,
+      emptyPage: Bool = false,
+      _ body: (FeedStateManager, [CachedFeedViewPost]) async throws -> Void
+    ) async throws {
       let session = try await CatbirdCatalogEnvironment.makeSession(
         for: CatbirdCatalogLaunchConfig(), strictOffline: true)
       defer { session.cleanup() }
       let posts = try #require(PreviewFixtures.timeline?.feed)
       let rows = try posts.prefix(12).map { post in
-        try #require(CachedFeedViewPost(from: post, feedType: "timeline"))
+        try #require(CachedFeedViewPost(from: post, feedType: fetchType.identifier))
       }
       try #require(rows.count == 12)
       let fetcher = TestPages(next: Array(posts.dropFirst(12).prefix(4)), emptyPage: emptyPage)
-      let source = FeedManager(client: nil, fetchType: .timeline) { _, cursor, _ in
+      let source = FeedManager(client: nil, fetchType: fetchType) { _, cursor, _ in
         try await fetcher.fetch(cursor: cursor)
       }
       let model = FeedModel(feedManager: source, appState: session.appState)
       await model.restorePersistedPosts(rows, cursor: "page-two")
-      let manager = FeedStateManager(appState: session.appState, feedModel: model, feedType: .timeline)
+      let manager = FeedStateManager(appState: session.appState, feedModel: model, feedType: fetchType)
       defer { manager.cleanup() }
       try #require(manager.posts.count >= 6)
       try await body(manager, manager.posts)
@@ -293,6 +302,94 @@
       #expect(first.sceneContext.isInvalidated)
       #expect(qaStore.activeWindowCount == 0)
       #expect(!qaStore.hasSharedSession)
+    }
+
+    @Test("Returning to a custom feed restores the first visible post and clears at top or after refresh")
+    func customFeedReadingPosition() async throws {
+      let feedURI = try ATProtocolURI(
+        uriString: "at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.generator/whats-hot")
+      let customFeed: FetchType = .feed(feedURI)
+
+      try await withFeed(fetchType: customFeed) { manager, rows in
+        let store = FeedViewportStore()
+        let viewport = store.state(accountDID: "one", feedType: customFeed)
+        let visible = [rows[5].id, "removed", rows[3].id, rows[4].id]
+        manager.rememberMacOSReadingPosition(visibleIDs: visible, in: viewport)
+
+        let reopened = store.state(accountDID: "one", feedType: customFeed)
+        #expect(reopened.getScrollAnchor()?.postID == rows[3].id)
+        #expect(store.state(accountDID: "two", feedType: customFeed).getScrollAnchor() == nil)
+        #expect(store.state(accountDID: "one", feedType: .timeline).getScrollAnchor() == nil)
+
+        manager.rememberMacOSReadingPosition(visibleIDs: [], in: viewport)
+        #expect(reopened.getScrollAnchor()?.postID == rows[3].id)
+
+        manager.rememberMacOSReadingPosition(visibleIDs: [rows[0].id], in: viewport)
+        #expect(reopened.getScrollAnchor() == nil)
+
+        manager.rememberMacOSReadingPosition(visibleIDs: [rows[4].id], in: viewport)
+        #expect(reopened.getScrollAnchor()?.postID == rows[4].id)
+
+        manager.rememberMacOSReadingPosition(visibleIDs: ["gone"], in: viewport)
+        #expect(reopened.getScrollAnchor() == nil)
+      }
+    }
+
+    @Test("Two windows viewing the same custom feed maintain independent reading positions")
+    func customFeedMultiWindowIsolation() async throws {
+      let feedURI = try ATProtocolURI(
+        uriString: "at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.generator/whats-hot")
+      let customFeed: FetchType = .feed(feedURI)
+
+      try await withFeed(fetchType: customFeed) { manager, rows in
+        let windowOne = FeedViewportStore(sceneID: UUID())
+        let windowTwo = FeedViewportStore(sceneID: UUID())
+        let account = "did:plc:reader"
+
+        let viewportOne = windowOne.state(accountDID: account, feedType: customFeed)
+        let viewportTwo = windowTwo.state(accountDID: account, feedType: customFeed)
+
+        manager.rememberMacOSReadingPosition(visibleIDs: [rows[2].id, rows[3].id], in: viewportOne)
+        manager.rememberMacOSReadingPosition(visibleIDs: [rows[5].id], in: viewportTwo)
+
+        #expect(windowOne.state(accountDID: account, feedType: customFeed).getScrollAnchor()?.postID == rows[2].id)
+        #expect(windowTwo.state(accountDID: account, feedType: customFeed).getScrollAnchor()?.postID == rows[5].id)
+
+        manager.rememberMacOSReadingPosition(visibleIDs: [rows[0].id], in: viewportOne)
+        #expect(windowOne.state(accountDID: account, feedType: customFeed).getScrollAnchor() == nil)
+        #expect(windowTwo.state(accountDID: account, feedType: customFeed).getScrollAnchor()?.postID == rows[5].id)
+      }
+    }
+
+    @Test("Feedback-enabled custom feed rows keep post.id identity for restoration and scroll-to-top")
+    func feedbackEnabledCustomFeedRowIdentity() async throws {
+      let feedURI = try ATProtocolURI(
+        uriString: "at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.generator/whats-hot")
+      let customFeed: FetchType = .feed(feedURI)
+      let target = FeedInteractionTarget(
+        feedURI: feedURI.uriString(), generatorDID: "did:web:discover.bsky.app")
+
+      try await withFeed(fetchType: customFeed) { manager, rows in
+        let firstPost = try #require(rows.first)
+        let midPost = rows[3]
+        let row = FeedPostRow(
+          viewModel: manager.viewModel(for: firstPost),
+          navigationPath: .constant(CatbirdNavigationPath()),
+          feedTypeIdentifier: customFeed.identifier,
+          tracksVisibilityForFeedback: true
+        )
+
+        #expect(row.id == firstPost.id)
+        #expect(FeedPostRow.macOSRowID(postID: firstPost.id, feedInteractionTarget: target) == firstPost.id)
+        #expect(FeedPostRow.macOSRowID(postID: firstPost.id, feedInteractionTarget: nil) == firstPost.id)
+        #expect(
+          FeedPostRow.macOSRowID(postID: firstPost.id, feedInteractionTarget: target) == manager.posts.first?.id)
+
+        let midRowID = FeedPostRow.macOSRowID(postID: midPost.id, feedInteractionTarget: target)
+        let viewport = FeedViewportStore().state(accountDID: "one", feedType: customFeed)
+        manager.rememberMacOSReadingPosition(visibleIDs: [midRowID], in: viewport)
+        #expect(viewport.getScrollAnchor()?.postID == midPost.id)
+      }
     }
   }
 #endif

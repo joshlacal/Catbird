@@ -910,6 +910,8 @@ private struct QuickActionButton: View {
   var isDisabled: Bool = false
   let action: () -> Void
 
+  @Environment(\.catbirdTheme) private var theme
+
   var body: some View {
     Button(action: action) {
       VStack(spacing: Space.sm) {
@@ -937,7 +939,7 @@ private struct QuickActionButton: View {
     if #available(iOS 26.0, macOS 26.0, *) {
       glyph.catbirdGlass(.regular, in: Circle(), interactive: true)
     } else {
-      glyph.background(Circle().fill(tint.opacity(0.12)))
+      glyph.background(Circle().fill(theme.surface(.card)))
     }
   }
 }
@@ -1040,167 +1042,6 @@ private struct RemovableMemberModifier: ViewModifier {
         }
     } else {
       content
-    }
-  }
-}
-
-/// View for accepting conversation invitations
-struct ConversationInvitationView: View {
-  @Environment(AppState.self) private var appState
-  @Environment(\.dismiss) private var dismiss
-  
-  let conversation: ChatBskyConvoDefs.ConvoView
-  
-  @State private var isAccepting = false
-  @State private var isDeclining = false
-  @State private var errorMessage: String?
-  
-  private var otherMembers: [ChatBskyActorDefs.ProfileViewBasic] {
-    conversation.members.filter { $0.did.didString() != appState.userDID }
-  }
-  
-  var body: some View {
-    VStack(spacing: Space.xxl) {
-      // Header
-      VStack(spacing: Space.md) {
-        Image(systemName: "message.circle")
-          .appFont(size: 64)
-          .foregroundColor(Color.accentColor)
-        
-        Text("New Conversation")
-          .appFont(AppTextRole.title2)
-          .fontWeight(.semibold)
-        
-        if otherMembers.count == 1 {
-          if let handle = otherMembers.first?.handle.description {
-            Text(
-              "@\(handle) wants to start a conversation with you",
-              comment: "Invitation detail header when one user invites you (%@ = sender handle without @)"
-            )
-            .multilineTextAlignment(.center)
-            .foregroundColor(.secondary)
-          } else {
-            Text(
-              "Someone wants to start a conversation with you",
-              comment: "Fallback invitation detail header when sender handle is unavailable"
-            )
-            .multilineTextAlignment(.center)
-            .foregroundColor(.secondary)
-          }
-        } else {
-          Text(
-            "\(otherMembers.count) people want to start a group conversation with you",
-            comment: "Invitation detail header for a group chat (%lld = participant count)"
-          )
-          .multilineTextAlignment(.center)
-          .foregroundColor(.secondary)
-        }
-      }
-      
-      // Members preview
-      VStack(alignment: .leading, spacing: Space.md) {
-        Text("Participants")
-          .appFont(AppTextRole.headline)
-        
-        ForEach(otherMembers.prefix(3), id: \.did) { member in
-          HStack {
-            ChatProfileAvatarView(profile: member, size: 40)
-            
-            VStack(alignment: .leading, spacing: Space.hairline) {
-              Group {
-                if let displayName = member.displayName {
-                  Text(verbatim: displayName)
-                } else {
-                  Text("Unknown", comment: "Fallback participant name when display name is missing")
-                }
-              }
-              .appFont(AppTextRole.body)
-              .fontWeight(.medium)
-              Text(verbatim: "@\(member.handle.description)")
-                .appFont(AppTextRole.caption)
-                .foregroundColor(.secondary)
-            }
-            
-            Spacer()
-          }
-        }
-        
-        if otherMembers.count > 3 {
-          Text(
-            "and \(otherMembers.count - 3) more",
-            comment: "Overflow count of additional participants in invitation preview (%lld = additional participant count)"
-          )
-          .appFont(AppTextRole.caption)
-          .foregroundColor(.secondary)
-        }
-      }
-      .padding()
-      .background(Color.gray.opacity(0.1))
-      .catbirdClip(.md)
-      
-      Spacer()
-      
-      // Action buttons
-      VStack(spacing: Space.md) {
-        Button {
-          acceptInvitation()
-        } label: {
-          Text("Accept")
-            .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.catbird(.primary, fullWidth: true, isLoading: isAccepting))
-        .disabled(isAccepting || isDeclining)
-        
-        Button {
-          declineInvitation()
-        } label: {
-          Text("Decline")
-            .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.catbird(.tonal, fullWidth: true, isLoading: isDeclining))
-        .disabled(isAccepting || isDeclining)
-      }
-    }
-    .padding()
-    .alert("Error", isPresented: .constant(errorMessage != nil)) {
-      Button("OK") {
-        errorMessage = nil
-      }
-    } message: {
-      if let errorMessage {
-        Text(errorMessage)
-      } else {
-        Text("An unknown error occurred")
-      }
-    }
-  }
-  
-  private func acceptInvitation() {
-    Task {
-      isAccepting = true
-      let success = await appState.chatManager.acceptConversation(convoId: conversation.id)
-      await MainActor.run {
-        isAccepting = false
-        if success {
-          dismiss()
-        } else {
-          errorMessage = String(
-            localized: "Failed to accept conversation invitation",
-            comment: "Error message when accepting a conversation invitation fails"
-          )
-        }
-      }
-    }
-  }
-  
-  private func declineInvitation() {
-    Task {
-      isDeclining = true
-      await appState.chatManager.leaveConversation(convoId: conversation.id)
-      await MainActor.run {
-        isDeclining = false
-        dismiss()
-      }
     }
   }
 }

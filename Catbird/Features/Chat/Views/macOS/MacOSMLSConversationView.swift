@@ -49,6 +49,7 @@
     @State var showingLabyrinthSettings = false
     @State var showingChatCheckup = false
     @State var showingDeviceManagementSheet = false
+    @State var membershipSheets = MacOSMLSMembershipSheetsState()
     @State var peerRepinTarget: MLSPeerRepinTarget?
     @State private var showingLeaveConfirmation = false
     @State private var blockTarget: MLSConversationModerationTarget?
@@ -87,41 +88,22 @@
             onShowLabyrinthSettings: { showingLabyrinthSettings = true },
             onShowChatCheckup: { showingChatCheckup = true },
             onRequestLeave: { showingLeaveConfirmation = true },
+            onAddMembers: { membershipSheets.presentAddMembers() },
+            onStartGroup: { peer in
+              membershipSheets.presentStartGroup(with: peer)
+            },
             onSelectBlockTarget: { blockTarget = $0 },
             onSelectMemberToRemove: { memberToRemove = $0 },
             onSearchInChat: { openInChatSearch() },
             onOpenSharedGallery: { openSharedGallery() }
           )
-          .formStyle(.grouped)
-          .scrollContentBackground(.hidden)
-          .background(theme.surface(.grouped))
           .inspectorColumnWidth(min: 260, ideal: 310, max: 380)
         }
         .sheet(isPresented: $showingLabyrinthSettings) {
-          NavigationStack {
-            LabyrinthSettingsAndRestoreView(
-              coordinator: appState.mlsCoordinator,
-              currentDeviceId: appState.resolvedMLSDeviceID()
-            )
-            .id(appState.mlsCoordinator?.accountDidHash)
-            .catbirdSheetToolbar(
-              cancelTitle: "Done",
-              onCancel: { showingLabyrinthSettings = false }
-            )
-          }
-          .applyAppStateEnvironment(appState)
-          .frame(minWidth: 520, minHeight: 540)
+          labyrinthSettingsSheet
         }
         .sheet(isPresented: $showingChatCheckup) {
-          NavigationStack {
-            ChatCheckupView()
-              .catbirdSheetToolbar(
-                cancelTitle: "Done",
-                onCancel: { showingChatCheckup = false }
-              )
-          }
-          .applyAppStateEnvironment(appState)
-          .frame(minWidth: 520, minHeight: 540)
+          chatCheckupSheet
         }
         .sheet(isPresented: $showingSharedGallery) {
           sharedGallerySheet
@@ -134,6 +116,7 @@
             messageId: target.messageId,
             onConversationLeft: {
               showingGroupInfo = false
+              membershipSheets.dismissAll()
             }
           )
           .environment(appState)
@@ -161,6 +144,7 @@
             conversationId: conversationId,
             onBlocked: {
               showingGroupInfo = false
+              membershipSheets.dismissAll()
               NotificationCenter.default.post(
                 name: Notification.Name("MLSConversationLeft"),
                 object: conversationId
@@ -182,9 +166,12 @@
           Button(controller.leaveConversationPrompt.cancelButtonTitle, role: .cancel) {}
           Button(controller.leaveConversationPrompt.confirmButtonTitle, role: .destructive) {
             Task {
-              if await controller.leaveCurrentConversation(appState: appState) {
-                showingGroupInfo = false
-              }
+              let succeeded = await controller.leaveCurrentConversation(appState: appState)
+              membershipSheets.applyConversationExit(
+                succeeded: succeeded,
+                hasError: controller.groupInfoError != nil,
+                showingGroupInfo: &showingGroupInfo
+              )
             }
           }
         } message: {
@@ -204,6 +191,7 @@
           Text("Remove \(MacOSMLSConversationInspector.memberDisplayName(member)) from this encrypted group?")
         }
         .task(id: "\(appState.userDID):\(conversationId)") {
+          membershipSheets.dismissAll()
           voiceSender.cancelOrDiscard()
           await controller.initializeConversation(appState: appState)
           controller.consumePendingShareIfNeeded(
@@ -284,6 +272,15 @@
             peerRepinTarget: $peerRepinTarget
           )
         )
+        .modifier(
+          MacOSMLSMembershipSheetsModifier(
+            conversationId: conversationId,
+            controller: controller,
+            appState: appState,
+            sceneContext: sceneContext,
+            state: $membershipSheets
+          )
+        )
     }
   }
 
@@ -319,6 +316,36 @@
         showingGroupInfo = true
         pendingInspectorConvoId = nil
       }
+    }
+
+    @ViewBuilder
+    fileprivate var labyrinthSettingsSheet: some View {
+      NavigationStack {
+        LabyrinthSettingsAndRestoreView(
+          coordinator: appState.mlsCoordinator,
+          currentDeviceId: appState.resolvedMLSDeviceID()
+        )
+        .id(appState.mlsCoordinator?.accountDidHash)
+        .catbirdSheetToolbar(
+          cancelTitle: "Done",
+          onCancel: { showingLabyrinthSettings = false }
+        )
+      }
+      .applyAppStateEnvironment(appState)
+      .frame(minWidth: 520, minHeight: 540)
+    }
+
+    @ViewBuilder
+    fileprivate var chatCheckupSheet: some View {
+      NavigationStack {
+        ChatCheckupView()
+          .catbirdSheetToolbar(
+            cancelTitle: "Done",
+            onCancel: { showingChatCheckup = false }
+          )
+      }
+      .applyAppStateEnvironment(appState)
+      .frame(minWidth: 520, minHeight: 540)
     }
   }
 #endif

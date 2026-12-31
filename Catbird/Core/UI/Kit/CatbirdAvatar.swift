@@ -255,6 +255,9 @@ struct CatbirdAvatarFallback: View {
 
 #if os(iOS)
   extension CatbirdAvatar {
+    /// Neutral loading placeholder disc color for UIKit avatar views, matching `CatbirdAvatarLoadingFill`.
+    static let loadingBackgroundUIColor: UIColor = UIColor.systemGray.withAlphaComponent(0.2)
+
     /// `CatbirdAvatarFallback`'s disc and letter colors for UIKit rows. They follow light, dark
     /// and increased contrast by themselves.
     static func fallbackUIColors(seed: String?) -> (disc: UIColor, letter: UIColor) {

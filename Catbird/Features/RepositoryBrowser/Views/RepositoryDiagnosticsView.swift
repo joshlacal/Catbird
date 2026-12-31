@@ -8,275 +8,272 @@ import Petrel
 /// Diagnostics view for troubleshooting repository browser issues
 /// This provides detailed debugging information about parsed repository data
 struct RepositoryDiagnosticsView: View {
-    let repository: RepositoryRecord
-    @Environment(\.modelContext) private var modelContext
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.catbirdTheme) private var theme
-    @State private var diagnosticsResult: DiagnosticsResult?
-    @State private var isRunning = false
-    @State private var logs: [String] = []
-    @State private var logSource: String = "Unknown"
-    
-    private let logger = Logger(subsystem: "blue.catbird", category: "RepositoryDiagnostics")
-    
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    // Header
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Image(systemName: "stethoscope")
-                                .foregroundStyle(Color.accentColor)
-                            Text("Repository Diagnostics")
-                                .appFont(AppTextRole.title2)
-                                .fontWeight(.bold)
-                        }
-                        
-                        Text("Diagnosing parsing and data access for: \(repository.userHandle)")
-                            .appFont(AppTextRole.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding()
-                    .background(Color(platformColor: PlatformColor.platformSecondarySystemGroupedBackground))
-                    .clipShape(Radius.md.shape)
-                    
-                    // Repository Info
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Repository Information")
-                            .appFont(AppTextRole.headline)
-                        
-                        LazyVGrid(columns: [
-                            GridItem(.flexible()),
-                            GridItem(.flexible())
-                        ], spacing: 12) {
-                            DiagnosticItem(label: "Repository ID", value: repository.id.uuidString)
-                            DiagnosticItem(label: "Backup ID", value: repository.backupRecordID.uuidString)
-                            DiagnosticItem(label: "User DID", value: repository.userDID)
-                            DiagnosticItem(label: "User Handle", value: repository.userHandle)
-                            DiagnosticItem(label: "Parsing Status", value: repository.parsingStatus.displayName)
-                            DiagnosticItem(label: "Confidence", value: repository.parsingConfidenceScore.formatted(.percent.precision(.fractionLength(1))))
-                            DiagnosticItem(label: "Total Records", value: repository.totalRecordCount.formatted(.number))
-                            DiagnosticItem(label: "Successfully Parsed", value: repository.successfullyParsedCount.formatted(.number))
-                            DiagnosticItem(label: "Expected Posts", value: repository.postCount.formatted(.number))
-                            DiagnosticItem(label: "Expected Connections", value: repository.connectionCount.formatted(.number))
-                            DiagnosticItem(label: "Expected Media", value: repository.mediaCount.formatted(.number))
-                            DiagnosticItem(label: "Expected Profiles", value: repository.profileCount.formatted(.number))
-                        }
-                    }
-                    
-                    // Diagnostics Results
-                    if let result = diagnosticsResult {
-                        diagnosticsResultsView(result)
-                    }
-                    
-                    // Logs Status 
-                    if !logs.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Diagnostic Logs")
-                                .appFont(AppTextRole.headline)
-                            
-                            Text("Logs captured: \(logs.count) entries", comment: "Count of diagnostic log entries captured.")
-                                .appFont(AppTextRole.caption)
-                                .foregroundStyle(.secondary)
-                            
-                            HStack {
-                                Text("Log source:")
-                                    .appFont(AppTextRole.caption)
-                                    .foregroundStyle(.secondary)
-                                Text(verbatim: logSource)
-                                    .appFont(AppTextRole.caption)
-                                    .fontWeight(.medium)
-                                    .foregroundStyle(.primary)
-                            }
-                            
-                            if repository.parsingLogFileURL != nil {
-                                CatbirdNotice(tone: .info, message: Text(verbatim: "📁 Parsing logs are stored in file to prevent memory issues. Log analysis results shown above."))
-                            } else {
-                                CatbirdNotice(tone: .warning, message: Text(verbatim: "⚠️ Parsing logs stored in memory. For large repositories, use file-based logging to prevent crashes."))
-                            }
-                        }
-                    }
-                    
-                    // Run Diagnostics Button
-                    Button(action: runDiagnostics) {
-                        HStack {
-                            if isRunning {
-                                ProgressView()
-                                    .scaleEffect(0.8)
-                                Text("Running Diagnostics...")
-                            } else {
-                                Image(systemName: "play.circle.fill")
-                                Text("Run Diagnostics")
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.catbird(.primary))
-                    .disabled(isRunning)
-                }
-                .padding()
+  let repository: RepositoryRecord
+  @Environment(\.modelContext) private var modelContext
+  @Environment(\.catbirdTheme) private var theme
+  @State private var diagnosticsResult: DiagnosticsResult?
+  @State private var isRunning = false
+  @State private var logs: [String] = []
+  @State private var logSource: String = "Unknown"
+
+  private let logger = Logger(subsystem: "blue.catbird", category: "RepositoryDiagnostics")
+
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: Space.xxl) {
+        // Inline diagnostics action
+        VStack(alignment: .leading, spacing: Space.md) {
+          Text(
+            "Verify SwiftData record integrity and parsing logs for \(RepositoryIdentifierFormat.displayHandle(repository.userHandle))."
+          )
+          .appFont(AppTextRole.subheadline)
+          .foregroundStyle(theme.text(.secondary))
+
+          Button(action: runDiagnostics) {
+            HStack(spacing: Space.sm) {
+              if isRunning {
+                ProgressView()
+                Text("Running Diagnostics…")
+              } else {
+                Image(systemName: "stethoscope")
+                Text("Run Diagnostics")
+              }
             }
-            .navigationTitle("Diagnostics")
-            #if os(iOS)
-            .toolbarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
-                        dismiss()
-                    }
-                }
-            }
+            .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget)
+          }
+          .buttonStyle(.catbird(.primary))
+          .disabled(isRunning)
         }
-    }
-    
-    @ViewBuilder
-    private func diagnosticsResultsView(_ result: DiagnosticsResult) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Diagnostic Results")
-                .appFont(AppTextRole.headline)
-            
-            // Data Access Results
-            LazyVGrid(columns: [
-                GridItem(.flexible()),
-                GridItem(.flexible())
-            ], spacing: 12) {
-                ResultItem(
-                    label: "Posts Found",
-                    expected: repository.postCount,
-                    actual: result.actualPostCount,
-                    icon: "text.bubble.fill"
-                )
-                
-                ResultItem(
-                    label: "Connections Found",
-                    expected: repository.connectionCount,
-                    actual: result.actualConnectionCount,
-                    icon: "person.2.fill"
-                )
-                
-                ResultItem(
-                    label: "Media Found",
-                    expected: repository.mediaCount,
-                    actual: result.actualMediaCount,
-                    icon: "photo.fill"
-                )
-                
-                ResultItem(
-                    label: "Profiles Found",
-                    expected: repository.profileCount,
-                    actual: result.actualProfileCount,
-                    icon: "person.crop.circle.fill"
-                )
-            }
-            
-            // Context Status
-            VStack(alignment: .leading, spacing: 8) {
-                Text("ModelContext Status")
-                    .appFont(AppTextRole.subheadline)
-                    .fontWeight(.semibold)
-                
-                HStack {
-                    Image(systemName: result.modelContextWorking ? "checkmark.circle.fill" : "xmark.circle.fill")
-                        .foregroundStyle(theme.semantic(result.modelContextWorking ? .success : .danger))
-                    Text(result.modelContextWorking ? "ModelContext Working" : "ModelContext Issues")
-                }
-                
-                if let contextError = result.contextError {
-                    CatbirdNotice(tone: .error, title: Text("ModelContext Status"), message: Text(verbatim: contextError))
-                }
-            }
-            .padding()
-            .background(Color(platformColor: PlatformColor.platformSecondarySystemGroupedBackground))
-            .clipShape(Radius.sm.shape)
-            
-            // Sample Data
-            if !result.samplePosts.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Sample Posts (First 3)")
-                        .appFont(AppTextRole.subheadline)
-                        .fontWeight(.semibold)
-                    
-                    ForEach(Array(result.samplePosts.prefix(3)), id: \.id) { post in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                CatbirdBadge(Text(verbatim: post.postType), tone: .accent)
-                                
-                                Text(post.createdAt, style: .date)
-                                    .appFont(AppTextRole.caption)
-                                    .foregroundStyle(.secondary)
-                                
-                                Spacer()
-                                
-                                Text(post.parseConfidence, format: .percent.precision(.fractionLength(0)))
-                                    .appFont(AppTextRole.caption)
-                                    .foregroundStyle(theme.semantic(post.parseConfidence > 0.8 ? .success : .warning))
-                            }
-                            
-                            // Use model's sanitized text preview
-                            Text(verbatim: post.textPreview)
-                                .appFont(AppTextRole.body)
-                                .lineLimit(3)
-                        }
-                        .padding()
-                        .background(Color(platformColor: PlatformColor.platformTertiarySystemGroupedBackground))
-                        .clipShape(Radius.sm.shape)
-                    }
-                }
-            }
-            
-            // Record Type Breakdowns
-            if !result.connectionTypeBreakdown.isEmpty || !result.atProtocolTypeBreakdown.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Record Type Breakdown")
-                        .appFont(AppTextRole.subheadline)
-                        .fontWeight(.semibold)
-                    
-                    if !result.connectionTypeBreakdown.isEmpty {
-                        Text("Connection Types:")
-                            .appFont(AppTextRole.caption)
-                            .foregroundStyle(.secondary)
-                        
-                        ForEach(result.connectionTypeBreakdown.sorted(by: { $0.key < $1.key }), id: \.key) { type, count in
-                            HStack {
-                                Text(verbatim: type.capitalized)
-                                    .appFont(AppTextRole.caption)
-                                Spacer()
-                                Text(count, format: .number)
-                                    .appFont(AppTextRole.caption)
-                                    .fontWeight(.medium)
-                            }
-                            .padding(.horizontal, 8)
-                        }
-                    }
-                    
-                    if !result.atProtocolTypeBreakdown.isEmpty {
-                        Text("AT Protocol Record Types:")
-                            .appFont(AppTextRole.caption)
-                            .foregroundStyle(.secondary)
-                            .padding(.top, 4)
-                        
-                        ForEach(result.atProtocolTypeBreakdown.sorted(by: { $0.key < $1.key }), id: \.key) { type, count in
-                            HStack {
-                                Text(verbatim: type)
-                                    .appFont(AppTextRole.caption)
-                                    .lineLimit(1)
-                                Spacer()
-                                Text(count, format: .number)
-                                    .appFont(AppTextRole.caption)
-                                    .fontWeight(.medium)
-                            }
-                            .padding(.horizontal, 8)
-                        }
-                    }
-                }
-                .padding()
-                .background(Color(platformColor: PlatformColor.platformSecondarySystemGroupedBackground))
-                .clipShape(Radius.sm.shape)
-            }
+
+        // Repository Metadata
+        VStack(alignment: .leading, spacing: 0) {
+          RepositoryFolioSectionHeader(title: "Archive Metadata")
+
+          RepositoryFolioRow(
+            label: "Repository ID",
+            value: repository.id.uuidString,
+            isMonospaced: true
+          )
+          RepositoryFolioRow(
+            label: "Backup ID",
+            value: repository.backupRecordID.uuidString,
+            isMonospaced: true
+          )
+          RepositoryFolioRow(
+            label: "User DID",
+            value: repository.userDID,
+            isMonospaced: true
+          )
+          RepositoryFolioRow(
+            label: "User Handle",
+            value: RepositoryIdentifierFormat.displayHandle(repository.userHandle)
+          )
+          RepositoryFolioRow(
+            label: "Parsing Status",
+            value: repository.parsingStatus.displayName
+          )
+          RepositoryFolioRow(
+            label: "Confidence",
+            value: repository.parsingConfidenceScore.formatted(.percent.precision(.fractionLength(1)))
+          )
+          RepositoryFolioRow(
+            label: "Total Records",
+            value: repository.totalRecordCount.formatted(.number)
+          )
+          RepositoryFolioRow(
+            label: "Successfully Parsed",
+            value: repository.successfullyParsedCount.formatted(.number)
+          )
+          RepositoryFolioRow(
+            label: "Expected Posts",
+            value: repository.postCount.formatted(.number)
+          )
+          RepositoryFolioRow(
+            label: "Expected Connections",
+            value: repository.connectionCount.formatted(.number)
+          )
+          RepositoryFolioRow(
+            label: "Expected Media",
+            value: repository.mediaCount.formatted(.number)
+          )
+          RepositoryFolioRow(
+            label: "Expected Profiles",
+            value: repository.profileCount.formatted(.number),
+            showsHairline: false
+          )
         }
+
+        // Diagnostics Results
+        if let result = diagnosticsResult {
+          diagnosticsResultsView(result)
+        }
+
+        // Logs Status
+        if !logs.isEmpty {
+          VStack(alignment: .leading, spacing: Space.md) {
+            VStack(alignment: .leading, spacing: 0) {
+              RepositoryFolioSectionHeader(title: "Diagnostic Logs")
+
+              RepositoryFolioRow(
+                label: "Entries Captured",
+                value: logs.count.formatted(.number)
+              )
+              RepositoryFolioRow(
+                label: "Log Source",
+                value: logSource,
+                showsHairline: false
+              )
+            }
+
+            if repository.parsingLogFileURL != nil {
+              CatbirdNotice(
+                tone: .info,
+                message: Text("Parsing logs are stored on disk to prevent memory spikes during inspection.")
+              )
+            } else {
+              CatbirdNotice(
+                tone: .warning,
+                message: Text(
+                  "Parsing logs are stored in memory. File-based logging is recommended for large repositories."
+                )
+              )
+            }
+
+            VStack(alignment: .leading, spacing: Space.xs) {
+              ForEach(Array(logs.enumerated()), id: \.offset) { _, line in
+                Text(verbatim: line)
+                  .appFont(AppTextRole.caption2.monospaced())
+                  .foregroundStyle(theme.text(.secondary))
+                  .frame(maxWidth: .infinity, alignment: .leading)
+              }
+            }
+            .padding(Space.md)
+            .background(theme.surface(.card))
+            .catbirdClip(.sm)
+          }
+        }
+      }
+      .padding(Space.screenMargin)
+      .catbirdMeasure(.prose)
     }
+    .background(theme.surface(.canvas))
+  }
+
+  @ViewBuilder
+  private func diagnosticsResultsView(_ result: DiagnosticsResult) -> some View {
+    VStack(alignment: .leading, spacing: Space.xxl) {
+      // Data Access Verification
+      VStack(alignment: .leading, spacing: 0) {
+        RepositoryFolioSectionHeader(title: "Verification Results")
+
+        DiagnosticCountRow(
+          label: "Posts",
+          expected: repository.postCount,
+          actual: result.actualPostCount
+        )
+        DiagnosticCountRow(
+          label: "Connections",
+          expected: repository.connectionCount,
+          actual: result.actualConnectionCount
+        )
+        DiagnosticCountRow(
+          label: "Media",
+          expected: repository.mediaCount,
+          actual: result.actualMediaCount
+        )
+        DiagnosticCountRow(
+          label: "Profiles",
+          expected: repository.profileCount,
+          actual: result.actualProfileCount,
+          showsHairline: false
+        )
+      }
+
+      // ModelContext Status
+      VStack(alignment: .leading, spacing: Space.md) {
+        RepositoryFolioSectionHeader(title: "ModelContext Status")
+
+        HStack(spacing: Space.sm) {
+          Image(systemName: result.modelContextWorking ? "checkmark.circle.fill" : "xmark.circle.fill")
+            .foregroundStyle(theme.semantic(result.modelContextWorking ? .success : .danger))
+          Text(result.modelContextWorking ? "ModelContext Working" : "ModelContext Issues")
+            .appFont(AppTextRole.body.weight(.medium))
+            .foregroundStyle(theme.text(.primary))
+        }
+
+        if let contextError = result.contextError {
+          CatbirdNotice(
+            tone: .error,
+            title: Text("ModelContext Status"),
+            message: Text(verbatim: contextError)
+          )
+        }
+      }
+
+      // Record Type Breakdowns
+      if !result.connectionTypeBreakdown.isEmpty || !result.atProtocolTypeBreakdown.isEmpty {
+        VStack(alignment: .leading, spacing: 0) {
+          RepositoryFolioSectionHeader(title: "Record Type Breakdown")
+
+          let connectionEntries = result.connectionTypeBreakdown.sorted { $0.key < $1.key }
+          let atProtoEntries = result.atProtocolTypeBreakdown.sorted { $0.key < $1.key }
+
+          ForEach(Array(connectionEntries.enumerated()), id: \.element.key) { index, entry in
+            RepositoryFolioRow(
+              label: LocalizedStringResource(stringLiteral: entry.key.capitalized),
+              value: entry.value.formatted(.number),
+              showsHairline: index < connectionEntries.count - 1 || !atProtoEntries.isEmpty
+            )
+          }
+
+          ForEach(Array(atProtoEntries.enumerated()), id: \.element.key) { index, entry in
+            RepositoryFolioRow(
+              label: LocalizedStringResource(stringLiteral: entry.key),
+              value: entry.value.formatted(.number),
+              isMonospaced: true,
+              showsHairline: index < atProtoEntries.count - 1
+            )
+          }
+        }
+      }
+
+      // Sample Posts
+      if !result.samplePosts.isEmpty {
+        VStack(alignment: .leading, spacing: 0) {
+          RepositoryFolioSectionHeader(title: "Sample Posts (First 3)")
+
+          let samples = Array(result.samplePosts.prefix(3))
+          ForEach(Array(samples.enumerated()), id: \.element.id) { index, post in
+            VStack(alignment: .leading, spacing: Space.xs) {
+              HStack(spacing: Space.sm) {
+                CatbirdBadge(Text(verbatim: post.postType), tone: .accent)
+
+                Text(post.createdAt, style: .date)
+                  .appFont(AppTextRole.caption.monospacedDigits())
+                  .foregroundStyle(theme.text(.secondary))
+
+                Spacer()
+
+                Text(post.parseConfidence, format: .percent.precision(.fractionLength(0)))
+                  .appFont(AppTextRole.caption.monospacedDigits())
+                  .foregroundStyle(theme.semantic(post.parseConfidence > 0.8 ? .success : .warning))
+              }
+
+              Text(verbatim: post.textPreview)
+                .appFont(AppTextRole.body)
+                .foregroundStyle(theme.text(.primary))
+                .lineLimit(3)
+            }
+            .padding(.vertical, Space.md)
+
+            if index < samples.count - 1 {
+              CatbirdHairline(extent: .fullWidth)
+            }
+          }
+        }
+      }
+    }
+  }
     
     private func runDiagnostics() {
         isRunning = true
@@ -593,118 +590,78 @@ struct RepositoryDiagnosticsView: View {
 
 // MARK: - Supporting Views
 
-private struct DiagnosticItem: View {
-    let label: String
-    let value: String
-    
-    // Clean text to remove potentially problematic characters
-    private var cleanValue: String {
-        let maxLength = 200
-        let truncated = value.count > maxLength ? String(value.prefix(maxLength)) + "..." : value
-        return truncated
-            .replacingOccurrences(of: "\n", with: " ")
-            .replacingOccurrences(of: "\r", with: " ")
-            .replacingOccurrences(of: "\t", with: " ")
-            .trimmingCharacters(in: .controlCharacters)
-    }
-    
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(verbatim: label)
-                .appFont(AppTextRole.caption)
-                .foregroundStyle(.secondary)
-            Text(verbatim: cleanValue)
-                .appFont(AppTextRole.body)
-                .fontWeight(.medium)
-                .lineLimit(2)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding()
-        .background(Color(platformColor: PlatformColor.platformSecondarySystemGroupedBackground))
-        .clipShape(Radius.sm.shape)
-    }
-}
+private struct DiagnosticCountRow: View {
+  let label: LocalizedStringResource
+  let expected: Int
+  let actual: Int
+  var showsHairline: Bool = true
+  @Environment(\.catbirdTheme) private var theme
 
-private struct ResultItem: View {
-    let label: LocalizedStringResource
-    let expected: Int
-    let actual: Int
-    let icon: String
-    
-    private var isMatch: Bool {
-        expected == actual
+  private var isMatch: Bool {
+    expected == actual
+  }
+
+  private var statusTone: CatbirdSemanticTone {
+    if isMatch {
+      return .success
     }
-    
-    private var color: Color {
-        isMatch ? .green : (actual > 0 ? .orange : .red)
+    return actual > 0 ? .warning : .danger
+  }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      HStack(spacing: Space.md) {
+        Image(systemName: isMatch ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+          .appFont(AppTextRole.footnote)
+          .foregroundStyle(theme.semantic(statusTone))
+
+        Text(label)
+          .appFont(AppTextRole.footnote)
+          .foregroundStyle(theme.text(.secondary))
+
+        Spacer()
+
+        Text(
+          "\(actual.formatted(.number)) / \(expected.formatted(.number))",
+          comment: "Diagnostic comparison showing found count versus expected count."
+        )
+        .appFont(AppTextRole.footnote.weight(.medium).monospacedDigits())
+        .foregroundStyle(theme.semantic(statusTone))
+      }
+      .padding(.vertical, Space.md)
+
+      if showsHairline {
+        CatbirdHairline(extent: .fullWidth)
+      }
     }
-    
-    var body: some View {
-        VStack(spacing: 8) {
-            HStack {
-                Image(systemName: icon)
-                    .foregroundStyle(color)
-                Text(label)
-                    .appFont(AppTextRole.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Image(systemName: isMatch ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                    .foregroundStyle(color)
-            }
-            
-            HStack {
-                VStack(alignment: .leading) {
-                    Text(actual, format: .number)
-                        .appFont(AppTextRole.title2)
-                        .fontWeight(.bold)
-                        .foregroundStyle(color)
-                    Text("Found", comment: "Diagnostic count label for records actually found in storage.")
-                        .appFont(AppTextRole.caption)
-                        .foregroundStyle(.secondary)
-                }
-                
-                Spacer()
-                
-                VStack(alignment: .trailing) {
-                    Text(expected, format: .number)
-                        .appFont(AppTextRole.title2)
-                        .fontWeight(.bold)
-                        .foregroundStyle(.secondary)
-                    Text("Expected", comment: "Diagnostic count label for records expected from repository metadata.")
-                        .appFont(AppTextRole.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-        .padding()
-        .background(color.opacity(0.1))
-        .clipShape(Radius.sm.shape)
-    }
+  }
 }
 
 // MARK: - Data Models
 
 private struct DiagnosticsResult {
-    var modelContextWorking = false
-    var contextError: String?
-    var actualPostCount = 0
-    var actualConnectionCount = 0
-    var actualMediaCount = 0
-    var actualProfileCount = 0
-    var actualATProtocolRecordCount = 0
-    var connectionTypeBreakdown: [String: Int] = [:]
-    var atProtocolTypeBreakdown: [String: Int] = [:]
-    var samplePosts: [ParsedPost] = []
+  var modelContextWorking = false
+  var contextError: String?
+  var actualPostCount = 0
+  var actualConnectionCount = 0
+  var actualMediaCount = 0
+  var actualProfileCount = 0
+  var actualATProtocolRecordCount = 0
+  var connectionTypeBreakdown: [String: Int] = [:]
+  var atProtocolTypeBreakdown: [String: Int] = [:]
+  var samplePosts: [ParsedPost] = []
 }
 
-#Preview {
+#if DEBUG
+  #Preview {
     let sampleRepository = RepositoryRecord(
-        backupRecordID: UUID(),
-        userDID: "did:plc:example",
-        userHandle: "alice.bsky.social",
-        originalCarSize: 1024000
+      backupRecordID: UUID(),
+      userDID: "did:plc:example",
+      userHandle: "alice.bsky.social",
+      originalCarSize: 1_024_000
     )
-    
+
     RepositoryDiagnosticsView(repository: sampleRepository)
-        .modelContainer(for: [RepositoryRecord.self, ParsedPost.self], inMemory: true)
-}
+      .modelContainer(for: [RepositoryRecord.self, ParsedPost.self], inMemory: true)
+  }
+#endif

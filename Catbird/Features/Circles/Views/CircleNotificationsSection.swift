@@ -22,38 +22,24 @@ struct CircleNotificationsSection: View {
     if !model.notifications.isEmpty || model.error != nil {
       Section {
         if let error = model.error {
-          HStack(alignment: .center, spacing: 12) {
-            Image(systemName: "exclamationmark.triangle.fill")
-              .foregroundColor(.orange)
-              .imageScale(.medium)
-            VStack(alignment: .leading, spacing: 2) {
-              Text("Unable to load Circle activity")
-                .appFont(AppTextRole.subheadline)
-                .fontWeight(.medium)
-                .foregroundColor(.primary)
-              Text(contentFreeErrorMessage(for: error))
-                .appFont(AppTextRole.caption)
-                .foregroundColor(.secondary)
-            }
-            Spacer()
-            Button {
-              Task {
-                do {
-                  try await model.refresh()
-                } catch {
-                  // Error is recorded in model.error
-                }
+          CatbirdNotice(
+            tone: .warning,
+            title: Text("Unable to load Circle activity"),
+            message: Text(contentFreeErrorMessage(for: error)),
+            actionTitle: Text("Retry")
+          ) {
+            Task {
+              do {
+                try await model.refresh()
+              } catch {
+                // Error is recorded in model.error
               }
-            } label: {
-              Text("Retry")
-                .appFont(AppTextRole.caption)
-                .fontWeight(.semibold)
             }
-            .buttonStyle(.catbird(.tonal, size: .sm))
           }
-          .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+          .catbirdNoticeRow()
+          .padding(.horizontal, Space.screenMargin)
+          .padding(.vertical, Space.sm)
           .listRowSeparator(.visible)
-          .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
         }
 
         ForEach(model.notifications, id: \.id) { notification in
@@ -188,8 +174,42 @@ struct CircleNotificationRow: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+      if let primaryAction = primarySwipeAction {
+        Button {
+          onTap()
+        } label: {
+          Label(primaryAction.title, systemImage: primaryAction.systemImage)
+        }
+        .tint(theme.accentChrome)
+      }
+
+      Button {
+        onAvatarTap()
+      } label: {
+        Label("View Profile", systemImage: "person.crop.circle")
+      }
+      .tint(theme.hue(.slate).fill)
+    }
     .accessibilityLabel(accessibilitySummary)
+    .accessibilityAction(
+      named: Text("View profile", comment: "VoiceOver action on a Circle notification row to view the actor's profile.")
+    ) {
+      onAvatarTap()
+    }
     .accessibilityIdentifier("circle.notification.\(notification.id)")
+  }
+
+  private var primarySwipeAction: (title: LocalizedStringKey, systemImage: String)? {
+    switch notification.reason {
+    case .value_invite:
+      return ("Open Circle", "person.2.circle")
+    case .value_reply, .value_like:
+      guard notification.subject != nil else { return nil }
+      return ("View Post", "arrow.up.right.square")
+    case .unknown:
+      return nil
+    }
   }
 
   /// The marks of the matching public notifications.

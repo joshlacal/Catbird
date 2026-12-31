@@ -48,9 +48,10 @@
 
       guard highlight else { return }
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-        guard let cell = self?.collectionView.cellForItem(at: indexPath) else { return }
+        guard let self, let cell = self.collectionView.cellForItem(at: indexPath) else { return }
+        let highlightColor = UIColor(self.resolvedTheme.surface(.card))
         CatbirdUIMotion.animate(.instant) {
-          cell.contentView.backgroundColor = UIColor.systemFill.withAlphaComponent(0.3)
+          cell.contentView.backgroundColor = highlightColor
         } completion: { [weak cell] in
           DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
             guard let cell else { return }

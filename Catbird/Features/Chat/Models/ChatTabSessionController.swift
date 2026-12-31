@@ -39,6 +39,7 @@ final class ChatTabSessionController {
 
   var selectedConvoId: String?
   var searchText: String = ""
+  var activeFilter: ChatInboxFilter = .all
   var messageSearchResults: [ChatInboxMessageSearchResult] = []
   var isSearchingMessages: Bool = false
   var isTabVisible: Bool = false
@@ -46,20 +47,28 @@ final class ChatTabSessionController {
   var lastErrorMessage: String?
   var isCustomServerUnauthorizedError: Bool = false
   var dismissedSpacesNoticeKey: String?
+  var blueskyPaginationStoppedOnFailure: Bool = false
+  var isLoadingNextBlueskyPage: Bool = false
+  @ObservationIgnored var blueskyPaginationTask: Task<Void, Never>?
+  @ObservationIgnored var blueskyPaginationFilter: ChatInboxFilter?
+  @ObservationIgnored var blueskyPaginationGeneration: UInt64 = 0
 
   let userDefaults: UserDefaults
+  let triageDefaults: UserDefaults
   let logger = Logger(subsystem: "blue.catbird", category: "ChatTabSession")
 
   init(
     coordinator: UnifiedChatCoordinator? = nil,
     mlsController: MLSUnifiedListController? = nil,
     userDefaults: UserDefaults = .standard,
+    triageDefaults: UserDefaults = ChatInboxTriageStore.defaults,
     jumpTargetStore: ChatMessageJumpTargetStore = .shared,
     sceneID: UUID = UUID()
   ) {
     self.coordinator = coordinator ?? UnifiedChatCoordinator()
     self.mlsController = mlsController ?? MLSUnifiedListController()
     self.userDefaults = userDefaults
+    self.triageDefaults = triageDefaults
     self.jumpTargetStore = jumpTargetStore
     self.jumpSceneID = sceneID
   }
@@ -94,6 +103,18 @@ final class ChatTabSessionController {
     coordinator.blueskyConversations = conversations
   }
 
+  var availableFilters: [ChatInboxFilter] {
+    ChatInboxFilter.availableFilters(mlsEnabled: coordinator.mlsEnabled)
+  }
+
+  var effectiveFilter: ChatInboxFilter {
+    availableFilters.contains(activeFilter) ? activeFilter : .all
+  }
+
+  func filteredPartitions() -> (pinned: [UnifiedConversation], unpinned: [UnifiedConversation]) {
+    coordinator.filteredPartitions(for: effectiveFilter)
+  }
+
   func filteredUnifiedConversations(currentUserDID: String) -> [UnifiedConversation] {
     coordinator.conversations.filter {
       $0.matchesSearch(searchText, currentUserDID: currentUserDID)
@@ -101,9 +122,25 @@ final class ChatTabSessionController {
   }
 
   func shouldShowPagination(for chatManager: ChatManager) -> Bool {
-    !chatManager.acceptedConversations.isEmpty
-      && chatManager.conversationsCursor != nil
-      && !chatManager.loadingConversations
+    guard hasMoreBlueskyPages(for: chatManager), !chatManager.loadingConversations else {
+      return false
+    }
+    return isPaginationRowEligible(for: chatManager)
+  }
+
+  func shouldShowPaginationFailure(for chatManager: ChatManager) -> Bool {
+    guard hasUnloadedBlueskyPages(for: chatManager),
+      !chatManager.loadingConversations,
+      !isLoadingNextBlueskyPage,
+      blueskyPaginationStoppedOnFailure || chatManager.lastConversationsLoadFailed
+    else {
+      return false
+    }
+    return isPaginationRowEligible(for: chatManager)
+  }
+
+  func shouldShowFilteredEmpty(for chatManager: ChatManager) -> Bool {
+    isFilteredResultEmpty && !hasUnloadedBlueskyPages(for: chatManager)
   }
 
   func isContactChatDisabled(_ profile: ChatBskyActorDefs.ProfileViewBasic) -> Bool {
@@ -158,6 +195,10 @@ extension ChatTabSessionController {
     accountSessionGeneration &+= 1
     selectedConvoId = nil
     searchText = ""
+    activeFilter = .all
+    blueskyPaginationStoppedOnFailure = false
+    cancelBlueskyPagination()
+    reloadTriageState(for: appState.userDID)
     clearInboxMessageSearch()
     clearPendingMessageJumps()
     onReset?()
@@ -251,6 +292,7 @@ extension ChatTabSessionController {
   #endif
 
   func refreshAllConversations(appState: AppState, clearStaleSelection: Bool = false) async {
+    blueskyPaginationStoppedOnFailure = false
     let expectedUserDID = appState.userDID
     async let blueskyRefresh: Void = appState.chatManager.loadConversations(
       refresh: true,

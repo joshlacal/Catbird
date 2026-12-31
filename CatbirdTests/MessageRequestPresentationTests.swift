@@ -228,6 +228,27 @@ struct MessageRequestsSheetContentTests {
     #expect(MessageRequestRoute.detail("mls:priya").destination(in: store) == .handled)
   }
 
+  @Test("Batch declining removes selected requests across providers and preserves unselected ones")
+  func batchDeclineRemovesSelectedAcrossProviders() async throws {
+    let store = FixtureMessageRequestsStore(empty: false)
+    let blueskyItem = try #require(store.item(withID: "bsky:maya"))
+    let encryptedItem = try #require(store.item(withID: "mls:priya"))
+    await store.decline([blueskyItem, encryptedItem])
+    #expect(store.item(withID: "bsky:maya") == nil)
+    #expect(store.item(withID: "mls:priya") == nil)
+    #expect(store.blueskyRequests.count == 3)
+    #expect(store.item(withID: "mls:designcrit") != nil)
+  }
+
+  @Test("Accept and reply accepts the request and returns its acceptance destination")
+  func acceptAndReplyReturnsAcceptance() async throws {
+    let store = FixtureMessageRequestsStore(empty: false)
+    let item = try #require(store.item(withID: "bsky:maya"))
+    let result = await store.acceptAndReply(item, text: "Hey Maya!")
+    #expect(result == .accepted(.bluesky(convoID: "maya")))
+    #expect(store.item(withID: "bsky:maya") == nil)
+  }
+
   #if os(iOS)
   @Test("Opening the sheet on a pending request pushes that request's detail")
   func initialRoutePushesDetail() async throws {
@@ -274,5 +295,43 @@ struct RequestParticipantNameTests {
     #expect(handleOnly.secondaryHandle == nil)
     let named = RequestParticipant(did: "did:plc:b", handle: "maya.test", displayName: "Maya", avatarURL: nil)
     #expect(named.secondaryHandle == "@maya.test")
+  }
+}
+
+@MainActor
+@Suite("Unified system message group summary")
+struct UnifiedSystemMessageGroupSummaryTests {
+  @Test("Collapsed group summary previews top event types")
+  func groupSummaryPreviewsEventTypes() {
+    let now = Date(timeIntervalSince1970: 1_790_000_000)
+    let events = [
+      UnifiedSystemEvent(
+        id: "1",
+        kind: .memberJoined(memberDID: "did:plc:a", role: nil),
+        sentAt: now,
+        messageText: "Alice joined",
+        iconName: "person.badge.plus"
+      ),
+      UnifiedSystemEvent(
+        id: "2",
+        kind: .memberAdded(memberDID: "did:plc:b", role: nil),
+        sentAt: now,
+        messageText: "Bob was added",
+        iconName: "person.badge.plus"
+      ),
+      UnifiedSystemEvent(
+        id: "3",
+        kind: .memberLeave(memberDID: "did:plc:c"),
+        sentAt: now,
+        messageText: "Carol left",
+        iconName: "person.badge.minus"
+      )
+    ]
+    #expect(UnifiedSystemMessageView.groupSummary(for: events) == "3 chat updates · 2 joined, 1 left")
+  }
+
+  @Test("Empty group summary returns base count")
+  func emptyGroupSummaryReturnsBaseCount() {
+    #expect(UnifiedSystemMessageView.groupSummary(for: []) == "0 chat updates")
   }
 }
