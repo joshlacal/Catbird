@@ -49,10 +49,12 @@ enum PostListTestSupport {
   static func makePinnedProfileList(
       header: AnyView = AnyView(Color.clear.frame(height: 300)),
       pinnedHeader: AnyView = AnyView(Color.clear.frame(height: 44)),
-      row: AnyView = AnyView(Color.clear.frame(height: 100))
+      row: AnyView = AnyView(Color.clear.frame(height: 100)),
+      pinnedBackground: PostListPinnedHeaderView.PinnedBackground = .canvas
   ) async throws -> PinnedList {
     let controller = PostListCollectionController()
     controller.extendsUnderTopBar = true
+      controller.pinnedHeaderBackground = pinnedBackground
     controller.additionalSafeAreaInsets = UIEdgeInsets(top: 100, left: 0, bottom: 0, right: 0)
     controller.headerView = header
       controller.pinnedHeaderView = pinnedHeader

@@ -1,0 +1,28 @@
+{
+  "configurations" : [
+    {
+      "id" : "E2A7C4B1-8D3F-4E9A-9B2C-1F6D8A4E5C11",
+      "name" : "Nightly Unit & MLS Tests",
+      "options" : {
+
+      }
+    }
+  ],
+  "defaultOptions" : {
+    "codeCoverage" : true,
+    "defaultTestExecutionTimeAllowance" : 180,
+    "maximumTestExecutionTimeAllowance" : 300,
+    "testTimeoutsEnabled" : true
+  },
+  "testTargets" : [
+    {
+      "parallelizable" : false,
+      "target" : {
+        "containerPath" : "container:Catbird.xcodeproj",
+        "identifier" : "212E94102D60132A00D3E1DD",
+        "name" : "CatbirdTests"
+      }
+    }
+  ],
+  "version" : 1
+}

@@ -153,7 +153,7 @@ struct BirdSpinner: View {
   }
 
   private var shouldMountStage: Bool {
-    isVisible && hasStageLease && scenePhase != .background && size > 0
+    !UnitTestHost.isActive() && isVisible && hasStageLease && scenePhase != .background && size > 0
   }
 
   var body: some View {
