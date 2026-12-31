@@ -115,10 +115,14 @@ final class SceneWindowState {
       guard !Task.isCancelled, let self, !self.isDisconnected,
         self.context == nil, self.pendingLaunchURL == url, let uri
       else { return }
-      let item = SceneStarterPackLandingItem(uri: uri)
-      self.starterPackFlowID = item.flowID
-      self.unauthenticatedStarterPackItem = item
+      self.presentStarterPack(SceneStarterPackLandingItem(uri: uri))
     }
+  }
+
+  /// Keep the flow ID until dismissal, even after SwiftUI clears the presented item.
+  func presentStarterPack(_ item: SceneStarterPackLandingItem) {
+    starterPackFlowID = item.flowID
+    unauthenticatedStarterPackItem = item
   }
 
   func clearPendingLaunchURL() {
@@ -156,12 +160,8 @@ final class SceneWindowState {
     }
   }
 
-  func dismissStarterPackIfOwned() {
-    if let starterPackFlowID,
-      StarterPackOnboardingManager.shared.pendingContext?.flowID == starterPackFlowID
-    {
-      StarterPackOnboardingManager.shared.clearPendingContext()
-    }
+  func dismissStarterPackIfOwned(using manager: StarterPackOnboardingManager? = nil) {
+    if let starterPackFlowID { (manager ?? .shared).dismissLanding(flowID: starterPackFlowID) }
     clearPendingLaunchURL()
   }
 
