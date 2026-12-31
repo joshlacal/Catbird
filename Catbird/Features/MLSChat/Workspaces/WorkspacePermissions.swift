@@ -120,15 +120,31 @@ extension AppState {
 
   /// Asks the account's server for any workspace permission it has not granted yet.
   @MainActor
-  func ensureWorkspacePermissions(
-    present: @escaping @MainActor (URL) async throws -> URL
-  ) async throws {
+  func ensureWorkspacePermissions(present: @escaping WorkspaceOperations.PermissionPage) async throws {
     // Never ask on behalf of the group: its account does not hold the member's channel keys.
     guard !workspaceSessionIdentityResolution().isGroupSession else {
       guard await hasWorkspacePermissions() else { throw WorkspacePermissionError.memberAccountRequired }
       return
     }
     try await AppStateManager.shared.authentication.ensureWorkspacePermissions(present: present)
+  }
+}
+
+// MARK: - Operations
+
+extension WorkspaceOperations {
+  /// Shows the server's permission page and returns the URL it finished on.
+  typealias PermissionPage = @MainActor (URL) async throws -> URL
+
+  /// Runs before workspaces load by themselves, so it never starts OAuth.
+  @MainActor
+  static func liveHasPermissions(appState: AppState) async -> Bool {
+    await appState.hasWorkspacePermissions()
+  }
+
+  @MainActor
+  static func liveEnsurePermissions(appState: AppState, present: @escaping PermissionPage) async throws {
+    try await appState.ensureWorkspacePermissions(present: present)
   }
 }
 
@@ -139,7 +155,7 @@ extension WorkspaceStore {
   /// Closing the permission page is a choice, so it leaves no error behind.
   func requestPermissions(
     appState: AppState,
-    present: @escaping @MainActor (URL) async throws -> URL
+    present: @escaping WorkspaceOperations.PermissionPage
   ) async -> Bool {
     guard !isSubmitting else { return false }
     isSubmitting = true
