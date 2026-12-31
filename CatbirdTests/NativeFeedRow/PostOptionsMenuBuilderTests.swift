@@ -10,15 +10,32 @@ import UIKit
 @MainActor
 @Suite("Post options menu builder")
 struct PostOptionsMenuBuilderTests {
-  private func sectionTitles(viewer: String, feedInteractionTarget: FeedInteractionTarget?) async throws -> [[String]] {
-    let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
-    let appState = AppState(userDID: viewer, client: client)
+    private struct NoAgePrompt: AgeRegulatoryChecking {
+      func preflight() async -> PlatformAgeSignal { .none }
+      func requestAgeBand(from viewController: UIViewController) async throws -> AgeBand? { nil }
+    }
+
+    private func sectionTitles(
+      viewer: String, feedInteractionTarget target: FeedInteractionTarget?, includeRequest: Bool = true
+    ) async throws -> [[String]] {
+      let client = await ATProtoClient(baseURL: try #require(URL(string: "https://menu.fixture.invalid")))
+      let appState = AppState(userDID: viewer, client: client, regulatoryChecker: NoAgePrompt())
+      defer { appState.cleanup() }
+      await appState.ageAccess.refreshRequirements()
     let post = try FeedRowTestPosts.cachedPost().feedViewPost.post
+      let item = AppBskyFeedDefs.FeedViewPost(
+        post: post, reply: nil, reason: nil, feedContext: "fixture-context",
+        reqId: includeRequest ? "fixture-request" : nil)
+      let feedType = target.map { "\(viewer)-feed:\($0.feedURI)" } ?? "timeline"
+      let row = try #require(CachedFeedViewPost(from: item, feedType: feedType))
+      let preference = FeedRowPreference(
+        post: row, target: target, viewerDID: viewer, appState: appState, resolve: { (row, target) },
+        confirmLess: { _ in Issue.record("Building the menu cannot submit feedback") })
     let context = PostOptionsMenuContext(
       postState: PostState(postBox: EquatableBox(post), currentUserDid: viewer),
       contextMenuViewModel: PostContextMenuViewModel(appState: appState, post: post),
       viewModel: PostViewModel(post: post, appState: appState),
-      appState: appState, feedInteractionTarget: feedInteractionTarget, visibilityContext: .public)
+        appState: appState, feedPreference: preference, visibilityContext: .public)
     return PostOptionsMenuBuilder.elements(post: post, context: context).map { section in
       (section as? UIMenu)?.children.map(\.title) ?? []
     }
@@ -30,6 +47,18 @@ struct PostOptionsMenuBuilderTests {
 
     private var translateSections: [[String]] {
       PostManualTranslation.isSupported ? [["Translate"]] : []
+    }
+
+    @Test("An accepted generator without an originating request offers no preference actions")
+    func incompleteExposure() async throws {
+      let target = FeedInteractionTarget(
+        feedURI: "at://did:plc:generator/app.bsky.feed.generator/fixture", generatorDID: "did:plc:generator")
+      let sections = try await sectionTitles(
+        viewer: "did:plc:viewer", feedInteractionTarget: target, includeRequest: false)
+      let titles = sections.flatMap { $0 }
+      #expect(titles.contains("Bookmark"))
+      #expect(!titles.contains("Show More Like This"))
+      #expect(!titles.contains("Show Less Like This"))
     }
 
   @Test("Another author's post offers list, feedback and moderation actions")
@@ -68,7 +97,7 @@ struct PostOptionsMenuBuilderTests {
       postState: PostState(postBox: EquatableBox(post), currentUserDid: "did:plc:viewer"),
       contextMenuViewModel: contextMenuVM,
       viewModel: PostViewModel(post: post, appState: appState),
-      appState: appState, feedInteractionTarget: nil, visibilityContext: .public
+        appState: appState, feedPreference: nil, visibilityContext: .public
     )
 
     await contextMenuVM.muteThread(duration: .oneDay)
@@ -99,7 +128,7 @@ struct PostOptionsMenuBuilderTests {
       postState: PostState(postBox: EquatableBox(post), currentUserDid: "did:plc:viewer"),
       contextMenuViewModel: PostContextMenuViewModel(appState: otherAppState, post: post),
       viewModel: PostViewModel(post: post, appState: otherAppState, visibilityContext: .circle(circle)),
-      appState: otherAppState, feedInteractionTarget: nil, visibilityContext: .circle(circle)
+        appState: otherAppState, feedPreference: nil, visibilityContext: .circle(circle)
     )
     let otherSections = PostOptionsMenuBuilder.elements(post: post, context: otherContext).map { section in
       (section as? UIMenu)?.children.map(\.title) ?? []
@@ -112,7 +141,7 @@ struct PostOptionsMenuBuilderTests {
       postState: PostState(postBox: EquatableBox(post), currentUserDid: "did:plc:fixture"),
       contextMenuViewModel: PostContextMenuViewModel(appState: ownAppState, post: post),
       viewModel: PostViewModel(post: post, appState: ownAppState, visibilityContext: .circle(circle)),
-      appState: ownAppState, feedInteractionTarget: nil, visibilityContext: .circle(circle)
+        appState: ownAppState, feedPreference: nil, visibilityContext: .circle(circle)
     )
     let ownSections = PostOptionsMenuBuilder.elements(post: post, context: ownContext).map { section in
       (section as? UIMenu)?.children.map(\.title) ?? []
@@ -134,7 +163,7 @@ struct PostOptionsMenuBuilderTests {
           postState: PostState(postBox: EquatableBox(post), currentUserDid: "did:plc:viewer"),
           contextMenuViewModel: PostContextMenuViewModel(appState: appState, post: post),
           viewModel: PostViewModel(post: post, appState: appState),
-          appState: appState, feedInteractionTarget: nil, visibilityContext: .public
+          appState: appState, feedPreference: nil, visibilityContext: .public
         )
         let titles = PostOptionsMenuBuilder.elements(post: post, context: context)
           .compactMap { $0 as? UIMenu }
