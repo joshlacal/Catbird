@@ -267,7 +267,7 @@ struct NotificationCategoryRow: View {
   let title: String
   let summary: String
   var body: some View {
-    VStack(alignment: .leading, spacing: 4) {
+    VStack(alignment: .leading, spacing: Space.xs) {
       Text(title).appFont(AppTextRole.body)
       Text(summary).appFont(AppTextRole.subheadline).foregroundStyle(.secondary)
         .fixedSize(horizontal: false, vertical: true)

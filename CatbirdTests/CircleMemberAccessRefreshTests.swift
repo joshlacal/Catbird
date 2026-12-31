@@ -43,7 +43,8 @@ struct CircleMemberAccessRefreshTests {
   @Test("Members whose keys were never on record are covered once, and unchanged keys write nothing")
   func firstRunCoversEveryoneOnce() async throws {
     let harness = try await settledHarness()
-    #expect(await harness.transport.puts.map(\.rkey) == ["000002", "000001"])
+    // Versions are wrapped in parallel, so their upload order is not fixed.
+    #expect(await harness.transport.puts.map(\.rkey).sorted() == ["000001", "000002"])
 
     try await harness.manager.reconcileEpochs(circle: KeyFixtures.circle)
     #expect(await putCount(harness) == 2)
@@ -56,7 +57,7 @@ struct CircleMemberAccessRefreshTests {
 
     try await harness.manager.reconcileEpochs(circle: KeyFixtures.circle)
 
-    #expect(await harness.transport.puts.map(\.rkey).suffix(2) == ["000002", "000001"])
+    #expect(await harness.transport.puts.map(\.rkey).suffix(2).sorted() == ["000001", "000002"])
     #expect(await putCount(harness) == 4)
     let wraps = await harness.crypto.wraps.suffix(2)
     #expect(wraps.allSatisfy { Set($0.memberDIDs) == [KeyFixtures.bob.didString(), KeyFixtures.carol.didString()] })

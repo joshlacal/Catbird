@@ -9,6 +9,15 @@ enum ChatUnreadBadge {
       convo.isMuted ? sum : sum + max(0, convo.unread)
     }
   }
+
+  /// Returns the effective unread count for badge calculation: server/MLS unread count
+  /// when positive, otherwise 1 if manually marked unread, or 0.
+  static func effectiveUnread(serverUnread: Int, isManuallyUnread: Bool) -> Int {
+    if serverUnread > 0 {
+      return serverUnread
+    }
+    return isManuallyUnread ? 1 : 0
+  }
 }
 
 /// Where an encrypted chat's mute lives: an end date in the App Group defaults,

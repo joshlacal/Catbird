@@ -364,8 +364,7 @@ extension ThreadComposePrompt {
       }
       await composer.loadUserLanguagePreference()
       guard !Task.isCancelled, !appState.isAccountSwitchSuspended else { return }
-      if replyText.count >= PostComposerViewModel.minimumLanguageDetectionLength,
-        UserDefaults.standard.string(forKey: "defaultComposerLanguage") == nil,
+      if composer.shouldAutoDetectInlineReplyLanguage(for: replyText),
         let detected = composer.detectLanguage()
       {
         composer.selectedLanguages = [detected]

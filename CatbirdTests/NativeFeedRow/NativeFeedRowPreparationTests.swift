@@ -99,9 +99,9 @@ struct NativeFeedRowPreparationTests {
       try FeedRowTestPosts.cachedPost(
         text: "Native video", embed: FeedRowTestPosts.videoEmbed(), postKey: "nativevideo"),
       try FeedRowTestPosts.cachedPost(
-        text: "Hosted, with a Tenor GIF",
+          text: "Native Tenor GIF",
         embed: FeedRowTestPosts.externalEmbed(uri: "https://media.tenor.com/abc/cat.gif"),
-        postKey: "hosted"),
+          postKey: "nativegif")
     ]
   }
 
@@ -132,14 +132,14 @@ struct NativeFeedRowPreparationTests {
   private func expectSameDecision(for post: CachedFeedViewPost, in fixture: Fixture) throws {
     let prepared = try #require(fixture.coordinator.decision(forPostID: post.id))
     let built = try #require(fixture.reference.decision(forPostID: post.id))
-    switch (prepared, built) {
-    case (.hosted(let preparedReason), .hosted(let builtReason)):
-      #expect(preparedReason == builtReason)
-    case (.native(let preparedRow), .native(let builtRow)):
-      try expectSameNativeRow(preparedRow, builtRow, post: post, in: fixture)
-    default:
-      Issue.record("\(post.id) was decided differently: \(prepared) against \(built)")
-    }
+      switch (prepared, built) {
+      case (.unreadable, .unreadable):
+        break
+      case (.native(let preparedRow), .native(let builtRow)):
+        try expectSameNativeRow(preparedRow, builtRow, post: post, in: fixture)
+      default:
+        Issue.record("\(post.id) was decided differently: \(prepared) against \(built)")
+      }
   }
 
   private func expectSameNativeRow(
@@ -585,8 +585,8 @@ struct NativeFeedRowPreparationTests {
 
     let counter = fixture.coordinator.decisionCounter
     #expect(counter.total == 5)
-    #expect(counter.counts == [.native: 2, .hosted(.embed): 1, .hosted(.replyContext): 1, .hosted(.reason): 1])
-    #expect(counter.summary == "native=2 embed=1 replyContext=1 reason=1")
+      #expect(counter.counts == [.native: 3, .withSwiftUIView: 2])
+      #expect(counter.summary == "native=3 withSwiftUIView=2")
 
     fixture.coordinator.feedDidReset()
     #expect(counter.total == 0)
@@ -598,12 +598,12 @@ struct NativeFeedRowPreparationTests {
   func counterCountsPastSummaries() {
     let counter = NativeFeedRowDecisionCounter()
     for index in 0..<(NativeFeedRowDecisionCounter.summaryInterval * 2 + 3) {
-        counter.record(index.isMultiple(of: 3) ? .hosted(.readingTime) : .native)
+        counter.record(index.isMultiple(of: 3) ? .withSwiftUIView : .native)
     }
     #expect(counter.total == 203)
-      #expect(counter.counts[.hosted(.readingTime)] == 68)
+      #expect(counter.counts[.withSwiftUIView] == 68)
     #expect(counter.counts[.native] == 135)
-      #expect(counter.summary == "native=135 readingTime=68")
+      #expect(counter.summary == "native=135 withSwiftUIView=68")
   }
 
   // MARK: - Window

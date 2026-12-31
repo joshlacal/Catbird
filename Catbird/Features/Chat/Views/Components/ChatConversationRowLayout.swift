@@ -8,6 +8,8 @@ struct ChatConversationRowLayout<Avatar: View, TitleAccessory: View, Preview: Vi
   let isEncrypted: Bool
   let isMuted: Bool
   let unreadCount: Int
+  var isPinned: Bool = false
+  var isManuallyUnread: Bool = false
   let date: Date?
   let draftText: String?
   var hasFailedSend: Bool = false
@@ -21,7 +23,7 @@ struct ChatConversationRowLayout<Avatar: View, TitleAccessory: View, Preview: Vi
   @Environment(\.catbirdTheme) private var theme
   @Environment(\.locale) private var locale
 
-  private var hasUnread: Bool { unreadCount > 0 }
+  private var hasUnread: Bool { unreadCount > 0 || isManuallyUnread }
   private var previewLine: ChatListPreviewLine {
     .resolve(draftText: draftText, hasFailedSend: hasFailedSend)
   }
@@ -79,6 +81,12 @@ struct ChatConversationRowLayout<Avatar: View, TitleAccessory: View, Preview: Vi
           .accessibilityHidden(true)
       }
       Spacer(minLength: Space.sm)
+      if isPinned {
+        Image(systemName: "pin.fill")
+          .appFont(AppTextRole.caption2)
+          .foregroundStyle(theme.text(.tertiary))
+          .accessibilityHidden(true)
+      }
       if let timestamp {
         Text(timestamp)
           .appFont(AppTextRole.caption)
@@ -126,8 +134,18 @@ struct ChatConversationRowLayout<Avatar: View, TitleAccessory: View, Preview: Vi
     } else {
       parts.append(String(localized: "Conversation with \(title)", comment: "VoiceOver prefix for a direct message row (%@ = participant name)"))
     }
-    if hasUnread {
+    if isPinned {
+      parts.append(String(localized: "Pinned", comment: "VoiceOver status when a conversation is pinned"))
+    }
+    if unreadCount > 0 {
       parts.append(String(localized: "\(unreadCount) unread messages", comment: "VoiceOver unread count for a conversation (%lld = unread message count)"))
+    } else if isManuallyUnread {
+      parts.append(
+        String(
+          localized: "Marked as unread",
+          comment: "VoiceOver status when a conversation is manually marked unread"
+        )
+      )
     }
     if isMuted {
       parts.append(String(localized: "Muted", comment: "VoiceOver status when a conversation is muted"))

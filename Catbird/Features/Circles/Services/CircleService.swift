@@ -256,15 +256,16 @@ actor GatewayCircleTransport: CircleTransport {
       skey: skey, circleId: circleId, name: name,
       spaceType: CircleConfiguration.spaceType, encrypted: false
     )
-    for member in memberDIDs {
-      try await addMember(space: summary.uri, did: member)
+    let unique = CircleService.deduplicatedDIDs(memberDIDs)
+    if !unique.isEmpty {
+      try await addMembers(space: summary.uri, dids: unique)
     }
     return CircleSummary(
       uri: summary.uri,
       circleId: summary.circleId,
       name: summary.name,
       owner: summary.owner,
-      memberCount: memberDIDs.count,
+      memberCount: unique.count,
       muted: false
     )
   }
@@ -544,18 +545,32 @@ actor GatewayCircleTransport: CircleTransport {
   }
 
   func addMember(space: SpaceRef, did: DID) async throws {
-    _ = try await client.com.atproto.memberspace.putMembers(
-      input: ComAtprotoMemberspacePutMembers.Input(
-        space: space,
-        members: [ComAtprotoMemberspaceDefs.Member(did: did, read: true, write: true)]
+    try await addMembers(space: space, dids: [did])
+  }
+
+  func addMembers(space: SpaceRef, dids: [DID]) async throws {
+    let unique = CircleService.deduplicatedDIDs(dids)
+    for chunk in CircleConfiguration.chunked(unique) {
+      _ = try await client.com.atproto.memberspace.putMembers(
+        input: ComAtprotoMemberspacePutMembers.Input(
+          space: space,
+          members: chunk.map { ComAtprotoMemberspaceDefs.Member(did: $0, read: true, write: true) }
+        )
       )
-    )
+    }
   }
 
   func removeMember(space: SpaceRef, did: DID) async throws {
-    _ = try await client.com.atproto.memberspace.removeMembers(
-      input: ComAtprotoMemberspaceRemoveMembers.Input(space: space, dids: [did])
-    )
+    try await removeMembers(space: space, dids: [did])
+  }
+
+  func removeMembers(space: SpaceRef, dids: [DID]) async throws {
+    let unique = CircleService.deduplicatedDIDs(dids)
+    for chunk in CircleConfiguration.chunked(unique) {
+      _ = try await client.com.atproto.memberspace.removeMembers(
+        input: ComAtprotoMemberspaceRemoveMembers.Input(space: space, dids: chunk)
+      )
+    }
   }
 
   /// Full member roster from the owner's own PDS. Paginates to completion so a
@@ -1164,15 +1179,30 @@ actor CircleService {
     retireSpace(space)
   }
 
-  func addMember(space: SpaceRef, did: DID) async throws {
-    // An encrypted Circle needs its key records updated; see `addMember(circle:)`.
+  static func deduplicatedDIDs(_ dids: [DID]) -> [DID] {
+    var seen: Set<String> = []
+    return dids.filter { seen.insert($0.didString()).inserted }
+  }
+
+  func addMembers(space: SpaceRef, dids: [DID]) async throws {
+    // An encrypted Circle needs its key records updated; see `addMembers(circle:dids:)`.
     guard space.spaceType != CircleConfiguration.encryptedSpaceType else {
       throw CircleError.invalidParameter("Encrypted Circles require a key update to add a member.")
     }
+    let unique = Self.deduplicatedDIDs(dids)
+    guard !unique.isEmpty else { return }
     // Addition is idempotent and never upgrades an existing restricted grant.
     let roster = try await transport.listMembers(space: space)
-    guard !roster.contains(where: { $0.did == did }) else { return }
-    try await transport.addMember(space: space, did: did)
+    let existing = Set(roster.map(\.did))
+    let missing = unique.filter { !existing.contains($0) }
+    guard !missing.isEmpty else { return }
+    for chunk in CircleConfiguration.chunked(missing) {
+      if chunk.count == 1, let single = chunk.first {
+        try await transport.addMember(space: space, did: single)
+      } else {
+        try await transport.addMembers(space: space, dids: chunk)
+      }
+    }
   }
 
   func removeMember(space: SpaceRef, did: DID) async throws {
@@ -1184,14 +1214,20 @@ actor CircleService {
     try await transport.removeMember(space: space, did: did)
   }
 
-  /// Adds a member. Encrypted: `CircleKeyManager.addMember`. `includeMissedPosts`
-  /// matters only for someone the owner removed earlier.
-  func addMember(circle: CircleSummary, did: DID, includeMissedPosts: Bool = false) async throws {
+  /// Adds multiple members in a single batch. Plaintext Circles read the server
+  /// roster once and grant all new DIDs in one PDS call; encrypted Circles
+  /// approve all DIDs and run `finish` once.
+  func addMembers(
+    circle: CircleSummary, dids: [DID], includeMissedPosts: Bool = false, verifiedEligible: Bool = false
+  ) async throws {
+    let unique = Self.deduplicatedDIDs(dids)
+    guard !unique.isEmpty else { return }
     guard circle.isEncrypted else {
-      try await addMember(space: circle.uri, did: did)
+      try await addMembers(space: circle.uri, dids: unique)
       return
     }
-    try await requireKeyManager().addMember(circle: circle, did: did, includeMissedPosts: includeMissedPosts)
+    try await requireKeyManager().addMembers(
+      circle: circle, dids: unique, includeMissedPosts: includeMissedPosts, verifiedEligible: verifiedEligible)
   }
 
   /// Removes a member. Encrypted: `CircleKeyManager.removeMember` (the decision
@@ -1238,16 +1274,19 @@ actor CircleService {
     try await requireKeyManager().replaceUnrecordedKey(circle: circle)
   }
 
+  private static let maxConcurrentResumes = 4
+  private static let maxConcurrentEligibilityChecks = 4
+
   /// Finishes open member and key changes in every encrypted Circle this
   /// account owns, gives members who published new keys their access back, and
   /// says which Circles need the owner's attention. Run on launch, when the app
   /// comes back to the foreground, and after a device or recovery method lost
   /// access. Without a saved member list anywhere, nothing but that check goes
-  /// over the network. A Circle that fails is left out and tried again on the
-  /// next run.
+  /// over the network. Owned Circles resume with bounded concurrency (max 4 in
+  /// flight); a Circle that fails is left out and tried again on the next run
+  /// without affecting others.
   func resumeOwnedCircles() async -> [CircleAttention] {
     guard let crypto = try? await requireCrypto(), let manager = try? await requireKeyManager() else { return [] }
-    var result: [CircleAttention] = []
     do {
       let ids = Set(try await crypto.circleIDsWithRoster())
       guard !ids.isEmpty else { return [] }
@@ -1255,27 +1294,58 @@ actor CircleService {
       let owned = try await allCircles().filter {
         $0.isEncrypted && $0.owner == owner && ids.contains($0.circleId.description)
       }
-      for circle in owned {
-        do {
-          let roster = try await manager.resume(circle: circle)
-          let announced = try await manager.announceUnapproved(circle: circle, roster: roster)
-          result.append(CircleAttention(circle: circle, roster: roster, newlyListed: announced))
-        } catch {
-          Self.logger.notice("Circles: resuming deferred (\(CircleErrorLabel.text(for: error), privacy: .public))")
-          continue
+      guard !owned.isEmpty else { return [] }
+      let maxConcurrent = Self.maxConcurrentResumes
+      var attentionByIndex = [CircleAttention?](repeating: nil, count: owned.count)
+      await withTaskGroup(of: (Int, CircleAttention?).self) { group in
+        var nextIndex = 0
+        while nextIndex < min(maxConcurrent, owned.count) {
+          let index = nextIndex
+          let circle = owned[index]
+          group.addTask {
+            (index, await self.resumeSingleCircle(circle, using: manager))
+          }
+          nextIndex += 1
         }
-        do {
-          try await manager.reconcileEpochs(circle: circle)
-        } catch {
-          Self.logger.notice(
-            "Circles: refreshing members' access deferred (\(CircleErrorLabel.text(for: error), privacy: .public))")
+        while let (index, attention) = await group.next() {
+          attentionByIndex[index] = attention
+          if nextIndex < owned.count {
+            let idx = nextIndex
+            let circle = owned[idx]
+            group.addTask {
+              (idx, await self.resumeSingleCircle(circle, using: manager))
+            }
+            nextIndex += 1
+          }
         }
       }
+      return attentionByIndex.compactMap { $0 }
     } catch {
       Self.logger.notice(
         "Circles: could not look up owned Circles (\(CircleErrorLabel.text(for: error), privacy: .public))")
+      return []
     }
-    return result
+  }
+
+  private func resumeSingleCircle(
+    _ circle: CircleSummary, using manager: CircleKeyManager
+  ) async -> CircleAttention? {
+    let attention: CircleAttention
+    do {
+      let roster = try await manager.resume(circle: circle)
+      let announced = try await manager.announceUnapproved(circle: circle, roster: roster)
+      attention = CircleAttention(circle: circle, roster: roster, newlyListed: announced)
+    } catch {
+      Self.logger.notice("Circles: resuming deferred (\(CircleErrorLabel.text(for: error), privacy: .public))")
+      return nil
+    }
+    do {
+      try await manager.reconcileEpochs(circle: circle)
+    } catch {
+      Self.logger.notice(
+        "Circles: refreshing members' access deferred (\(CircleErrorLabel.text(for: error), privacy: .public))")
+    }
+    return attention
   }
 
   private static let maxListPages = 10
@@ -1293,8 +1363,9 @@ actor CircleService {
   }
 
   /// Which of `dids` have verified keys a Circle key can be wrapped to (D16),
-  /// and why the others do not. Nothing is written. A refusal can be transient,
-  /// so callers present it as retryable.
+  /// and why the others do not. Nothing is written. Checks run with bounded
+  /// concurrency (max 4 in flight) while preserving input order. A refusal can
+  /// be transient, so callers present it as retryable.
   func eligibility(dids: [DID]) async throws -> (
     eligible: [DID], ineligible: [(DID, reason: String)]
   ) {
@@ -1302,14 +1373,40 @@ actor CircleService {
     // The owner must be able to open their own mailbox before a Space is
     // created, also for a Circle that starts empty.
     _ = try await crypto.circleIDsWithRoster()
+    guard !dids.isEmpty else { return ([], []) }
+    let maxConcurrent = Self.maxConcurrentEligibilityChecks
+    var results = [(did: DID, check: CircleRecipientCheck)?](repeating: nil, count: dids.count)
+    try await withThrowingTaskGroup(of: (Int, DID, CircleRecipientCheck).self) { group in
+      var nextIndex = 0
+      while nextIndex < min(maxConcurrent, dids.count) {
+        let index = nextIndex
+        let did = dids[index]
+        group.addTask {
+          let check = try await crypto.checkCircleKeyRecipient(did: did.didString())
+          return (index, did, check)
+        }
+        nextIndex += 1
+      }
+      while let (index, did, check) = try await group.next() {
+        results[index] = (did, check)
+        if nextIndex < dids.count {
+          let idx = nextIndex
+          let nextDID = dids[idx]
+          group.addTask {
+            let nextCheck = try await crypto.checkCircleKeyRecipient(did: nextDID.didString())
+            return (idx, nextDID, nextCheck)
+          }
+          nextIndex += 1
+        }
+      }
+    }
     var eligible: [DID] = []
     var ineligible: [(DID, reason: String)] = []
-    for did in dids {
-      let check = try await crypto.checkCircleKeyRecipient(did: did.didString())
-      if check.canReceiveKey {
-        eligible.append(did)
+    for entry in results.compactMap({ $0 }) {
+      if entry.check.canReceiveKey {
+        eligible.append(entry.did)
       } else {
-        ineligible.append((did, reason: check.reason ?? ""))
+        ineligible.append((entry.did, reason: entry.check.reason ?? ""))
       }
     }
     return (eligible, ineligible)

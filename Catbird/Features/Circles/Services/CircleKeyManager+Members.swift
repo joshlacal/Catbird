@@ -63,7 +63,7 @@ extension CircleKeyManager {
 
   /// Reads the member list and what differs on the server. Changes nothing.
   func memberListState(circle: CircleSummary) async throws -> CircleMemberListState {
-    try await serialized {
+    try await serialized(circle: circle) {
       try self.requireOwner(circle)
       do {
         let roster = try await self.roster(circle: circle, view: try await self.serverView(circle))
@@ -101,7 +101,7 @@ extension CircleKeyManager {
   /// approved list, `v1` is wrapped to them, then each is granted on the server.
   /// Repeated after a failure it finishes what the stored list still needs.
   func createCircle(_ circle: CircleSummary, members: [DID]) async throws {
-    try await serialized {
+    try await serialized(circle: circle) {
       try self.requireOwner(circle)
       let view = ServerView(members: [], highestKeyVersion: 0)
       if try await self.roster(circle: circle, view: view).needsConfirmation == nil {
@@ -119,7 +119,7 @@ extension CircleKeyManager {
   /// Stores the owner's confirmed list, replaces the key, and takes everyone
   /// they turned off out of the server's list.
   func confirmMembers(circle: CircleSummary, _ confirmation: CircleMemberConfirmation) async throws {
-    try await serialized {
+    try await serialized(circle: circle) {
       try self.requireOwner(circle)
       let view = try await self.serverView(circle)
       try await self.confirm(circle: circle, view: view, confirmation)
@@ -129,27 +129,70 @@ extension CircleKeyManager {
     }
   }
 
-  /// Adds `did`, or adds them back. `includeMissedPosts` matters only for
-  /// someone removed earlier: it also lets them read what was posted meanwhile.
-  /// Whether earlier posts are visible otherwise follows the Circle's setting.
-  func addMember(circle: CircleSummary, did: DID, includeMissedPosts: Bool = false) async throws {
-    try await serialized {
+  /// Adds everyone in `dids` in a single serialized roster + key re-wrap pass.
+  /// When `verifiedEligible` is `true`, the caller has already verified
+  /// recipient eligibility for `dids` in a batch check.
+  func addMembers(
+    circle: CircleSummary, dids: [DID], includeMissedPosts: Bool = false, verifiedEligible: Bool = false
+  ) async throws {
+    var seen: Set<String> = []
+    let unique = dids.filter { seen.insert($0.didString()).inserted }
+    guard !unique.isEmpty else { return }
+    try await serialized(circle: circle) {
       try self.requireOwner(circle)
-      let check = try await self.crypto.checkCircleKeyRecipient(did: did.didString())
-      guard check.canReceiveKey else {
-        throw CircleError.ineligibleMember(reason: CircleManagementCopy.ineligibleMember(handle: did.didString()))
+      if !verifiedEligible {
+        let ineligible = try await self.firstIneligibleRecipient(in: unique)
+        if let ineligible {
+          throw CircleError.ineligibleMember(
+            reason: CircleManagementCopy.ineligibleMember(handle: ineligible.didString()))
+        }
       }
-      _ = try await self.crypto.approveCircleMember(
-        circleID: circle.circleId.description, did: did.didString(), includeMissedPosts: includeMissedPosts)
-      try await self.finish(circle: circle, reason: "memberAdded").throwFailure(of: did)
+      for did in unique {
+        _ = try await self.crypto.approveCircleMember(
+          circleID: circle.circleId.description, did: did.didString(), includeMissedPosts: includeMissedPosts)
+      }
+      let finished = try await self.finish(circle: circle, reason: "memberAdded")
+      for did in unique { try finished.throwFailure(of: did) }
     }
+  }
+
+  /// Checks `dids` with bounded concurrency (max 4) and returns the first
+  /// ineligible DID in input order, if any.
+  private func firstIneligibleRecipient(in dids: [DID]) async throws -> DID? {
+    let maxConcurrent = Self.maxConcurrentOperations
+    var results = [(did: DID, canReceiveKey: Bool)?](repeating: nil, count: dids.count)
+    try await withThrowingTaskGroup(of: (Int, DID, Bool).self) { group in
+      var nextIndex = 0
+      while nextIndex < min(maxConcurrent, dids.count) {
+        let index = nextIndex
+        let did = dids[index]
+        group.addTask {
+          let check = try await self.crypto.checkCircleKeyRecipient(did: did.didString())
+          return (index, did, check.canReceiveKey)
+        }
+        nextIndex += 1
+      }
+      while let (index, did, canReceiveKey) = try await group.next() {
+        results[index] = (did, canReceiveKey)
+        if nextIndex < dids.count {
+          let idx = nextIndex
+          let nextDID = dids[idx]
+          group.addTask {
+            let check = try await self.crypto.checkCircleKeyRecipient(did: nextDID.didString())
+            return (idx, nextDID, check.canReceiveKey)
+          }
+          nextIndex += 1
+        }
+      }
+    }
+    return results.compactMap { $0 }.first { !$0.canReceiveKey }?.did
   }
 
   /// Removes `did`. The decision is stored before any network call, so from
   /// then on no device of the owner wraps a key to them, whatever the server
   /// lists. Then a new key version, then the removal on the server.
   func removeMember(circle: CircleSummary, did: DID) async throws {
-    try await serialized {
+    try await serialized(circle: circle) {
       try self.requireOwner(circle)
       _ = try await self.crypto.removeCircleMember(circleID: circle.circleId.description, did: did.didString())
       try await self.finish(circle: circle, reason: "memberRemoved").throwFailure(of: did)
@@ -159,7 +202,7 @@ extension CircleKeyManager {
   /// Takes an account the owner never added out of the server's list. It never
   /// had a key, so none is replaced.
   func removeUnapproved(circle: CircleSummary, did: DID) async throws {
-    try await serialized {
+    try await serialized(circle: circle) {
       try self.requireOwner(circle)
       let members = try await self.crypto.cachedCircleMembers(circleID: circle.circleId.description) ?? []
       guard !members.contains(where: { $0.did == did.didString() && $0.approved }) else {
@@ -172,7 +215,7 @@ extension CircleKeyManager {
   /// Puts an approved member the server no longer lists back on its list, and
   /// wraps the versions they may read to them again.
   func restoreMissing(circle: CircleSummary, did: DID) async throws {
-    try await serialized {
+    try await serialized(circle: circle) {
       try self.requireOwner(circle)
       let finished = try await self.finish(circle: circle, reason: "manualRotation")
       guard let member = finished.roster.members.first(where: { $0.did == did.didString() && $0.approved }) else {
@@ -190,7 +233,7 @@ extension CircleKeyManager {
 
   /// Whether accounts added from now on see earlier posts.
   func setNewMembersSeeHistory(circle: CircleSummary, _ value: Bool) async throws {
-    try await serialized {
+    try await serialized(circle: circle) {
       try self.requireOwner(circle)
       try await self.crypto.setCircleHistoryPolicy(
         circleID: circle.circleId.description, newMembersSeeHistory: value)
@@ -199,7 +242,7 @@ extension CircleKeyManager {
 
   /// Owner-triggered new key version (reason `manualRotation`).
   func rotate(circle: CircleSummary) async throws {
-    try await serialized {
+    try await serialized(circle: circle) {
       try self.requireOwner(circle)
       var view = try await self.serverView(circle)
       let finished = try await self.finish(circle: circle, view: view, reason: "manualRotation")
@@ -212,7 +255,7 @@ extension CircleKeyManager {
 
   /// "Re-key now": replaces a key version that no device recorded.
   func replaceUnrecordedKey(circle: CircleSummary) async throws {
-    try await serialized {
+    try await serialized(circle: circle) {
       try self.requireOwner(circle)
       let view = try await self.serverView(circle)
       try await self.crypto.replaceCircleKey(
@@ -230,7 +273,7 @@ extension CircleKeyManager {
   /// failed server change; those stay open for the next run.
   @discardableResult
   func resume(circle: CircleSummary) async throws -> CircleRoster {
-    try await serialized {
+    try await serialized(circle: circle) {
       try self.requireOwner(circle)
       return try await self.finish(circle: circle, reason: "manualRotation").roster
     }
@@ -247,7 +290,7 @@ extension CircleKeyManager {
   ///   pending list.
   func reconcileEpochs(circle: CircleSummary) async throws {
     guard try Self.trustedOwner(circle) == ownerDID else { return }
-    try await serialized {
+    try await serialized(circle: circle) {
       let roster = try await self.finish(circle: circle, reason: "manualRotation").roster
       guard roster.isSettledForWrapping else { return }
       let view = try await self.serverView(circle)
@@ -261,7 +304,7 @@ extension CircleKeyManager {
   /// Wraps again for the members an earlier wrap had to leave out: the versions
   /// they may read if one asked for older ones, otherwise the current version.
   func retryPendingRewraps(circle: CircleSummary) async throws {
-    try await serialized {
+    try await serialized(circle: circle) {
       try self.requireOwner(circle)
       let roster = try await self.finish(circle: circle, reason: "manualRotation").roster
       guard roster.isSettledForWrapping else { return }

@@ -37,9 +37,17 @@ extension ChatTabSessionController {
     return try? MLSConversationIdentityBoundary.resolve(requestedID, in: records)
   }
 
-  func handleMLSConversationLeftNotification(_ notification: Notification) {
-    if let convoID = notification.object as? String, convoID == selectedConvoId {
-      selectedConvoId = nil
+  func handleMLSConversationLeftNotification(
+    _ notification: Notification,
+    appState: AppState? = nil
+  ) {
+    if let convoID = notification.object as? String {
+      if let appState {
+        removeConversationTriageState(conversationID: convoID, appState: appState)
+      }
+      if convoID == selectedConvoId {
+        selectedConvoId = nil
+      }
     }
   }
 
@@ -51,6 +59,7 @@ extension ChatTabSessionController {
     if let noteDID = notification.userInfo?["userDID"] as? String, noteDID != appState.userDID {
       return
     }
+    removeConversationTriageState(conversationID: convoID, appState: appState)
     mlsController.removeConversationLocally(convoID, appState: appState, from: coordinator)
     if convoID == selectedConvoId {
       selectedConvoId = nil
@@ -170,6 +179,7 @@ extension ChatTabSessionController {
     appState: AppState
   ) async -> String? {
     let expectedUserDID = appState.userDID
+    clearManualUnread(conversationID: conversation.conversationID, appState: appState)
     let errorMessage = await mlsController.markAsRead(
       conversation,
       appState: appState,
@@ -191,8 +201,11 @@ extension ChatTabSessionController {
       appState: appState,
       coordinator: coordinator
     )
-    if deleted, selectedConvoId == conversation.conversationID {
-      selectedConvoId = nil
+    if deleted {
+      removeConversationTriageState(conversationID: conversation.conversationID, appState: appState)
+      if selectedConvoId == conversation.conversationID {
+        selectedConvoId = nil
+      }
     }
     return deleted
   }
@@ -206,8 +219,11 @@ extension ChatTabSessionController {
       appState: appState,
       coordinator: coordinator
     )
-    if outcome == .succeeded, selectedConvoId == conversation.conversationID {
-      selectedConvoId = nil
+    if outcome == .succeeded {
+      removeConversationTriageState(conversationID: conversation.conversationID, appState: appState)
+      if selectedConvoId == conversation.conversationID {
+        selectedConvoId = nil
+      }
     }
     return outcome
   }
@@ -230,6 +246,7 @@ extension ChatTabSessionController {
       didLeave = await appState.chatManager.leaveConversation(convoId: conversation.id) == .success
     }
     guard didLeave, appState.userDID == expectedUserDID else { return didLeave }
+    removeConversationTriageState(conversationID: conversation.id, appState: appState)
     if selectedConvoId == conversation.id {
       selectedConvoId = nil
     }
@@ -348,6 +365,19 @@ struct ChatInboxPrompt: Identifiable {
       cancelButtonTitle: String(
         localized: "Cancel",
         comment: "Cancel action dismissing leave encrypted conversation alert"
+      )
+    )
+  }
+
+  static func pinLimitReached(max: Int = ChatInboxTriageStore.maxPinnedCount) -> Self {
+    .status(
+      title: String(
+        localized: "Pin Limit Reached",
+        comment: "Alert title when the user tries to pin more than the maximum allowed chats"
+      ),
+      message: String(
+        localized: "You can pin up to \(max) chats. Unpin one to pin another.",
+        comment: "Alert message explaining the maximum number of pinned chats (%lld = max pinned count)"
       )
     )
   }

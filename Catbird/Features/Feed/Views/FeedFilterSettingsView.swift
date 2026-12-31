@@ -17,7 +17,7 @@ struct FeedFilterSettingsView: View {
   @State private var editor: FeedPreferenceEditor?
   @State private var reconciledFilter: String?
 
-  private var isEditable: Bool {
+  var isEditable: Bool {
     editor?.hasLoaded == true && editor?.isSaving == false && editor?.pending == nil
   }
 
@@ -25,6 +25,17 @@ struct FeedFilterSettingsView: View {
     SettingsFocusedForm(initialFocus: initialFocus, isReady: editor?.isLoading == false) {
       SettingsScopeSection()
       SettingsPersistenceStatusSection(settings: appState.appSettings)
+
+      let activeChips = activeFilterChips
+      if !activeChips.isEmpty {
+        Section {
+          ActiveFilterSummaryStrip(
+            chips: activeChips,
+            syncedEnabled: isEditable
+          )
+        }
+      }
+
       Section {
         if let editor, editor.hasLoaded {
           visibilityRow(localID: "Hide Replies", synced: editor.confirmed?.hideReplies ?? false, control: "feed.replies")
@@ -47,19 +58,15 @@ struct FeedFilterSettingsView: View {
             get: { editor.displayedHideRepliesByUnfollowed },
             set: { value in editor.scheduleSubmit(.unfollowedReplies(value)) }
           )).settingsControl(.init(rawValue: "feed.unfollowedReplies"))
-          Toggle("Minimum Likes for Replies", isOn: Binding(
-            get: { editor.displayedReplyLikeThreshold != nil },
-            set: { value in editor.scheduleSubmit(.minimumLikes(value ? 2 : nil)) }
-          )).settingsControl(.init(rawValue: "feed.replyLikeThreshold"))
-          if let minimum = editor.displayedReplyLikeThreshold {
-            if !(0...100).contains(minimum) {
-              Text("Saved minimum: \(minimum). Choose a value from 0 to 100 below to replace it.").appFont(AppTextRole.caption).foregroundStyle(.secondary)
+
+          ReplyLikeThresholdSliderRow(
+            savedThreshold: editor.displayedReplyLikeThreshold,
+            isDisabled: !isEditable || repliesAreHidden,
+            onCommit: { newValue in
+              editor.scheduleSubmit(.minimumLikes(newValue))
             }
-            Stepper(value: Binding(
-              get: { min(100, max(0, minimum)) },
-              set: { value in editor.scheduleSubmit(.minimumLikes(value)) }
-            ), in: 0...100) { Text("Minimum Likes: \(minimum)") }
-          }
+          )
+          .settingsControl(.init(rawValue: "feed.replyLikeThreshold"))
         } header: { Text("Reply Details") } footer: {
           Text("In Following and list feeds, this keeps self-threads and direct replies to people you follow. Catbird saves these settings with your account, including when all replies are hidden.")
         }
@@ -71,13 +78,22 @@ struct FeedFilterSettingsView: View {
           get: { appState.feedFilterSettings.contentType },
           set: { appState.feedFilterSettings.setContentType($0) }
         )) {
-          ForEach(FeedContentType.allCases.filter { $0 != .conflicting || appState.feedFilterSettings.contentType == .conflicting }) { type in
-            Text(type.title).tag(type)
+          ForEach(Self.selectableContentTypes) { type in
+            Text(shortSegmentTitle(for: type)).tag(type)
           }
-        }.settingsControl(.init(rawValue: "feed.contentType"))
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .accessibilityLabel("Post Types")
+        .settingsControl(.init(rawValue: "feed.contentType"))
+
         if appState.feedFilterSettings.contentType == .conflicting {
-          Text("Text Only and Images and Videos Only are both stored as enabled. Together they hide every post. Choose a post type to replace those two choices explicitly.")
-            .appFont(AppTextRole.footnote).foregroundStyle(.secondary)
+          CatbirdNotice(
+            tone: .warning,
+            message: Text(
+              "Text Only and Images and Videos Only are both stored as enabled. Together they hide every post. Choose All, Text, or Media above to replace those choices."
+            )
+          )
         }
         localToggle("Hide Link Posts", id: "Hide Link Posts", control: "feed.hideLinkPosts")
         Toggle("Hide Posts with Blocked Quotes", isOn: Binding(
@@ -209,7 +225,9 @@ struct FeedFilterSettingsView: View {
     }
   }
 
-  private var repliesAreHidden: Bool { appState.feedFilterSettings.hideReplies || (editor?.confirmed?.hideReplies ?? false) }
+  var repliesAreHidden: Bool { appState.feedFilterSettings.hideReplies || (editor?.confirmed?.hideReplies ?? false) }
+  var currentEditor: FeedPreferenceEditor? { editor }
+  var currentAppState: AppState { appState }
   private var reconciledDialogTitle: String {
     switch reconciledFilter {
     case "Hide Replies":
@@ -234,7 +252,7 @@ struct FeedFilterSettingsView: View {
       return String(localized: "Show Posts", comment: "Fallback confirmation button to show hidden posts again")
     }
   }
-  private var mutedWordCount: Int {
+  var mutedWordCount: Int {
     (try? appState.preferencesManager.getLocalPreferences())?.mutedWords.count ?? 0
   }
   private var languageSummary: String {
@@ -242,12 +260,19 @@ struct FeedFilterSettingsView: View {
       ? String(localized: "Filtering to preferred reading languages", comment: "Summary when feed language filtering is active")
       : String(localized: "Showing every language", comment: "Summary when feed language filtering is off")
   }
+  func requestShowVisibility(_ localID: String, sources: FeedFilterSources) {
+    if sources.local {
+      reconciledFilter = localID
+    } else {
+      changeVisibility(localID, hidden: false)
+    }
+  }
   private func visibilityRow(localID: String, synced: Bool, control: String) -> some View {
     let sources = FeedFilterSources(local: appState.feedFilterSettings.isFilterEnabled(name: localID), synced: synced)
     return Toggle(isOn: Binding(get: { sources.isHidden }, set: { hidden in
       if !hidden && sources.local { reconciledFilter = localID } else { changeVisibility(localID, hidden: hidden) }
     })) {
-      VStack(alignment: .leading, spacing: 4) {
+      VStack(alignment: .leading, spacing: Space.xs) {
         Text(FeedFilter.localizedName(for: localID))
         Text(sources.description).appFont(AppTextRole.caption).foregroundStyle(.secondary)
       }

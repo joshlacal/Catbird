@@ -103,6 +103,62 @@
       #expect(searchVC.bridgeState.searchText.isEmpty)
     }
 
+    @Test("Explicit text search commits ATProto queries while default commitSearch redirects them")
+    func explicitTextSearchCommitsATProtoQueriesWhileDefaultCommitSearchRedirects() async throws {
+      let harness = try await self.makeSearchTabHarness(didSuffix: "searchatprototext")
+      defer { harness.tearDown() }
+      let searchVC = harness.searchVC
+
+      let sampleDID = "did:plc:z72i7hdynmk6r22z27h6tvur"
+      let sampleATURI = "at://\(sampleDID)/app.bsky.feed.post/3k2yihcrp6f2c"
+
+      searchVC.searchController.isActive = true
+      searchVC.setSearchFieldFocused(true)
+      searchVC.setSearchBarText("  \(sampleDID)  ")
+      searchVC.bridgeState.searchText = "  \(sampleDID)  "
+      searchVC.commitSearch(allowATProtoRedirect: false)
+
+      #expect(!searchVC.bridgeState.isSearchFieldFocused)
+      #expect(!searchVC.searchController.searchBar.isFirstResponder)
+      #expect(searchVC.viewModel.searchQuery == sampleDID)
+      #expect(searchVC.viewModel.isCommittedSearch)
+      #expect(searchVC.viewModel.searchState == .results)
+      #expect(harness.sceneContext.navigationManager.tabPaths[1]?.isEmpty ?? true)
+
+      searchVC.reset()
+      searchVC.searchController.isActive = true
+      searchVC.setSearchFieldFocused(true)
+      searchVC.setSearchBarText(sampleATURI)
+      searchVC.bridgeState.searchText = sampleATURI
+      searchVC.commitSearch(allowATProtoRedirect: false)
+
+      #expect(!searchVC.bridgeState.isSearchFieldFocused)
+      #expect(searchVC.viewModel.searchQuery == sampleATURI)
+      #expect(searchVC.viewModel.isCommittedSearch)
+      #expect(searchVC.viewModel.searchState == .results)
+      #expect(harness.sceneContext.navigationManager.tabPaths[1]?.isEmpty ?? true)
+
+      searchVC.reset()
+      searchVC.searchController.isActive = true
+      searchVC.setSearchFieldFocused(true)
+      searchVC.setSearchBarText(sampleDID)
+      searchVC.bridgeState.searchText = sampleDID
+      searchVC.commitSearch()
+
+      #expect(!searchVC.bridgeState.isSearchFieldFocused)
+      #expect(!searchVC.searchController.searchBar.isFirstResponder)
+      #expect(searchVC.viewModel.searchQuery.isEmpty)
+      #expect(!searchVC.viewModel.isCommittedSearch)
+
+      for _ in 0..<20 {
+        if harness.sceneContext.navigationManager.tabPaths[1]?.routes.last == .destination(.profile(sampleDID)) {
+          break
+        }
+        try await Task.sleep(for: .milliseconds(25))
+      }
+      #expect(harness.sceneContext.navigationManager.tabPaths[1]?.routes.last == .destination(.profile(sampleDID)))
+    }
+
     @Test("Search sheets present during active search and guard duplicate Saved Searches")
     func searchSheetsPresentDuringActiveSearchAndGuardDuplicateSavedSearches() async throws {
       let harness = try await self.makeSearchTabHarness(didSuffix: "searchsheets")

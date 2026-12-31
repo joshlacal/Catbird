@@ -749,7 +749,7 @@ private struct PostContentLayout: View {
 
       if let opThreadPostIndex, let opThreadPostCount {
         ThreadPostNumberView(index: opThreadPostIndex, count: opThreadPostCount)
-          .padding(.trailing, Space.xs + Space.hairline)
+          .padding(.trailing, Space.sm)
       }
       if appState.appSettings.showReadingTimeEstimates,
          let minutes = PostReadingTime.minutes(for: feedPost.text) {
