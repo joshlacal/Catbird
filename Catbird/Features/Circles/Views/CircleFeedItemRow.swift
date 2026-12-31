@@ -15,6 +15,7 @@ struct CircleFeedItemRow: View {
   let item: BlueCatbirdCircleDefs.FeedItem
   let opened: CircleOpenedItem?
   let ownerHandle: String?
+  var retryError: String?
   @Binding var path: CatbirdNavigationPath
   let appState: AppState
   var onRetry: (() -> Void)?
@@ -31,6 +32,7 @@ struct CircleFeedItemRow: View {
       CircleEncryptedStatusRow(
         state: Self.statusState(item: item, opened: opened),
         ownerHandle: ownerHandle,
+        retryError: retryError,
         onRetry: onRetry
       )
     }
@@ -171,6 +173,7 @@ struct CircleEncryptedStatusRow: View {
 
   let state: State
   let ownerHandle: String?
+  var retryError: String?
   var onRetry: (() -> Void)?
   var onUpdateApp: (() -> Void)?
 
@@ -190,6 +193,12 @@ struct CircleEncryptedStatusRow: View {
           .appFont(AppTextRole.footnote)
           .foregroundStyle(catbirdTheme.text(.secondary))
           .fixedSize(horizontal: false, vertical: true)
+        if let retryError {
+          Text(retryError)
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(catbirdTheme.semantic(.danger))
+            .fixedSize(horizontal: false, vertical: true)
+        }
       }
 
       Spacer(minLength: 0)
