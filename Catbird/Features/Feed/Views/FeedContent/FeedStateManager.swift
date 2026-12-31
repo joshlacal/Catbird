@@ -453,7 +453,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
         }
 
         // Create new ViewModel
-        let viewModel = FeedPostViewModel(post: post, appState: appState)
+    let viewModel = FeedPostViewModel(post: post)
         viewModelCache[post.id] = viewModel
 
         logger.debug("Created new FeedPostViewModel for post: \(post.id)")
@@ -471,11 +471,6 @@ final class FeedStateManager: StateInvalidationSubscriber {
             removedCount += 1
         }
 
-        // Retained rows keep their decoded and presentation caches. Their
-        // content signature invalidates only the rows whose data actually changed.
-        for viewModel in viewModelCache.values {
-            viewModel.invalidateRelativeTime()
-        }
         if removedCount > 0 {
             logger.debug("Cleaned up \(removedCount) ViewModels")
         }

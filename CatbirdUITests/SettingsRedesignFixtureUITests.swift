@@ -3,19 +3,19 @@ import Foundation
 import UIKit
 import XCTest
 
-/// Source-compatible with Root-accepted Settings. Compilation, exact compiled
-/// identifiers and rendered controls require Root's later native qualification.
+/// Exercise Settings with native search, local persistence and accessibility settings.
 @MainActor
 final class SettingsRedesignFixtureUITests: XCTestCase {
   private let categories: [(id: String, title: String)] = [
-    ("accountSecurity", "Account & Security"), ("privacyInteractions", "Privacy & Interactions"),
-    ("notifications", "Notifications"), ("feedsDiscovery", "Feeds & Discovery"),
-    ("moderation", "Moderation"), ("mediaLinks", "Media & Links"), ("language", "Language"),
-    ("appearance", "Appearance"), ("accessibility", "Accessibility"),
-    ("helpAbout", "Help & About"), ("advanced", "Advanced")
+    ("accountSecurity", "Account"), ("privacyInteractions", "Privacy"),
+    ("notifications", "Notifications"), ("messages", "Messages"),
+    ("feedsDiscovery", "Feeds"), ("askCatbird", "Ask Catbird"),
+    ("moderation", "Moderation"), ("mediaLinks", "Media & Links"),
+    ("appearance", "Appearance"), ("accessibility", "Accessibility"), ("language", "Language"),
+    ("supportCatbird", "Support Catbird"), ("helpAbout", "Help & About"), ("advanced", "Advanced")
   ]
   private let textOptions: [(raw: String, title: String)] = [
-    ("system", "Full System Range"), ("xxLarge", "Extra Extra Large"),
+    ("system", "No Limit (Follow Device)"), ("xxLarge", "Extra Extra Large"),
     ("xxxLarge", "Extra Extra Extra Large"), ("accessibility1", "Accessibility Medium"),
     ("accessibility2", "Accessibility Large"), ("accessibility3", "Accessibility Extra Large"),
     ("accessibility4", "Accessibility Extra Extra Large"),
@@ -28,7 +28,7 @@ final class SettingsRedesignFixtureUITests: XCTestCase {
   }
   override func tearDownWithError() throws { XCUIDevice.shared.orientation = .portrait }
 
-  func testElevenCategoryRowsAndSearchDestinationsKeepNativeContext() throws {
+  func testAllCategoryRowsAndSearchDestinationsKeepNativeContext() throws {
     let app = try launch()
     XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 8))
     XCTAssertEqual(try sample(app).nativeWindowStyle, 1)
@@ -46,57 +46,78 @@ final class SettingsRedesignFixtureUITests: XCTestCase {
       ("advanced category", app.buttons["settings.category.advanced"].firstMatch)])
 
     for (index, category) in categories.enumerated() {
-      let search = try enterSearch(category.title, app)
-      let result = app.buttons["settings.result." + category.id].firstMatch
-      XCTAssertTrue(result.waitForExistence(timeout: 5))
-      try reveal(result, app)
-      assertHitGeometry(result, app)
-      XCTAssertTrue(result.label.contains(category.title))
-      XCTAssertTrue(result.label.contains("Settings"), "Search result must retain its location context")
-      try capture("settings-\(String(format: "%02d", 3 + index * 2))-\(category.id)-search-result", app,
-        witnesses: [("search query", search), ("category result", result)])
-      result.tap()
-      XCTAssertTrue(app.navigationBars[category.title].waitForExistence(timeout: 5))
-      let state = try sample(app)
-      assertIsolation(state)
-      try capture("settings-\(String(format: "%02d", 4 + index * 2))-\(category.id)-destination", app,
-        witnesses: [("category destination", app.navigationBars[category.title].firstMatch),
-          ("return control", app.navigationBars[category.title].buttons.firstMatch)])
-      let back = app.navigationBars[category.title].buttons.firstMatch
-      XCTAssertTrue(back.isHittable)
-      back.tap()
-      // Returning to active native search can hide the root title bar. Require
-      // the real root search controls, not a hidden destination's retained tree.
-      let returnedSearch = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-        guard !app.navigationBars[category.title].exists,
-          result.exists && result.isHittable, search.exists && search.isHittable else { return false }
-        return (search.value as? String) == category.title
-          && result.label.contains(category.title) && result.label.contains("Settings")
-          && self.receivingViewport(app).insetBy(dx: -1, dy: -1).contains(result.frame)
-          && app.windows.firstMatch.frame.insetBy(dx: -1, dy: -1).contains(search.frame)
-      }, object: app)
-      XCTAssertEqual(XCTWaiter.wait(for: [returnedSearch], timeout: 5), .completed,
-        "Native Back must restore the actual root search context")
-      XCTAssertTrue(result.label.contains(category.title))
-      XCTAssertTrue(result.label.contains("Settings"), "Returning must retain the result's location context")
-      assertHitGeometry(result, app)
-      XCTAssertTrue(app.windows.firstMatch.frame.insetBy(dx: -1, dy: -1).contains(search.frame),
-        "Returning search field must fit the native window")
-      XCTAssertEqual(search.value as? String, category.title, "Returning must preserve the actual query")
+      try checkCategory(category, index: index, in: app)
     }
 
     app.terminate()
     let dark = try launch(extra: ["--settings-dark"])
     XCTAssertEqual(try sample(dark).nativeWindowStyle, 2)
-    try capture("settings-25-dark-root-top", dark, witnesses: [
-      ("account category", dark.buttons["settings.category.accountSecurity"].firstMatch),
-      ("privacy category", dark.buttons["settings.category.privacyInteractions"].firstMatch)])
+    try capture(
+      "settings-47-dark-root-top", dark,
+      witnesses: [
+        ("account category", dark.buttons["settings.category.accountSecurity"].firstMatch),
+        ("privacy category", dark.buttons["settings.category.privacyInteractions"].firstMatch)
+      ])
     try reveal(dark.buttons["settings.category.advanced"].firstMatch, dark)
-    try capture("settings-26-dark-root-last-group", dark, witnesses: [
-      ("help category", dark.buttons["settings.category.helpAbout"].firstMatch),
-      ("advanced category", dark.buttons["settings.category.advanced"].firstMatch)])
+    try capture(
+      "settings-48-dark-root-last-group", dark,
+      witnesses: [
+        ("help category", dark.buttons["settings.category.helpAbout"].firstMatch),
+        ("advanced category", dark.buttons["settings.category.advanced"].firstMatch)
+      ])
     // Colored SF Symbols and full text are pixel-review oracles; their presence
     // in an AX row does not establish the rendered tint or glyph completeness.
+  }
+
+  private func checkCategory(_ category: (id: String, title: String), index: Int, in app: XCUIApplication) throws {
+    let search = try enterSearch(category.title, app)
+    let result = app.buttons["settings.result." + category.id].firstMatch
+    XCTAssertTrue(result.waitForExistence(timeout: 5))
+    try reveal(result, app)
+    assertHitGeometry(result, app)
+    XCTAssertTrue(result.label.contains(category.title))
+    XCTAssertTrue(result.label.contains("Settings"), "Search result must retain its location context")
+    try capture(
+      "settings-\(String(format: "%02d", 3 + index * 2))-\(category.id)-search-result", app,
+      witnesses: [("search query", search), ("category result", result)])
+    result.tap()
+    XCTAssertTrue(app.navigationBars[category.title].waitForExistence(timeout: 5))
+    if category.id == "accountSecurity" {
+      dismissOfflineAccountAlertIfPresent(in: app)
+    }
+    let state = try sample(app)
+    assertIsolation(state)
+    try capture(
+      "settings-\(String(format: "%02d", 4 + index * 2))-\(category.id)-destination", app,
+      witnesses: [
+        ("category destination", app.navigationBars[category.title].firstMatch),
+        ("return control", app.navigationBars[category.title].buttons.firstMatch)
+      ])
+    let back = app.navigationBars[category.title].buttons.firstMatch
+    XCTAssertTrue(back.isHittable)
+    back.tap()
+    // Returning to active native search can hide the root title bar. Require
+    // the real root search controls, not a hidden destination's retained tree.
+    let returnedSearch = XCTNSPredicateExpectation(
+      predicate: NSPredicate { _, _ in
+        guard !app.navigationBars[category.title].exists,
+          result.exists && result.isHittable, search.exists && search.isHittable
+        else { return false }
+        return (search.value as? String) == category.title
+          && result.label.contains(category.title) && result.label.contains("Settings")
+          && self.receivingViewport(app).insetBy(dx: -1, dy: -1).contains(result.frame)
+          && app.windows.firstMatch.frame.insetBy(dx: -1, dy: -1).contains(search.frame)
+      }, object: app)
+    XCTAssertEqual(
+      XCTWaiter.wait(for: [returnedSearch], timeout: 5), .completed,
+      "Native Back must restore the actual root search context")
+    XCTAssertTrue(result.label.contains(category.title))
+    XCTAssertTrue(result.label.contains("Settings"), "Returning must retain the result's location context")
+    assertHitGeometry(result, app)
+    XCTAssertTrue(
+      app.windows.firstMatch.frame.insetBy(dx: -1, dy: -1).contains(search.frame),
+      "Returning search field must fit the native window")
+    XCTAssertEqual(search.value as? String, category.title, "Returning must preserve the actual query")
   }
 
   func testLocalStoreUnavailableRecoversConfirmedValuesAndSearchNavigation() throws {
@@ -109,6 +130,7 @@ final class SettingsRedesignFixtureUITests: XCTestCase {
     _ = try enterSearch("autoplay", app)
     let result = app.buttons["settings.result.media.autoplayVideos"].firstMatch
     XCTAssertTrue(result.waitForExistence(timeout: 5))
+    assertHitGeometry(result, app)
     result.tap()
     XCTAssertTrue(app.navigationBars["Media & Links"].waitForExistence(timeout: 5))
     let autoplay = app.switches["media.autoplayVideos"].firstMatch
@@ -192,7 +214,7 @@ final class SettingsRedesignFixtureUITests: XCTestCase {
     let app = try launch()
     XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 8))
     try reveal(app.buttons["settings.category.advanced"].firstMatch, app)
-    _ = try enterSearch("Account & Security", app)
+    _ = try enterSearch("Account", app)
     let accountResult = app.buttons["settings.result.accountSecurity"].firstMatch
     XCTAssertTrue(accountResult.waitForExistence(timeout: 5), "The best match must be shown without scrolling")
     assertHitGeometry(accountResult, app)
@@ -202,7 +224,7 @@ final class SettingsRedesignFixtureUITests: XCTestCase {
     // Scroll the results away from the top, then change the query.
     try reveal(app.buttons["settings.result.account.signOut"].firstMatch, app)
     let field = app.searchFields["Search settings"].firstMatch
-    field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "Account & Security".count))
+    field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "Account".count))
     field.typeText("Moderation")
     let moderationResult = app.buttons["settings.result.moderation"].firstMatch
     XCTAssertTrue(moderationResult.waitForExistence(timeout: 5), "A changed query must show its best match")
@@ -220,12 +242,15 @@ final class SettingsRedesignFixtureUITests: XCTestCase {
     try reveal(app.buttons["settings.category.advanced"].firstMatch, app)
     _ = try enterSearch("Account & Security", app)
     XCTAssertTrue(app.buttons["settings.result.accountSecurity"].firstMatch.waitForExistence(timeout: 5))
-    let warning = app.staticTexts["SettingsPersistenceStatus"].firstMatch
+    let warning = app.descendants(matching: .any)["SettingsPersistenceStatus"].firstMatch
     let retry = app.buttons["SettingsPersistenceRetry"].firstMatch
     XCTAssertTrue(retry.waitForExistence(timeout: 5))
+    XCTAssertTrue(warning.waitForExistence(timeout: 5))
+    XCTAssertFalse(warning.frame.isEmpty)
     XCTAssertTrue(receivingViewport(app).insetBy(dx: -1, dy: -1).contains(warning.frame),
       "The warning must start inside the viewport")
     assertHitGeometry(retry, app)
+    assertHitGeometry(app.buttons["settings.result.accountSecurity"].firstMatch, app)
     try capture("settings-46-search-after-scroll-keeps-local-warning", app,
       witnesses: [("local warning", warning), ("local retry", retry)])
   }
@@ -431,18 +456,6 @@ final class SettingsRedesignFixtureUITests: XCTestCase {
     return found ? viewport : .null
   }
 
-  private func assertIsolation(_ sample: Sample, file: StaticString = #filePath, line: UInt = #line) {
-    XCTAssertTrue(sample.noAuthenticatedHost, file: file, line: line)
-    XCTAssertTrue(sample.draftTestingConfigurationApplied && sample.currentDraftAbsent, file: file, line: line)
-    XCTAssertTrue(sample.editingDefaultsSuite.hasPrefix("settings.native.fixture."), file: file, line: line)
-    XCTAssertEqual(sample.transport.attemptedWrites, 0, file: file, line: line)
-    XCTAssertEqual(sample.transport.unexpectedRequests, 0, file: file, line: line)
-    XCTAssertEqual(sample.fakeSupportPurchaseAttempts, 0, file: file, line: line)
-    XCTAssertTrue(sample.globalOrGroupDefaultsChangedKeys.isEmpty, file: file, line: line)
-    XCTAssertFalse(sample.feedLoad.editorChanged, file: file, line: line)
-    // Scoped default changes are expected AppSettings behavior within Root's
-    // disposable domains; this is not a zero-defaults-write assertion.
-  }
   private func sample(_ app: XCUIApplication) throws -> Sample {
     let raw = app.descendants(matching: .any)["settings.fixture.counters"].firstMatch.value as? String
     guard let raw else { throw FixtureError.sampleMissing }
@@ -567,20 +580,6 @@ final class SettingsRedesignFixtureUITests: XCTestCase {
     } else { record["error"] = "CGImage unavailable" }
     return record
   }
-  private struct CaptureGeometry: Equatable {
-    let window: CGRect
-    let probeWidth: Double, probeHeight: Double
-    let deviceOrientation: Int, sceneID: String, systemCategory: String, fontCategory: String
-    let windowStyle: Int
-    var record: [String: Any] {
-      ["window": ["x": Double(window.minX), "y": Double(window.minY),
-        "width": Double(window.width), "height": Double(window.height)],
-        "probeWidth": probeWidth, "probeHeight": probeHeight,
-        "deviceOrientationRawValue": deviceOrientation, "sceneID": sceneID,
-        "systemTextCategory": systemCategory, "fontManagerTextCategory": fontCategory,
-        "nativeWindowStyle": windowStyle]
-    }
-  }
   private func elementWitness(_ role: String, _ element: XCUIElement) -> [String: Any] {
     let exists = element.exists
     var record: [String: Any] = ["role": String(role.prefix(80)), "exists": exists]
@@ -607,23 +606,4 @@ final class SettingsRedesignFixtureUITests: XCTestCase {
     return record
   }
   private enum FixtureError: Error { case controlNotReached, sampleMissing, captureUnstable }
-  private struct Transport: Decodable { let refusedRequests: Int, attemptedWrites: Int, unexpectedRequests: Int }
-  private struct FeedLoad: Decodable {
-    let editorID: String, editorChanged: Bool, sceneID: String
-    let entries: Int, refusals: Int, notCurrentAccountRefusals: Int, readEntries: Int, finishedAttempts: Int
-    let lastEnteredAttempt: UInt64, lastRefusedAttempt: UInt64, lastFinishedAttempt: UInt64
-    let lastRefusalReason: String, lastFinishedRefusalReason: String
-  }
-  private struct Sample: Decodable {
-    let ready: Bool, sampleCount: Int, noAuthenticatedHost: Bool
-    let draftTestingConfigurationApplied: Bool, currentDraftAbsent: Bool
-    let editingDefaultsSuite: String, persistenceState: String, canEditLocalSettings: Bool
-    let sceneID: String
-    let localFetchCalls: Int, localSaveCalls: Int, fakeSupportPurchaseAttempts: Int
-    let maxTextSize: String, globalOrGroupDefaultsChangedKeys: [String]
-    let transport: Transport
-    let feedLoad: FeedLoad
-    let systemTextCategory: String, fontManagerTextCategory: String, nativeWindowStyle: Int
-    let nativeWindowWidth: Double, nativeWindowHeight: Double
-  }
 }
