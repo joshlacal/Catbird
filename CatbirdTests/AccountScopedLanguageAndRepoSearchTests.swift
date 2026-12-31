@@ -1,6 +1,7 @@
 import CatbirdShared
 import Foundation
 import Petrel
+import SwiftData
 import Testing
 @testable import Catbird
 
@@ -53,7 +54,21 @@ struct AccountScopedLanguageAndRepoSearchTests {
     let clientB = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
     let stateA = AppState(userDID: accountA, client: clientA)
     let stateB = AppState(userDID: accountB, client: clientB)
+    // Settings ignore edits until the account's saved row has loaded.
+    let container = try ModelContainer(
+      for: AppSettingsModel.self, Preferences.self,
+      configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+    )
+    container.mainContext.insert(AppSettingsModel(accountDID: accountB))
+    try container.mainContext.save()
+    defer { withExtendedLifetime(container) {} }
+    stateB.initializePreferencesManager(with: container.mainContext)
+    for _ in 0..<150 where !stateB.appSettings.canEditPersistedSettings {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    try #require(stateB.appSettings.canEditPersistedSettings)
     stateB.appSettings.primaryLanguage = "es"
+    #expect(stateB.appSettings.primaryLanguage == "es")
 
     let composerA = PostComposerViewModel(appState: stateA)
     composerA.selectedLanguages = [LanguageCodeContainer(languageCode: "ja")]

@@ -588,9 +588,10 @@ struct CircleKeyManagerTests {
 
     try await h.manager.addMember(circle: KeyFixtures.circle, did: KeyFixtures.dave)
 
+    // Versions are wrapped in parallel, so their upload order is not fixed.
     let puts = await h.transport.puts
-    #expect(puts.map(\.rkey) == ["000003", "000002", "000001"])
-    #expect(await h.transport.putReasons() == ["manualRotation", "manualRotation", "created"])
+    #expect(puts.map(\.rkey).sorted() == ["000001", "000002", "000003"])
+    #expect(await h.transport.putReasons().sorted() == ["created", "manualRotation", "manualRotation"])
     #expect(try await h.store.latestVersion(spaceURI: KeyFixtures.space) == 3)
     let wraps = await h.crypto.wraps
     #expect(wraps.allSatisfy { Set($0.memberDIDs) == [KeyFixtures.bob.didString(), KeyFixtures.dave.didString()] })
@@ -823,9 +824,10 @@ struct CircleKeyManagerTests {
     try await service.addMember(circle: KeyFixtures.circle, did: KeyFixtures.dave)
 
     #expect(await h.transport.getKeysSince.first == 4)
-    #expect(await h.transport.puts.map(\.rkey) == ["000005", "000004", "000003", "000002", "000001"])
+    // Versions are wrapped in parallel, so their order is not fixed.
+    #expect(await h.transport.puts.map(\.rkey).sorted() == ["000001", "000002", "000003", "000004", "000005"])
     let wraps = await h.crypto.wraps
-    #expect(wraps.first?.keyVersion == 5)
+    #expect(Set(wraps.map(\.keyVersion)) == [1, 2, 3, 4, 5])
     #expect(wraps.allSatisfy { $0.memberDIDs.contains(KeyFixtures.dave.didString()) })
     #expect(try await h.store.latestVersion(spaceURI: KeyFixtures.space) == 5)
   }
@@ -989,7 +991,7 @@ struct CircleKeyManagerTests {
     await h.crypto.setFailingVersions([])
     try await h.manager.retryPendingRewraps(circle: KeyFixtures.circle)
     #expect(try await h.store.pendingRewraps(spaceURI: KeyFixtures.space).isEmpty)
-    #expect(await h.transport.puts.map(\.rkey).suffix(3) == ["000003", "000002", "000001"])
+    #expect(await h.transport.puts.map(\.rkey).suffix(3).sorted() == ["000001", "000002", "000003"])
   }
 
 }

@@ -70,14 +70,15 @@ struct ChatInboxFilterPaginationTests {
   func blueskyFilterLoadsMoreAndDefersEmptyStateWhileCursorRemains() async throws {
     try await withStubbedChat { appState, server in
       let session = ChatTabSessionController()
-      session.coordinator.mlsEnabled = true
-      var mlsState = MLSConversationListState()
-      mlsState.conversations = [makeMLSConvo(id: "mls-1", meDID: appState.userDID, title: "Encrypted Room")]
-      session.coordinator.mlsState = mlsState
 
       server.answer(listConvosPath, with: try encodePage(cursor: "page-2", convos: []))
       await appState.chatManager.loadConversations(refresh: true)
       session.syncAcceptedConversations(appState.chatManager.acceptedConversations, appState: appState)
+      // The first sync binds the account and clears encrypted state, so set it afterwards.
+      session.coordinator.mlsEnabled = true
+      var mlsState = MLSConversationListState()
+      mlsState.conversations = [makeMLSConvo(id: "mls-1", meDID: appState.userDID, title: "Encrypted Room")]
+      session.coordinator.mlsState = mlsState
       session.activeFilter = .bluesky
 
       #expect(session.shouldShowPagination(for: appState.chatManager))
@@ -99,12 +100,13 @@ struct ChatInboxFilterPaginationTests {
   func encryptedFilterDoesNotLoadBlueskyPagesWithCursorPresent() async throws {
     try await withStubbedChat { appState, server in
       let session = ChatTabSessionController()
-      session.coordinator.mlsEnabled = true
       let blueskyConvo = try makeBlueskyConvo(id: "bsky-1", meDID: appState.userDID)
 
       server.answer(listConvosPath, with: try encodePage(cursor: "page-2", convos: [blueskyConvo]))
       await appState.chatManager.loadConversations(refresh: true)
       session.syncAcceptedConversations(appState.chatManager.acceptedConversations, appState: appState)
+      // The first sync binds the account and clears encrypted state, so set it afterwards.
+      session.coordinator.mlsEnabled = true
       session.activeFilter = .encrypted
 
       #expect(!session.shouldShowPagination(for: appState.chatManager))
@@ -176,13 +178,14 @@ struct ChatInboxFilterPaginationTests {
   func failedPaginationStopsRetryingAndShowsRetryState() async throws {
     try await withStubbedChat { appState, server in
       let session = ChatTabSessionController()
-      session.coordinator.mlsEnabled = true
       let readConvo = try makeBlueskyConvo(id: "read-1", meDID: appState.userDID, unreadCount: 0)
       let secondRead = try makeBlueskyConvo(id: "read-2", meDID: appState.userDID, unreadCount: 0)
 
       server.answer(listConvosPath, with: try encodePage(cursor: "page-2", convos: [readConvo]))
       await appState.chatManager.loadConversations(refresh: true)
       session.syncAcceptedConversations(appState.chatManager.acceptedConversations, appState: appState)
+      // The first sync binds the account and clears encrypted state, so set it afterwards.
+      session.coordinator.mlsEnabled = true
       session.activeFilter = .unread
 
       #expect(session.shouldShowPagination(for: appState.chatManager))
@@ -229,13 +232,14 @@ struct ChatInboxFilterPaginationTests {
     try await withStubbedChat { appState, server in
       defer { server.releaseHeldPages() }
       let session = ChatTabSessionController()
-      session.coordinator.mlsEnabled = true
       let firstRead = try makeBlueskyConvo(id: "read-1", meDID: appState.userDID, unreadCount: 0)
       let secondRead = try makeBlueskyConvo(id: "read-2", meDID: appState.userDID, unreadCount: 0)
 
       server.answer(listConvosPath, with: try encodePage(cursor: "page-2", convos: [firstRead]))
       await appState.chatManager.loadConversations(refresh: true)
       session.syncAcceptedConversations(appState.chatManager.acceptedConversations, appState: appState)
+      // The first sync binds the account and clears encrypted state, so set it afterwards.
+      session.coordinator.mlsEnabled = true
       session.activeFilter = .unread
 
       server.holdRequests(for: listConvosPath)
