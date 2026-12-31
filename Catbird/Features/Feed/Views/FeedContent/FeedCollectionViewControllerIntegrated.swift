@@ -2455,7 +2455,7 @@ import os
       nativeRows.prepareRows(
         forPostIDs: indexPaths.compactMap { postIDAt($0) }, boundsWidth: collectionView.bounds.width)
       let appState = stateManager.appState
-      guard let client = appState.atProtoClient else { return }
+      guard appState.atProtoClient != nil else { return }
       let autoplayVideos = appState.appSettings.autoplayVideos
       let policy = appState.moderationPolicy
       let displayScale = max(collectionView.traitCollection.displayScale, 1)
@@ -2498,7 +2498,7 @@ import os
           }
           guard !Task.isCancelled else { return }
           await FeedPrefetchingManager.shared.prefetchPostData(
-            postBox: feedViewPostBox, client: client, policy: policy, displayScale: displayScale)
+            postBox: feedViewPostBox, policy: policy, displayScale: displayScale)
           guard !Task.isCancelled, autoplayVideos else { return }
           if case .appBskyEmbedVideoView(let video)? = feedViewPostBox.value.post.embed,
              let url = video.playlist.url {

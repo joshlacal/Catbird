@@ -354,7 +354,7 @@ final class FeedLoadPerformanceTests: XCTestCase {
     let postIDs = fixture.state.posts.map(\.id)
     let itemCount = fixture.controller.collectionView.numberOfItems(inSection: 0)
     XCTAssertTrue(fixture.state.posts[5] === post)
-    XCTAssertTrue(retained.displayText.contains("Fixture post 5"))
+      XCTAssertTrue(try XCTUnwrap(retained.snapshotRecordText()).contains("Fixture post 5"))
     let probe = FrameProbe { [weak fixture] in try? fixture?.geometry() }
     probe.start()
     defer { probe.stop() }
@@ -395,7 +395,7 @@ final class FeedLoadPerformanceTests: XCTestCase {
     let nativeText = fixture.controller.collectionView.visibleCells
       .compactMap { $0 as? NativeFeedPostCell }
       .first { $0.postURI == uri }?.textViewForTesting.attributedText?.string
-    XCTAssertEqual(nativeText ?? retained.displayText, "IN PLACE UPDATED FIXTURE TEXT")
+      XCTAssertEqual(try nativeText ?? retained.snapshotRecordText(), "IN PLACE UPDATED FIXTURE TEXT")
     try attachScreenshot(fixture, named: "no-op-then-in-place-update", requireTrending: true,
       requiredText: "in place updated fixture text")
     XCTAssertTrue(retained === fixture.state.viewModel(for: post))
