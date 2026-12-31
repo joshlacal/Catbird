@@ -13,8 +13,6 @@ import os
 
 extension EnvironmentValues {
     @Entry var invalidateFeedRowHeight: (() -> Void)? = nil
-  /// A translation the reader already asked for in the native feed row. `Post` starts it.
-  @Entry var requestedPostTranslation: PostTranslationRequest?
   /// A player the reader already tapped in the native feed row. `ExternalEmbedView` opens it.
   @Entry var requestedExternalMedia: ExternalMediaRequest?
 }
@@ -34,26 +32,6 @@ final class ExternalMediaRequest {
 
   func consume(url: URL, authorDID: String?) -> Bool {
     guard isPending, self.url == url, self.authorDID == authorDID else { return false }
-    isPending = false
-    return true
-  }
-}
-
-/// One tap on "Translate from" in a native feed row, for the SwiftUI row that replaces it. The row can
-/// show two posts, so the request names the post, and only that post's `Post` view starts it, once.
-@MainActor
-final class PostTranslationRequest {
-  private let post: AppBskyFeedPost
-  private var isPending = true
-
-  init(post: AppBskyFeedPost) {
-    self.post = post
-  }
-
-  /// Whether `post` should start translating now. Answers `true` only the first time, so scrolling
-  /// the row away and back does not undo "Show original".
-  func consume(for post: AppBskyFeedPost) -> Bool {
-    guard isPending, post == self.post else { return false }
     isPending = false
     return true
   }

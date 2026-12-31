@@ -78,6 +78,51 @@
       #expect(layout.languageLineFrame == nil)
     }
 
+    @Test("A translated post stacks the original words, the button and an error without overlap")
+    func translationPartsStack() async throws {
+      let context = try await Self.coordinatorContext(contentSize: .large)
+      defer { context.tearDown() }
+      let cached = try FeedRowTestPosts.cachedPost(text: Self.french, langs: ["fr"], postKey: "stack")
+      let line = try #require(try context.content(of: cached, width: Self.width).languageLine)
+      let typography = try #require(context.coordinator.typography)
+      let colors = NativeFeedRowCoordinator.RowColors(
+        themeManager: context.appState.themeManager, increaseContrast: false)
+      func show(_ phase: FeedPostTranslator.Phase) -> (FeedPostLanguageLineView, NativeFeedRowLanguageLineContent) {
+        let shown = line.showing(phase, original: Self.french, typography: typography, colors: colors)
+        let layout = FeedRowLayoutEngine.languageLineLayout(
+          shown.layoutInput, width: Self.width, typography: typography, scale: 3)
+        let view = FeedPostLanguageLineView(frame: CGRect(x: 0, y: 0, width: Self.width, height: layout.height))
+        view.configure(shown, typography: typography)
+        view.layoutIfNeeded()
+        return (view, shown)
+      }
+
+      let (translated, translatedContent) = show(.translated("Good morning everyone."))
+      let original = try #require(translated.originalLabelForTesting)
+      #expect(original.text == Self.french)
+      #expect(translated.iconViewForTesting.frame.minY > original.frame.maxY)
+      #expect(translated.iconViewForTesting.frame.maxY <= translated.bounds.maxY)
+      #expect(translated.accessibilityLabel == "Show original")
+      #expect(translated.accessibilityValue == Self.french)
+      #expect(translatedContent.layoutInput.translatedText?.string == "Good morning everyone.")
+
+      let (failed, _) = show(.failed("Try again later."))
+      let error = try #require(failed.errorLabelForTesting)
+      #expect(error.frame.minY > failed.iconViewForTesting.frame.maxY)
+      #expect(error.frame.maxY < failed.bounds.maxY)
+      #expect(failed.isUserInteractionEnabled)
+
+      let (running, runningContent) = show(.translating)
+      #expect(!running.isUserInteractionEnabled)
+      #expect(!running.iconViewForTesting.isHidden)
+
+      // The same view shows a plain line again, as a reused cell does.
+      translated.configure(runningContent, typography: typography)
+      #expect(original.isHidden)
+      failed.configure(runningContent, typography: typography)
+      #expect(error.isHidden)
+    }
+
     // MARK: - Against the SwiftUI row
 
     private struct ParityCase: CustomTestStringConvertible, Sendable {

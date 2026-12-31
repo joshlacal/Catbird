@@ -25,12 +25,13 @@ struct NativeFeedRowCoordinatorTests {
       traits.displayScale = 3
     }
 
-    init() async throws {
+      init(translate: FeedPostTranslator.Translate? = nil) async throws {
       let client = await ATProtoClient(baseURL: try #require(URL(string: "https://native-row-coordinator.invalid")))
       appState = AppState(userDID: "did:plc:nativerowcoordinator", client: client, regulatoryChecker: NoAgePrompt())
       sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
       coordinator = NativeFeedRowCoordinator(
-          navigationPath: .constant(CatbirdNavigationPath()), appState: appState, sceneContext: sceneContext)
+          navigationPath: .constant(CatbirdNavigationPath()), appState: appState, sceneContext: sceneContext,
+          translator: FeedPostTranslator(translateOverride: translate))
     }
 
     /// Begins and applies a snapshot of `posts`, as the controller does for an update it applies.
@@ -685,49 +686,75 @@ struct NativeFeedRowCoordinatorTests {
     #expect(galleryPrefetches.contains { $0.url?.absoluteString == "https://cdn.example.test/gallery-thumb-3.jpg" })
     }
 
-    @Test("Translate from hosts only the tapped post, once, and lets go when it leaves the feed")
-    func translateRequestHostsOnePost() async throws {
-      let fixture = try await Fixture()
+    @Test("Translate from shows the translation in the same row, and Show original goes back")
+    func translatesInPlace() async throws {
+      let fixture = try await Fixture(translate: { text, _, _ in "Hello. \(text.count)" })
       defer { fixture.tearDown() }
       let french = "Bonjour tout le monde, je suis très content de vous retrouver ce matin."
       let first = try FeedRowTestPosts.cachedPost(text: french, langs: ["fr"], postKey: "fr-1")
       let second = try FeedRowTestPosts.cachedPost(text: french + " Encore.", langs: ["fr"], postKey: "fr-2")
       fixture.show([first, second])
-      var requests = 0
-      fixture.coordinator.onNeedsReconfigure = { requests += 1 }
+      let coordinator = fixture.coordinator
+      let row = try #require(coordinator.nativeRow(forPostID: first.id))
+      let untouched = try #require(coordinator.content(for: row, width: 402))
+      #expect(untouched.languageLine?.isButton == true)
+      #expect(untouched.languageLine?.attributedText.string.contains("French") == true)
 
-      let row = try #require(fixture.coordinator.nativeRow(forPostID: first.id))
-      let content = try #require(fixture.coordinator.content(for: row, width: 402))
-      #expect(content.languageLine?.offersTranslation == true)
-      #expect(content.languageLine?.attributedText.string.contains("French") == true)
-      #expect(content.layout.languageLineFrame != nil)
-      #expect(fixture.coordinator.isCachedNativeRow(forPostID: first.id))
-
-      let translate = try #require(fixture.coordinator.actions(for: row).translateForRow)
+      let translate = try #require(coordinator.actions(for: row).translateForRow)
       translate(first.id, false)
+      try await waitUntil {
+        coordinator.content(for: row, width: 402)?.languageLine?.translatedText != nil
+      }
+      #expect(coordinator.takeReconfigureRequest(postID: first.id))
+      #expect(!coordinator.takeReconfigureRequest(postID: second.id))
+      #expect(coordinator.nativeRow(forPostID: first.id) != nil, "the row must stay in UIKit")
+
+      let translated = try #require(coordinator.content(for: row, width: 402))
+      #expect(translated.text.string == "Hello. \(french.count)")
+      #expect(translated.languageLine?.originalText?.string == french)
+      #expect(translated.languageLine?.accessibilityLabel == "Show original")
+      #expect(
+        (translated.layout.languageLineFrame?.height ?? 0) > (untouched.layout.languageLineFrame?.height ?? 0))
+      let other = try #require(coordinator.nativeRow(forPostID: second.id))
+      #expect(coordinator.content(for: other, width: 402)?.languageLine?.translatedText == nil)
+
+      // Another snapshot that holds the post keeps its translation.
+      fixture.show([first, second])
+      #expect(coordinator.content(for: row, width: 402)?.languageLine?.translatedText != nil)
+
       translate(first.id, false)
-      #expect(requests == 1)
-      #expect(fixture.coordinator.takeReconfigureRequest(postID: first.id))
-      #expect(fixture.coordinator.nativeRow(forPostID: first.id) == nil)
-      #expect(!fixture.coordinator.isCachedNativeRow(forPostID: first.id))
-      #expect(fixture.coordinator.nativeRow(forPostID: second.id) != nil)
-      #expect(fixture.coordinator.translationRequest(forPostID: second.id) == nil)
+      let original = try #require(coordinator.content(for: row, width: 402))
+      #expect(original.text.string == untouched.text.string)
+      #expect(original.layout.height == untouched.layout.height)
+    }
 
-      let request = try #require(fixture.coordinator.translationRequest(forPostID: first.id))
-      let firstPost = try #require(try first.feedViewPost.post.record.decoded(AppBskyFeedPost.self))
-      let secondPost = try #require(try second.feedViewPost.post.record.decoded(AppBskyFeedPost.self))
-      #expect(!request.consume(for: secondPost))
-      #expect(request.consume(for: firstPost))
-      #expect(!request.consume(for: firstPost), "scrolling away and back must not translate again")
+    @Test("A translation that fails says why under the button, and leaving the feed forgets it")
+    func translationFailure() async throws {
+      let fixture = try await Fixture(translate: { _, _, _ in throw URLError(.unknown) })
+      defer { fixture.tearDown() }
+      let post = try FeedRowTestPosts.cachedPost(
+        text: "Bonjour tout le monde, je suis très content de vous retrouver ce matin.", langs: ["fr"],
+        postKey: "fr-failed")
+      fixture.show([post])
+      let coordinator = fixture.coordinator
+      let row = try #require(coordinator.nativeRow(forPostID: post.id))
+      let before = try #require(coordinator.content(for: row, width: 402))
+      try #require(coordinator.actions(for: row).translateForRow)(post.id, false)
+      try await waitUntil { coordinator.content(for: row, width: 402)?.languageLine?.errorText != nil }
+      let failed = try #require(coordinator.content(for: row, width: 402))
+      #expect(failed.text.string == before.text.string)
+      #expect(failed.languageLine?.isButton == true, "another tap tries again")
+      #expect((failed.layout.languageLineFrame?.height ?? 0) > (before.layout.languageLineFrame?.height ?? 0))
 
-      // Still hosted after another snapshot that holds the post, so the translation stays on screen.
-      fixture.show([first, second])
-      #expect(fixture.coordinator.nativeRow(forPostID: first.id) == nil)
-      fixture.show([second])
-      #expect(fixture.coordinator.translationRequest(forPostID: first.id) == nil)
-      fixture.show([first, second])
-      #expect(fixture.coordinator.nativeRow(forPostID: first.id) != nil)
-  }
+      fixture.show([])
+      fixture.show([post])
+      #expect(coordinator.content(for: row, width: 402)?.languageLine?.errorText == nil)
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async throws {
+      for _ in 0..<200 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+      #expect(condition())
+    }
 
   @Test("Pronouns, reposted replies, and quoted web link cards resolve natively with sized image prefetches")
   func expandedNativeCoverageAndImagePrefetch() async throws {

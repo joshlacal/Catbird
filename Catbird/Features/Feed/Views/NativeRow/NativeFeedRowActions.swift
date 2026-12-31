@@ -296,14 +296,28 @@ struct NativeFeedRowReplyIndicatorContent: @unchecked Sendable {
   let attributedText: NSAttributedString
   }
 
-  /// The line under a post written in a language the reader may not read: the language's name, or a
-  /// "Translate from" button.
+  /// What stands under a post written in a language the reader may not read: the language's name, or
+  /// a "Translate from" button and, once it was tapped, the translation's progress.
   struct NativeFeedRowLanguageLineContent: @unchecked Sendable {
     let attributedText: NSAttributedString
     /// Whether the line is the "Translate from" button rather than the plain language name.
     let offersTranslation: Bool
+    /// The base code of the language to translate from.
+    let sourceLanguageCode: String?
+    let globeColor: UIColor
+    /// The translation the post shows in place of its own text.
+    private(set) var translatedText: NSAttributedString?
+    /// The post's own words, above the line while the translation shows.
+    private(set) var originalText: NSAttributedString?
+    /// Why the translation failed, in a box below the line, and the box's colour.
+    private(set) var errorText: NSAttributedString?
+    private(set) var errorFill: UIColor?
+    private(set) var isTranslating = false
 
-    init(text: String, offersTranslation: Bool, typography: FeedRowTypography, color: UIColor) {
+    init(
+      text: String, offersTranslation: Bool, typography: FeedRowTypography, color: UIColor,
+      sourceLanguageCode: String? = nil
+    ) {
       let font = offersTranslation ? typography.translateLabel : typography.languageLabel
       let style =
         offersTranslation ? typography.translateLabelParagraphStyle : typography.languageLabelParagraphStyle
@@ -312,10 +326,75 @@ struct NativeFeedRowReplyIndicatorContent: @unchecked Sendable {
       attributed.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: attributed.length))
       self.attributedText = attributed
       self.offersTranslation = offersTranslation
+      self.sourceLanguageCode = sourceLanguageCode
+      self.globeColor = color
     }
 
+    private init(translating source: Self, status: NSAttributedString, globeColor: UIColor) {
+      attributedText = status
+      offersTranslation = false
+      sourceLanguageCode = source.sourceLanguageCode
+      self.globeColor = globeColor
+    }
+
+    var showsGlobe: Bool { offersTranslation || isTranslating || translatedText != nil }
+    var isButton: Bool { offersTranslation || translatedText != nil }
+
+    var accessibilityLabel: String {
+      translatedText == nil ? attributedText.string : String(localized: "Show original")
+    }
+
+    var accessibilityValue: String? { errorText?.string ?? originalText?.string }
+
     var layoutInput: FeedRowLayoutInput.LanguageLineInput {
-      FeedRowLayoutInput.LanguageLineInput(text: attributedText, showsTranslateIcon: offersTranslation)
+      FeedRowLayoutInput.LanguageLineInput(
+        text: attributedText, showsTranslateIcon: showsGlobe, translatedText: translatedText,
+        originalText: originalText, errorText: errorText)
+    }
+
+    /// This line for a translation of `original` that has come as far as `phase`.
+    func showing(
+      _ phase: FeedPostTranslator.Phase, original: String, typography: FeedRowTypography,
+      colors: NativeFeedRowCoordinator.RowColors
+    ) -> Self {
+      func text(_ string: String, _ font: UIFont, _ color: UIColor, _ style: NSParagraphStyle) -> NSAttributedString {
+        NSAttributedString(
+          string: string,
+          attributes: [
+            .font: font, .kern: typography.kerning, .foregroundColor: color, .paragraphStyle: style,
+          ])
+      }
+      let lineStyle = typography.translateLabelParagraphStyle
+      switch phase {
+      case .waiting:
+        return self
+      case .translating:
+        var line = Self(
+          translating: self,
+          status: text(String(localized: "Translating…"), typography.translateLabel, colors.metadata, lineStyle),
+          globeColor: colors.accentLink)
+        line.isTranslating = true
+        return line
+      case .translated(let translation):
+        let name = Post.languageName(
+          for: Locale.Language(identifier: sourceLanguageCode ?? ""), locale: .current)
+        let status = NSMutableAttributedString(
+          attributedString: text(
+            String(localized: "Translated from \(name)") + " · ", typography.translateLabel, colors.metadata, lineStyle))
+        status.append(
+          text(String(localized: "Show original"), typography.translateLabel, colors.accentLink, lineStyle))
+        var line = Self(translating: self, status: status, globeColor: colors.metadata)
+        line.translatedText = text(translation, typography.body, colors.text, typography.bodyParagraphStyle)
+        line.originalText = text(
+          original, typography.languageLabel, colors.metadata, typography.languageLabelParagraphStyle)
+        return line
+      case .failed(let message):
+        var line = self
+        line.errorText = text(
+          message, typography.caption, colors.danger, typography.languageLabelParagraphStyle)
+        line.errorFill = colors.danger.withAlphaComponent(0.1)
+        return line
+      }
     }
 }
 

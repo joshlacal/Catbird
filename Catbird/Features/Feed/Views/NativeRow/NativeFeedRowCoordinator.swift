@@ -381,14 +381,12 @@ final class NativeFeedRowCoordinator {
   private var decisions: [String: (signature: FeedPostContentSignature, decision: Decision)] = [:]
     /// Something the reader asked for in a native row that only the SwiftUI row does.
     private enum HostedRequest {
-      case translation(PostTranslationRequest)
       case externalMedia(ExternalMediaRequest)
       /// A GIF that could not be played, for the SwiftUI card to say so and offer another try.
       case failedGif
 
       var reason: NativeFeedRowSupport.Reason {
         switch self {
-        case .translation: .translationRequested
         case .externalMedia, .failedGif: .externalMediaRequested
         }
       }
@@ -396,6 +394,8 @@ final class NativeFeedRowCoordinator {
     /// What the reader asked for, by feed item. These items stay hosted, whatever their decision, until
     /// they leave the feed.
     private var hostedRequests: [String: HostedRequest] = [:]
+    /// The translations rows show in place of their posts' own words.
+    private let translator: FeedPostTranslator
   private enum DequeuedCellKind: Equatable {
     case hosted
     case native(NativeFeedCellArchetype)
@@ -494,7 +494,7 @@ final class NativeFeedRowCoordinator {
     self?.cellWidthChanged(postID: postID, to: width)
   }
     private lazy var sharedTranslateForRow: (String, Bool) -> Void = { [weak self] postID, isParent in
-      self?.requestTranslation(postID: postID, isParent: isParent)
+      self?.toggleTranslation(postID: postID, isParent: isParent)
     }
     private lazy var sharedPlayExternalForRow: (String, Bool) -> Void = { [weak self] postID, isParent in
       self?.requestExternalMedia(postID: postID, isParent: isParent)
@@ -520,19 +520,23 @@ final class NativeFeedRowCoordinator {
       navigationPath: Binding<CatbirdNavigationPath>,
       appState: AppState,
       sceneContext: SceneNavigationContext,
+      translator: FeedPostTranslator = FeedPostTranslator(),
       prepareBatch: @escaping NativeFeedRowPreparer.Runner = { await NativeFeedRowPreparation.run($0) }
     ) {
     self.navigationPath = navigationPath
     self.appState = appState
     self.sceneContext = sceneContext
     layoutStore = FeedRowLayoutStore()
+    self.translator = translator
     preparer = NativeFeedRowPreparer(run: prepareBatch)
     preparationSource.coordinator = self
     preparer.delegate = preparationSource
+    translator.onChange = { [weak self] postID in self?.requestReconfigure(postID: postID) }
   }
 
   isolated deinit {
     shadowObserverTask?.cancel()
+    translator.removeAll()
     postModels.values.forEach { $0.cancel() }
     if let policyObserver { NotificationCenter.default.removeObserver(policyObserver) }
   }
@@ -553,6 +557,7 @@ final class NativeFeedRowCoordinator {
       decisionCounter.reset()
       decisions.removeAll()
         hostedRequests.removeAll()
+        translator.removeAll()
       rowTimes.removeAll()
       quoteRowTimes.removeAll()
       parentRowTimes.removeAll()
@@ -618,6 +623,7 @@ final class NativeFeedRowCoordinator {
   func didApplySnapshot() {
     decisions = decisions.filter { posts[$0.key] != nil }
       hostedRequests = hostedRequests.filter { posts[$0.key] != nil }
+      translator.keep { posts[$0] != nil }
     dequeuedCellKind = dequeuedCellKind.filter { posts[$0.key] != nil }
     pendingReconfigure = pendingReconfigure.filter { posts[$0] != nil }
     requestedCellWidths = requestedCellWidths.filter { posts[$0.key.postID] != nil }
@@ -713,13 +719,28 @@ final class NativeFeedRowCoordinator {
 
     // MARK: - Requests for the SwiftUI Row
 
-    /// "Translate from" was tapped under the item's post, or under the parent post its row shows.
-    /// Hands the item to the SwiftUI row, which starts the translation as it appears.
-    func requestTranslation(postID: String, isParent: Bool) {
-      guard let post = nativePost(postID: postID, isParent: isParent),
-        let feedPost = post.record.decoded(AppBskyFeedPost.self)
+    /// "Translate from" or "Show original" was tapped under the item's post, or under the parent post
+    /// its row shows. The row then shows the translation or the original in place.
+    func toggleTranslation(postID: String, isParent: Bool) {
+      guard let row = nativeRow(forPostID: postID),
+        let text = isParent ? row.parentPost?.text : row.text,
+        let line = isParent ? row.parentPost?.languageLine : row.languageLine,
+        let language = line.sourceLanguageCode
       else { return }
-      host(.translation(PostTranslationRequest(post: feedPost)), postID: postID)
+      PlatformHaptics.light()
+      translator.toggle(
+        FeedPostTranslator.Key(postID: postID, isParent: isParent), text: text.string,
+        sourceLanguageCode: language, target: Locale.current.language)
+    }
+
+    /// The line under a post, with the post's translation if the reader asked for one.
+    private func languageLine(
+      _ line: NativeFeedRowLanguageLineContent?, text: NSAttributedString, postID: String, isParent: Bool,
+      settings: Settings
+    ) -> NativeFeedRowLanguageLineContent? {
+      let key = FeedPostTranslator.Key(postID: postID, isParent: isParent)
+      guard let line, let phase = translator.phase(for: key, text: text.string) else { return line }
+      return line.showing(phase, original: text.string, typography: settings.typography, colors: settings.colors)
     }
 
     /// A media link's card was tapped under the item's post, or under the parent post its row shows.
@@ -731,12 +752,6 @@ final class NativeFeedRowCoordinator {
       else { return }
       host(
         .externalMedia(ExternalMediaRequest(url: url, authorDID: post.author.did.didString())), postID: postID)
-    }
-
-    /// The translation the item's SwiftUI row starts when it appears, if one was asked for.
-    func translationRequest(forPostID postID: String) -> PostTranslationRequest? {
-      guard case .translation(let request) = hostedRequests[postID] else { return nil }
-      return request
     }
 
     /// The link whose player the item's SwiftUI row opens when it appears, if one was tapped.
@@ -752,6 +767,10 @@ final class NativeFeedRowCoordinator {
 
     private func host(_ request: HostedRequest, postID: String) {
       hostedRequests[postID] = request
+      requestReconfigure(postID: postID)
+    }
+
+    private func requestReconfigure(postID: String) {
       if pendingReconfigure.insert(postID).inserted { onNeedsReconfigure?() }
     }
 
@@ -835,10 +854,16 @@ final class NativeFeedRowCoordinator {
     let parentQuoteTime = row.parentPost?.embed?.quoteIndexedAt.map {
       currentParentQuoteTime(for: row.postID, indexedAt: $0)
     }
+      let languageLine = languageLine(
+        row.languageLine, text: row.text, postID: row.postID, isParent: false, settings: settings)
+      let parentLanguageLine = row.parentPost.flatMap {
+        self.languageLine($0.languageLine, text: $0.text, postID: row.postID, isParent: true, settings: settings)
+      }
     let layout = layoutStore.layout(
       for: Self.layoutInput(
         for: row, width: width, timeText: time.text, quoteTimeText: quoteTime?.text,
-        parentTimeText: parentTime?.text, parentQuoteTimeText: parentQuoteTime?.text, settings: settings))
+          parentTimeText: parentTime?.text, parentQuoteTimeText: parentQuoteTime?.text,
+          languageLine: languageLine, parentLanguageLine: parentLanguageLine, settings: settings))
     preparer.markConfigured(postID: row.postID, signature: row.signature, width: width)
     let mainBar = resolvedActionBarState(
       for: row.postBox, postURIString: row.postURIString, canCopyLink: row.canCopyLink, settings: settings)
@@ -858,7 +883,7 @@ final class NativeFeedRowCoordinator {
       parentContent = NativeFeedRowContent.ParentPostContent(
         postBox: parent.postBox,
         hasAppliedShadow: parentBar.hasShadow,
-        text: parent.text,
+          text: parentLanguageLine?.translatedText ?? parent.text,
         displayName: parent.displayName,
         handle: parent.handle,
         timeText: pTime.text,
@@ -867,7 +892,7 @@ final class NativeFeedRowCoordinator {
         isAutomated: parent.isAutomated,
         pronouns: parent.pronouns,
         replyIndicator: parent.replyIndicator,
-          languageLine: parent.languageLine,
+          languageLine: parentLanguageLine,
         actionBarState: parentBar.state,
         actionBarCounts: parent.counts,
         avatarURL: parent.avatarURL,
@@ -887,13 +912,13 @@ final class NativeFeedRowCoordinator {
 
     return NativeFeedRowContent(
       postBox: row.postBox, postID: row.postID, hasAppliedShadow: mainBar.hasShadow,
-      layout: layout, text: row.text, displayName: row.displayName, handle: row.handle,
+        layout: layout, text: languageLine?.translatedText ?? row.text, displayName: row.displayName, handle: row.handle,
       timeText: time.text, timeAccessibilityLabel: time.accessibilityLabel,
       verification: row.verification, isAutomated: row.isAutomated,
       actionBarState: mainBar.state,
       metadataColor: settings.colors.metadata, actionBarCounts: row.counts, avatarURL: row.avatarURL,
       repost: row.repost, pronouns: row.pronouns, replyIndicator: row.replyIndicator,
-        languageLine: row.languageLine,
+        languageLine: languageLine,
       embed: embedContent, cardColors: settings.colors.cardColors,
       largerAltTextBadges: settings.largerAltTextBadges, autoplayVideos: settings.autoplayVideos,
       isSmartFilterPending: row.signature.isSmartFilterPending,
@@ -1043,8 +1068,11 @@ final class NativeFeedRowCoordinator {
 
   nonisolated static func layoutInput(
     for row: Row, width: CGFloat, timeText: String, quoteTimeText: String? = nil,
-    parentTimeText: String? = nil, parentQuoteTimeText: String? = nil, settings: Settings
+      parentTimeText: String? = nil, parentQuoteTimeText: String? = nil,
+      languageLine: NativeFeedRowLanguageLineContent? = nil,
+      parentLanguageLine: NativeFeedRowLanguageLineContent? = nil, settings: Settings
   ) -> FeedRowLayoutInput {
+      let languageLineInput = (languageLine ?? row.languageLine)?.layoutInput
     let carouselHeight = settings.maxContentWidth != nil
       ? FeedPostGalleryCarouselView.regularCarouselHeight
       : FeedPostGalleryCarouselView.compactCarouselHeight
@@ -1054,6 +1082,7 @@ final class NativeFeedRowCoordinator {
           linkedGifMaximumHeight: settings.linkedGifMaximumHeight)
     }
     let parentInput = row.parentPost.map { parent -> FeedRowLayoutInput.ParentPostInput in
+        let parentLineInput = (parentLanguageLine ?? parent.languageLine)?.layoutInput
       let pTime = parentTimeText ?? shortTimeAgoString(from: parent.createdAt)
       let pEmbed = parent.embed.map {
           Self.embedLayoutInput(
@@ -1068,17 +1097,17 @@ final class NativeFeedRowCoordinator {
         isAutomated: parent.isAutomated,
         pronounSize: parent.pronounSize,
         hasReplyIndicator: parent.replyIndicator != nil,
-          languageLine: parent.languageLine?.layoutInput,
-        text: parent.text,
+          languageLine: parentLineInput,
+          text: parentLineInput?.translatedText ?? parent.text,
         embed: pEmbed)
     }
     return FeedRowLayoutInput(
       postID: row.postID, width: width, typography: settings.typography, displayName: row.displayName,
       handle: row.handle, timeText: timeText, verificationSymbol: row.verification?.symbolName,
-      isAutomated: row.isAutomated, text: row.text,
+        isAutomated: row.isAutomated, text: languageLineInput?.translatedText ?? row.text,
       contentSignature: row.signature, maxContentWidth: settings.maxContentWidth,
       displayScale: settings.displayScale, pronounSize: row.pronounSize,
-        hasReplyIndicator: row.replyIndicator != nil, languageLine: row.languageLine?.layoutInput,
+        hasReplyIndicator: row.replyIndicator != nil, languageLine: languageLineInput,
         hasRepostBanner: row.repost != nil,
         embed: embedInput, parentPost: parentInput, hasKnownLikers: row.postBox.knownLikers != nil)
   }
@@ -1738,7 +1767,7 @@ final class NativeFeedRowCoordinator {
 
   private func presentationRootView() -> AnyView {
     AnyView(
-      NativeRowPresentationHost(model: presentationModel)
+        NativeRowPresentationHost(model: presentationModel, translator: translator)
         .trackingModerationPolicy(of: appState)
         .applyAppStateEnvironment(appState)
         .environment(sceneContext)
@@ -2015,7 +2044,7 @@ final class NativeFeedRowCoordinator {
         let name = Post.languageName(for: Locale.Language(identifier: code), locale: .current)
         return NativeFeedRowLanguageLineContent(
           text: String(localized: "Translate from \(name)"), offersTranslation: true,
-          typography: typography, color: settings.colors.accentLink)
+          typography: typography, color: settings.colors.accentLink, sourceLanguageCode: code)
       }
     }
 
@@ -2849,6 +2878,8 @@ extension NativeFeedRowCoordinator {
     let key: Key
     let text: UIColor
     let metadata: UIColor
+      /// What says that something failed.
+      let danger: UIColor
     /// `applyingPostBodyLinkAccent` colours links `AccentTextColor` for the colour styles.
     let accentLink: UIColor
     /// SwiftUI's `Text` draws a link run with no colour of its own in the tint, the app's accent
@@ -2897,6 +2928,8 @@ extension NativeFeedRowCoordinator {
       let darkTheme = CatbirdThemeColors(
         colorScheme: .dark, darkThemeMode: themeManager.darkThemeMode,
         accentOption: themeManager.currentAccentColor, isHighContrast: increaseContrast)
+        danger = Self.adaptive(
+          light: UIColor(lightTheme.semantic(.danger)), dark: UIColor(darkTheme.semantic(.danger)))
         let cardSurface = Self.adaptive(
           light: UIColor(lightTheme.surface(.card)), dark: UIColor(darkTheme.surface(.card)))
 

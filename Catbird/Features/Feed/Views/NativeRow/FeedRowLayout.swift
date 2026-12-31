@@ -131,6 +131,17 @@ struct FeedRowLayoutInput: @unchecked Sendable {
     struct LanguageLineInput: @unchecked Sendable {
       let text: NSAttributedString
       let showsTranslateIcon: Bool
+      /// The translation that takes the place of the post's text, which decides that text's height.
+      var translatedText: NSAttributedString?
+      /// The post's own words, above the line while the translation shows.
+      var originalText: NSAttributedString?
+      /// Why the translation failed, in a box below the line.
+      var errorText: NSAttributedString?
+
+      /// Everything that sizes the line and the text above it, for `FeedRowLayoutStore.Key`.
+      var layoutKey: [String?] {
+        [text.string, translatedText?.string, originalText?.string, errorText?.string]
+      }
     }
 
   /// Optional parent post layout input for native 2-post reply context rows (`item.reply != nil`).
@@ -685,9 +696,10 @@ enum FeedRowLayoutEngine {
       if let languageLine, text.length > 0 {
         let frame = CGRect(
           x: textFrame.minX,
-          y: textFrame.maxY + m.languageLineTop + (languageLine.showsTranslateIcon ? m.translateLineExtraTop : 0),
+          y: textFrame.maxY + m.languageLineTop
+            + (languageLine.showsTranslateIcon && languageLine.originalText == nil ? m.translateLineExtraTop : 0),
           width: textWidth,
-          height: languageLineHeight(languageLine, width: textWidth, typography: t, scale: scale))
+          height: languageLineLayout(languageLine, width: textWidth, typography: t, scale: scale).height)
         languageLineFrame = frame
         belowTextY = frame.maxY + m.languageLineBottom
       } else {
@@ -736,18 +748,56 @@ enum FeedRowLayoutEngine {
       actionBarFrame: actionBarFrame), sectionBottom)
     }
 
+    /// The frames of a language line's parts, in the line's own coordinates.
+    struct LanguageLineLayout {
+      let originalFrame: CGRect?
+      let lineFrame: CGRect
+      let errorFrame: CGRect?
+      let height: CGFloat
+    }
+
     /// The line wraps, as `Text` does in the SwiftUI row, so a large text size grows the row instead
     /// of cutting the language's name.
-    private static func languageLineHeight(
+    static func languageLineLayout(
       _ line: FeedRowLayoutInput.LanguageLineInput, width: CGFloat, typography: FeedRowTypography, scale: CGFloat
-    ) -> CGFloat {
-      guard line.showsTranslateIcon else {
-        return pixelCeil(textHeight(line.text, width: width), scale: scale)
+    ) -> LanguageLineLayout {
+      let m = FeedRowMetrics.self
+      var y: CGFloat = 0
+      var originalFrame: CGRect?
+      if let original = line.originalText {
+        let frame = CGRect(
+          x: 0, y: 0, width: width, height: pixelCeil(textHeight(original, width: width), scale: scale))
+        originalFrame = frame
+        y = frame.maxY + m.translationSpacing + (line.showsTranslateIcon ? m.translateLineExtraTop : 0)
       }
-      let icon = typography.translateIconSize
-      let labelWidth = max(0, width - icon.width - FeedRowMetrics.translateIconSpacing)
-      return pixelCeil(max(icon.height, textHeight(line.text, width: labelWidth)), scale: scale)
-  }
+
+      let lineHeight: CGFloat
+      if line.showsTranslateIcon {
+        let icon = typography.translateIconSize
+        let labelWidth = max(0, width - icon.width - m.translateIconSpacing)
+        lineHeight = max(icon.height, textHeight(line.text, width: labelWidth))
+      } else {
+        lineHeight = textHeight(line.text, width: width)
+      }
+      let lineFrame = CGRect(x: 0, y: y, width: width, height: pixelCeil(lineHeight, scale: scale))
+      y = lineFrame.maxY
+
+      var errorFrame: CGRect?
+      if let error = line.errorText {
+        let padding = m.translationErrorPadding
+        let textWidth = max(0, width - padding * 2)
+        let size = error.boundingRect(
+          with: CGSize(width: textWidth, height: .greatestFiniteMagnitude),
+          options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).size
+        let frame = CGRect(
+          x: 0, y: y + m.translationSpacing, width: min(width, pixelCeil(size.width, scale: scale) + padding * 2),
+          height: pixelCeil(textHeight(error, width: textWidth), scale: scale) + padding * 2)
+        errorFrame = frame
+        y = frame.maxY
+      }
+      return LanguageLineLayout(
+        originalFrame: originalFrame, lineFrame: lineFrame, errorFrame: errorFrame, height: y)
+    }
 
   // MARK: - Embed Layouts
 

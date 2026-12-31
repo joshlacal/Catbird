@@ -252,9 +252,11 @@ final class NativeRowPresentationModel {
 struct NativeRowPresentationHost: View {
   @Environment(AppState.self) private var appState
   @Bindable var model: NativeRowPresentationModel
+    let translator: FeedPostTranslator
 
   var body: some View {
     ZStack {
+        FeedPostTranslationHost(translator: translator)
       if let active = model.active {
         Color.clear
           .modifier(PostPresentationsModifier(

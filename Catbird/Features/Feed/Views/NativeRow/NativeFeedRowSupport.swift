@@ -27,7 +27,7 @@ enum NativeFeedRowSupport: Equatable {
   /// The first unsupported feature found, in the order `classify` checks them.
   enum Reason: String, Equatable, CaseIterable, Sendable {
     case disabled, decodeFailed, recordNotPost, embed, replyContext, reason, threadSlice, rowFilter,
-        moderation, avatarConcealment, translationRequested, externalMediaRequested, readingTime,
+        moderation, avatarConcealment, externalMediaRequested, readingTime,
         topic, pronouns, automated, pinned, customFacet, liveStatus, blockedAuthor
   }
 
@@ -186,8 +186,8 @@ extension NativeFeedRowSupport {
   /// - blocked-content card: `PostView.detectPostError`; live ring: `AuthorAvatarColumn`
   /// - reading time: `PostContentLayout.postHeader`
     ///
-    /// The language name and the "Translate from" button are native. A translation is not: a tap on
-    /// the button hosts that one post (`NativeFeedRowCoordinator.requestTranslation`).
+    /// The language name and the "Translate from" button are native, and so is the translation
+    /// (`FeedPostTranslator`).
   @MainActor
   static func classify(
     _ cached: CachedFeedViewPost, moderation: PostModerationPresentation, settings: Settings,

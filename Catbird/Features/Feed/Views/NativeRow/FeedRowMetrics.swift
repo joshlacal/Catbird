@@ -45,6 +45,11 @@ enum FeedRowMetrics {
     static let languageLineBottom: CGFloat = 3 + 3
     /// Between the globe and "Translate from" (`HStack(spacing: Space.xs)`).
     static let translateIconSpacing: CGFloat = Space.xs
+    /// Between a translated post's original words, the line and the reason a translation failed
+    /// (`Post`'s VStack spacing).
+    static let translationSpacing: CGFloat = 6
+    /// Around the reason a translation failed.
+    static let translationErrorPadding: CGFloat = Space.sm
   static let actionBarHeight: CGFloat = 45   // FeedActionBar.height
   static let actionBarBottom: CGFloat = 3
   static let dividerHeight: CGFloat = 0.5
