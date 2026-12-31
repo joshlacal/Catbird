@@ -20,9 +20,9 @@ final class FeedPostExternalEmbedView: UIView {
     /// Made for the first playable link a row shows; most rows never need them.
     private var playBadge: FeedPostPlayBadge?
     private var playLine: FeedPostPlayLine?
-    /// Opens the link's player, or asks to load it, for a card whose tap isn't `onOpenLink`'s.
+    /// Opens the link's player, or asks whether to load it, for a card whose tap isn't `onOpenLink`'s.
     var onPlay: (() -> Void)?
-    private var opensInHostedRow = false
+    private var asksToPlay = false
     private var showsPlayIcon = false
   private var task: ImageTask?
   private var requestToken = 0
@@ -159,7 +159,7 @@ final class FeedPostExternalEmbedView: UIView {
     colors: NativeFeedRowCardColors
   ) {
     currentURL = content.url
-      opensInHostedRow = content.opensInHostedRow
+      asksToPlay = content.asksToPlay
     currentLayout = layout
     currentColors = colors
     titleLinePlacement = typography.nameLine
@@ -388,7 +388,7 @@ final class FeedPostExternalEmbedView: UIView {
     }
 
     private func activate() -> Bool {
-      if opensInHostedRow, let onPlay {
+      if asksToPlay, let onPlay {
         onPlay()
         return true
       }

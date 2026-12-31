@@ -4,15 +4,21 @@
 
   // MARK: - Feed Post Parent Section View
 
-  /// Pure UIKit parent post section stacked above the main post in a native 2-post reply context row
-  /// (`EnhancedFeedPost.FeedStandardThread` -> `FeedParentPostRow`).
+  /// A post stacked above the main post of a feed row: the parent of a reply, or a post further up a
+  /// thread (`EnhancedFeedPost`'s `FeedStandardThread`, `FeedExpandedThread` and `FeedCollapsedThread`).
   ///
   /// Framed to `FeedRowPostSectionLayout.postContainerFrame` so its accessibility container carries
   /// `post.<parent.uri>` at the exact bounds of the hosted SwiftUI `PostView`, and delegates all
   /// post subview management, layout, embeds, shadow updates, hit-testing, and reuse to
   /// `NativePostSectionController`.
   final class FeedPostParentSectionView: UIView {
-    private let sectionController = NativePostSectionController(isParent: true)
+    private let sectionController = NativePostSectionController(section: .parent)
+
+    /// Which post of the row this is.
+    var section: FeedRowSection {
+      get { sectionController.section }
+      set { sectionController.section = newValue }
+    }
 
     var post: AppBskyFeedDefs.PostView? { sectionController.post }
     var hasAppliedShadow: Bool { sectionController.hasAppliedShadow }
@@ -23,6 +29,8 @@
       sectionController.applyShadowUpdate(merged: merged, hasShadow: hasShadow)
     }
 
+    // periphery:ignore - verified by the native row tests.
+    var leafIDsForTesting: [FeedRowLeafID] { sectionController.leafIDsForTesting }
     var avatarViewForTesting: FeedPostAvatarView { sectionController.avatarView }
     var headerViewForTesting: FeedPostHeaderLineView { sectionController.headerView }
     var textViewForTesting: FeedPostTextView { sectionController.textView }
