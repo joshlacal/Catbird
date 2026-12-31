@@ -127,15 +127,6 @@ final class RepositoryRecord: @unchecked Sendable {
         self.mediaCount = mediaCount
     }
 
-    /// Human-readable parsing success rate
-    var successRate: String {
-        guard totalRecordCount > 0 else {
-            return String(localized: "N/A", comment: "Not applicable placeholder when total record count is zero.")
-        }
-        let ratio = Double(successfullyParsedCount) / Double(totalRecordCount)
-        return ratio.formatted(.percent.precision(.fractionLength(1)))
-    }
-
     /// Age of parsing as a formatted string
     var parsingAgeDescription: String {
         let formatter = RelativeDateTimeFormatter()
@@ -366,13 +357,6 @@ final class ParsedPost: @unchecked Sendable {
             return String(sanitized.prefix(200)) + "..."
         }
         return sanitized
-    }
-
-    /// Age of post as a formatted string
-    var ageDescription: String {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.dateTimeStyle = .named
-        return formatter.localizedString(for: createdAt, relativeTo: Date())
     }
 
     /// Post type based on reply/quote status
@@ -621,13 +605,6 @@ final class ParsedConnection: @unchecked Sendable {
         self.parseSuccessful = parseSuccessful
         self.parseErrorMessage = parseErrorMessage
         self.parseConfidence = parseConfidence
-    }
-
-    /// Age of connection as a formatted string
-    var ageDescription: String {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.dateTimeStyle = .named
-        return formatter.localizedString(for: createdAt, relativeTo: Date())
     }
 }
 

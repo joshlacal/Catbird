@@ -16,6 +16,10 @@ final class MediaPreviewLoadRegistry {
     attempts[mediaID]?.id == attempt.id
   }
 
+  func hasActiveLoad(for mediaID: UUID) -> Bool {
+    attempts[mediaID] != nil
+  }
+
   @discardableResult
   func finish(_ attempt: MediaPreviewLoadAttempt, for mediaID: UUID) -> Bool {
     guard owns(attempt, for: mediaID) else { return false }

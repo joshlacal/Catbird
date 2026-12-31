@@ -73,6 +73,24 @@ enum CircleConfiguration {
   /// Most key versions a member is re-wrapped to when joining.
   static let maxRewrapVersions = 24
 
+  /// Maximum members accepted per `com.atproto.memberspace.putMembers` or
+  /// `com.atproto.memberspace.removeMembers` request (Petrel lexicon limit).
+  static let maxMembersPerRequest = 100
+
+  /// Splits `elements` into ordered slices of at most `size` elements.
+  static func chunked<Element>(_ elements: [Element], size: Int = maxMembersPerRequest) -> [[Element]] {
+    guard !elements.isEmpty, size > 0 else { return [] }
+    var chunks: [[Element]] = []
+    chunks.reserveCapacity((elements.count + size - 1) / size)
+    var index = 0
+    while index < elements.count {
+      let end = min(index + size, elements.count)
+      chunks.append(Array(elements[index..<end]))
+      index = end
+    }
+    return chunks
+  }
+
   /// Oldest key version (by age) that is still re-wrapped to a new member.
   static let maxRewrapAge: TimeInterval = 365 * 24 * 3600
 
@@ -548,7 +566,9 @@ protocol CircleTransport: Sendable {
   func createSpace(skey: String, circleId: String, name: String, memberDIDs: [DID]) async throws -> CircleSummary
   func deleteSpace(space: SpaceRef) async throws
   func addMember(space: SpaceRef, did: DID) async throws
+  func addMembers(space: SpaceRef, dids: [DID]) async throws
   func removeMember(space: SpaceRef, did: DID) async throws
+  func removeMembers(space: SpaceRef, dids: [DID]) async throws
   func listMembers(space: SpaceRef) async throws -> [CircleMember]
 
   // MARK: Encrypted Circles (spec §4.2, §6)
@@ -612,6 +632,18 @@ protocol CircleTransport: Sendable {
 /// Transports that predate encrypted Circles (test doubles, the E2E harness)
 /// refuse the encrypted surface loudly instead of silently succeeding.
 extension CircleTransport {
+  func addMembers(space: SpaceRef, dids: [DID]) async throws {
+    for did in dids {
+      try await addMember(space: space, did: did)
+    }
+  }
+
+  func removeMembers(space: SpaceRef, dids: [DID]) async throws {
+    for did in dids {
+      try await removeMember(space: space, did: did)
+    }
+  }
+
   func createEncryptedSpace(skey: String, circleId: String, name: String) async throws -> CircleSummary {
     throw CircleError.invalidParameter("Encrypted Circles are not supported by this transport.")
   }

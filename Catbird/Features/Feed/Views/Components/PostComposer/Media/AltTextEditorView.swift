@@ -29,7 +29,7 @@ struct AltTextEditorView: View {
     let imageData: Data?
     private let initialAltText: String
     @State private var editedText: String
-    let maxLength: Int = 1000
+  let maxLength: Int
     let onSave: (String, UUID) -> Void
 
     @State private var remainingChars: Int
@@ -46,14 +46,22 @@ struct AltTextEditorView: View {
         case append
     }
 
-    init(altText: String, image: Image, imageId: UUID, imageData: Data? = nil, onSave: @escaping (String, UUID) -> Void) {
+  init(
+    altText: String,
+    image: Image,
+    imageId: UUID,
+    imageData: Data? = nil,
+    maxLength: Int = PostComposerViewModel.maxAltTextLength,
+    onSave: @escaping (String, UUID) -> Void
+  ) {
         self.image = image
         self.imageId = imageId
         self.imageData = imageData
         self.initialAltText = altText
         self._editedText = State(initialValue: altText)
+    self.maxLength = maxLength
         self.onSave = onSave
-        self._remainingChars = State(initialValue: 1000 - altText.count)
+    self._remainingChars = State(initialValue: max(0, maxLength - altText.count))
     }
 
     private var hasUnsavedChanges: Bool {

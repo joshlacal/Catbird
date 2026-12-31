@@ -19,6 +19,15 @@ struct FeedPostRow: View, Identifiable {
     var id: String {
         viewModel.post.id
     }
+
+  #if os(macOS)
+    static func macOSRowID(
+      postID: String,
+      feedInteractionTarget _: FeedInteractionTarget?
+    ) -> String {
+      postID
+    }
+  #endif
     
     // MARK: - Properties
     
@@ -37,6 +46,11 @@ struct FeedPostRow: View, Identifiable {
     private var effectiveInvalidateHeight: (() -> Void)? {
         onHeightInvalidated ?? inheritedInvalidateFeedRowHeight
     }
+
+  private var smartFilterAuthorName: String {
+    guard let author = (try? viewModel.post.feedViewPost)?.post.author else { return "" }
+    return SmartFilterCollapsedCard.authorName(for: author)
+  }
 
     init(
     viewModel: FeedPostViewModel,
@@ -57,14 +71,16 @@ struct FeedPostRow: View, Identifiable {
     
     var body: some View {
         VStack(spacing: 0) {
-            if viewModel.post.smartFilterCollapseRuleID != nil && !isSmartFilterRevealed {
-        SmartFilterCollapsedNotice {
+      if let ruleID = viewModel.post.smartFilterCollapseRuleID, !isSmartFilterRevealed {
+        SmartFilterCollapsedCard(
+          ruleID: ruleID,
+          authorName: smartFilterAuthorName
+        ) {
           withoutRevealAnimation {
             isSmartFilterRevealed = true
-                    }
+          }
           effectiveInvalidateHeight?()
-                }
-                .padding()
+        }
             } else {
                 EnhancedFeedPost(
                     cachedPost: viewModel.post,
@@ -108,8 +124,8 @@ struct FeedPostRow: View, Identifiable {
             }
         })
         #if os(macOS)
-      // Other feeds need the same ID for visibility, restoration and scroll-to-top.
-      .id(feedInteractionTarget == nil ? viewModel.post.id : "\(feedTypeIdentifier)-\(viewModel.post.id)-feedback")
+      // All macOS feeds use post.id for visibility, restoration, and scroll-to-top.
+      .id(Self.macOSRowID(postID: viewModel.post.id, feedInteractionTarget: feedInteractionTarget))
         #endif
         .onChange(of: viewModel.post.id) { _, _ in
             isSmartFilterRevealed = false
@@ -118,28 +134,99 @@ struct FeedPostRow: View, Identifiable {
 }
 
 /// Stands in for a post that one of the reader's Smart Filters collapsed.
-struct SmartFilterCollapsedNotice: View {
-  let onShow: () -> Void
+struct SmartFilterCollapsedCard: View {
+  let ruleID: String
+  let authorName: String
+  let onReveal: () -> Void
+
+  static func authorName(for author: AppBskyActorDefs.ProfileViewBasic) -> String {
+    if let displayName = author.displayName, !displayName.isEmpty {
+      return displayName
+    }
+    return "@\(author.handle.description)"
+  }
+
+  @Environment(AppState.self) private var appState
   @Environment(\.catbirdTheme) private var theme
+  @State private var showEditRule = false
+
+  private var matchedRule: FeedFilterRule? {
+    SmartFilterRuleStore.shared.compiledRules(for: appState.userDID).rules.first {
+      $0.id.uuidString == ruleID
+    }
+  }
+
+  private var titleText: String {
+    if let rule = matchedRule, !rule.displayText.isEmpty {
+      return String(
+        localized: "Hidden by \(rule.displayText)",
+        comment: "Title on a collapsed post card naming the Smart Filter rule that hid it"
+      )
+    }
+    return String(
+      localized: "Collapsed by Smart Filter",
+      comment: "Fallback title on a collapsed post card when the matching Smart Filter rule is unavailable"
+    )
+  }
 
   var body: some View {
     HStack(spacing: Space.md) {
       Image(systemName: "line.3.horizontal.decrease.circle")
         .foregroundStyle(theme.text(.secondary))
+        .accessibilityHidden(true)
+
       VStack(alignment: .leading, spacing: Space.hairline) {
-        Text("Collapsed by Smart Filter")
+        Text(titleText)
           .appFont(AppTextRole.subheadline.weight(.semibold))
-        Text("This is a private rule on your device.")
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(theme.text(.secondary))
+          .foregroundStyle(theme.text(.primary))
+          .lineLimit(2)
+
+        Text(
+          "Private on-device filter",
+          comment: "Subtitle explaining that Smart Filter rules run privately on the device"
+        )
+        .appFont(AppTextRole.caption)
+        .foregroundStyle(theme.text(.secondary))
       }
-      Spacer(minLength: 0)
-      Button(action: onShow) {
-        Text("Show", comment: "Button to reveal a post collapsed by a Smart Filter rule")
+      .accessibilityElement(children: .combine)
+
+      Spacer(minLength: Space.sm)
+
+      HStack(spacing: Space.sm) {
+        Button {
+          showEditRule = true
+        } label: {
+          Text("Edit Rule", comment: "Button to edit the Smart Filter rule that collapsed a post")
+        }
+        .buttonStyle(.catbird(.quiet, size: .sm))
+
+        Button(action: onReveal) {
+          Text("Show", comment: "Button to reveal a post collapsed by a Smart Filter rule")
+        }
+        .buttonStyle(.catbird(.muted, size: .sm))
       }
-      .buttonStyle(.catbird(.muted, size: .sm))
     }
-    .accessibilityElement(children: .combine)
+    .padding(.horizontal, Space.md)
+    .padding(.vertical, Space.md)
+    .catbirdCard(.embed, radius: .md)
+    .padding(.horizontal, Space.md)
+    .padding(.vertical, Space.sm)
+    .deferredPresentations(when: showEditRule) { anchor in
+      anchor.sheet(isPresented: $showEditRule) {
+        if let rule = matchedRule {
+          SmartFilterEditorSheet(
+            targetActorDID: rule.targetActorDID,
+            actorName: authorName,
+            existingRule: rule,
+            allowsTargetSelection: rule.isHomeWide
+          )
+        } else {
+          NavigationStack {
+            SmartFiltersManagementView()
+          }
+        }
+      }
+    }
   }
 }
 
@@ -172,63 +259,4 @@ private struct FeedRowVisibilityModifier: ViewModifier {
             content
         }
     }
-    
 }
-
-// MARK: - Equatable
-
-
-// MARK: - Preview Support
-
-//#Preview {
-//    @Previewable @Environment(AppState.self) var appState
-//    @State var navigationPath = NavigationPath()
-//
-//    // Create a mock post for preview
-//    let mockPost = CachedFeedViewPost(
-//        id: "preview-post",
-//        feedViewPost: AppBskyFeedDefs.FeedViewPost(
-//            post: AppBskyFeedDefs.PostView(
-//                uri: try! ATProtocolURI(uriString: "at://did:example/app.bsky.feed.post/preview"),
-//                cid: "preview-cid",
-//                author: AppBskyActorDefs.ProfileViewBasic(
-//                    did: try! DID(didString: "did:example:123"),
-//                    handle: Handle(handle: "preview.user"),
-//                    displayName: "Preview User",
-//                    avatar: nil,
-//                    associated: nil,
-//                    viewer: nil,
-//                    labels: [],
-//                    createdAt: nil
-//                ),
-//                record: ATProtocolUnknown(
-//                    lexicon: "app.bsky.feed.post",
-//                    data: Data()
-//                ),
-//                embed: nil,
-//                replyCount: 0,
-//                repostCount: 0,
-//                likeCount: 0,
-//                quoteCount: 0,
-//                indexedAt: ATProtocolDate(date: Date()),
-//                viewer: nil,
-//                labels: [],
-//                threadgate: nil
-//            ),
-//            reply: nil,
-//            reason: nil,
-//            feedContext: nil, reqId: nil
-//        )
-//    )
-//
-//    let mockViewModel = FeedPostViewModel(post: mockPost, appState: appState)
-//
-//    NavigationStack(path: $navigationPath) {
-//        FeedPostRow(
-//            viewModel: mockViewModel,
-//            navigationPath: $navigationPath
-//        )
-//        .padding()
-//    }
-//}
-//

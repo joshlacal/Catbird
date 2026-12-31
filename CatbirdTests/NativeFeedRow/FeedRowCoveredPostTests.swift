@@ -14,7 +14,7 @@
   struct FeedRowCoveredPostTests {
     // MARK: - Smart Filters
 
-    @Test("A post a Smart Filter collapses shows only the notice")
+    @Test("A post a Smart Filter collapses shows only the card")
     func collapsedBySmartFilter() async throws {
       let context = try await PreparedRowContext(consent: .undecided)
       defer { context.tearDown() }
@@ -29,6 +29,10 @@
       #expect(cell.leafIDsForTesting.map(\.slot) == [.post])
       #expect(cell.avatarViewForTesting.isHidden)
       #expect(cell.actionBarForTesting.isHidden)
+
+      post.smartFilterCollapseRuleID = "other"
+      let (other, _) = try RowFixture.cell(showing: post, in: context)
+      #expect(other.leafIDsForTesting.map(\.variant) == ["collapsed-other"], "the card names the rule that hid the post")
     }
 
     // MARK: - Moderation

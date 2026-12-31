@@ -19,11 +19,12 @@
 
     // MARK: - In Place of a Post
 
-    func collapsedNotice(onShow: @escaping () -> Void) -> AnyView {
+    func collapsedCard(
+      ruleID: String, author: AppBskyActorDefs.ProfileViewBasic, onShow: @escaping () -> Void
+    ) -> AnyView {
       wrapped(
-        SmartFilterCollapsedNotice(onShow: onShow)
-          .padding(.horizontal, Space.md)
-          .padding(.vertical, Space.sm))
+        SmartFilterCollapsedCard(
+          ruleID: ruleID, authorName: SmartFilterCollapsedCard.authorName(for: author), onReveal: onShow))
     }
 
     func hiddenPost(_ moderation: PostModerationPresentation, onShow: @escaping () -> Void) -> AnyView {

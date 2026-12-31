@@ -97,12 +97,12 @@ final class NativeFeedRowCoordinator {
       let isPinned: Bool
       /// What stands above the parent post, from the top of the row.
       let earlier: [FeedRowPreparedEarlier]
-      /// Whether one of the reader's Smart Filters collapses the row until they ask to see it.
-      let isCollapsed: Bool
+      /// The Smart Filter that collapses the row until the reader asks to see it; `nil` for most rows.
+      let collapsingRuleID: String?
 
       /// Whether some part of the row is a SwiftUI view, whose height only the main actor can measure.
       var needsMeasuring: Bool {
-        if isCollapsed { return true }
+        if collapsingRuleID != nil { return true }
         var sections: [any PreparedPostSection] = [self]
         if let parentPost { sections.append(parentPost) }
         for item in earlier {
@@ -159,12 +159,12 @@ final class NativeFeedRowCoordinator {
         extras: FeedRowPreparedExtras? = nil,
         isPinned: Bool = false,
         earlier: [FeedRowPreparedEarlier] = [],
-        isCollapsed: Bool = false
+        collapsingRuleID: String? = nil
       ) {
         self.extras = extras
         self.isPinned = isPinned
         self.earlier = earlier
-        self.isCollapsed = isCollapsed
+        self.collapsingRuleID = collapsingRuleID
       self.postID = postID
       self.postBox = postBox
       self.postURIString = postURIString
@@ -915,8 +915,8 @@ final class NativeFeedRowCoordinator {
   func content(for row: Row, width: CGFloat) -> NativeFeedRowContent? {
     guard let settings else { return nil }
       preparer.markConfigured(postID: row.postID, signature: row.signature, width: width)
-      if row.isCollapsed, !revealedCollapsedRows.contains(row.postID) {
-        return collapsedContent(for: row, width: width, settings: settings)
+      if let ruleID = row.collapsingRuleID, !revealedCollapsedRows.contains(row.postID) {
+        return collapsedContent(for: row, ruleID: ruleID, width: width, settings: settings)
       }
 
       var sections: [FeedRowSection: ResolvedSection] = [:]
@@ -1220,15 +1220,17 @@ final class NativeFeedRowCoordinator {
     }
 
     /// The row a Smart Filter collapses, until the reader asks to see the post.
-    private func collapsedContent(for row: Row, width: CGFloat, settings: Settings) -> NativeFeedRowContent {
+    private func collapsedContent(
+      for row: Row, ruleID: String, width: CGFloat, settings: Settings
+    ) -> NativeFeedRowContent {
       let postID = row.postID
-      let view = leafFactory(for: row).collapsedNotice { [weak self] in
+      let view = leafFactory(for: row).collapsedCard(ruleID: ruleID, author: row.postBox.post.author) { [weak self] in
         self?.revealedCollapsedRows.insert(postID)
         self?.requestReconfigure(postID: postID)
       }
       let (leaf, height) = measured(
-        view, as: FeedRowLeafID(postID: postID, section: .main, slot: .post, variant: "collapsed"), row: row,
-        width: width, settings: settings)
+        view, as: FeedRowLeafID(postID: postID, section: .main, slot: .post, variant: "collapsed-\(ruleID)"),
+        row: row, width: width, settings: settings)
       var input = FeedRowLayoutInput(
         postID: postID, width: width, typography: settings.typography, displayName: "", handle: "", timeText: "",
         verificationSymbol: nil, text: NSAttributedString(), contentSignature: row.signature,
@@ -2269,7 +2271,7 @@ final class NativeFeedRowCoordinator {
       avatarURL: mainPrepared.avatarURL, avatarRequest: mainPrepared.avatarRequest,
           repost: prepareRepost(item.reason, settings: settings), embed: mainPrepared.embed,
           parentPost: posts.parent, extras: mainPrepared.extras, isPinned: isPinned, earlier: posts.earlier,
-          isCollapsed: entry.isCollapsedBySmartFilter))
+          collapsingRuleID: entry.collapsingRuleID))
   }
 
     /// The row's own post, the one right above it and what stands above both.

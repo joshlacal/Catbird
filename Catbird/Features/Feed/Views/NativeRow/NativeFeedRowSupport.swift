@@ -123,12 +123,13 @@ extension NativeFeedRowSupport {
       let slice: [FeedRowSlicePost]
       /// How many posts the thread leaves out after its first one; `nil` when it shows all of `slice`.
       let hiddenPostCount: Int?
-      let isCollapsedBySmartFilter: Bool
+      /// The Smart Filter that collapses the entry, if one does.
+      let collapsingRuleID: String?
 
     @MainActor
     init(_ cached: CachedFeedViewPost) {
       itemBox = try? cached.feedViewPostBox
-        isCollapsedBySmartFilter = cached.smartFilterCollapseRuleID != nil
+        collapsingRuleID = cached.smartFilterCollapseRuleID
         let items = cached.displayedSliceItems
         hiddenPostCount = cached.threadDisplayMode == "collapsed" ? cached.threadHiddenCount ?? 0 : nil
         slice = items.map {

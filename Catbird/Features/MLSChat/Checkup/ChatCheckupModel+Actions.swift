@@ -28,15 +28,30 @@ extension ChatCheckupModel {
   /// Approves one of the account's devices from this one, then checks again.
   func approve(_ peer: DeviceApprovalPeer, appState: AppState) async {
     await act(appState: appState) {
-      guard let coordinator = await appState.getOrOpenMLSCoordinator() else {
-        return DeviceApprovalFailure.notReady.message
+      let approvalFailure: DeviceApprovalFailure?
+      if let customApprover = customApproverForTesting {
+        do {
+          try await customApprover(peer.deviceId)
+          approvalFailure = nil
+        } catch {
+          approvalFailure = DeviceApprovalFailure(error: error, deviceName: peer.displayName)
+        }
+      } else {
+        guard let coordinator = await appState.getOrOpenMLSCoordinator() else {
+          return DeviceApprovalFailure.notReady.message
+        }
+        do {
+          try await coordinator.approveDevice(targetDeviceId: peer.deviceId)
+          approvalFailure = nil
+        } catch {
+          approvalFailure = DeviceApprovalFailure(error: error, deviceName: peer.displayName)
+        }
       }
-      do {
-        try await coordinator.approveDevice(targetDeviceId: peer.deviceId)
-        return nil
-      } catch {
-        return DeviceApprovalFailure(error: error, deviceName: peer.displayName).message
+      if let approvalFailure {
+        setActionFailureIsDeviceLimit(approvalFailure.isDeviceLimitReached)
+        return approvalFailure.message
       }
+      return nil
     }
   }
 

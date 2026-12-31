@@ -138,6 +138,7 @@ final class DeviceApprovalModel {
   private(set) var restoreQueued = false
   private(set) var isWorking = false
   private(set) var failure: DeviceApprovalFailure?
+  @ObservationIgnored var customApproverForTesting: (@MainActor (_ targetDeviceId: String) async throws -> Void)?
 
   private let logger = Logger(subsystem: "blue.catbird", category: "DeviceApproval")
 
@@ -317,6 +318,18 @@ final class DeviceApprovalModel {
     isWorking = true
     failure = nil
     defer { isWorking = false }
+    if let customApprover = customApproverForTesting {
+      do {
+        try await customApprover(peer.deviceId)
+      } catch {
+        logger.error(
+          "Approving \(String(peer.deviceId.prefix(8)), privacy: .public) failed: \(error.localizedDescription, privacy: .public)"
+        )
+        failure = DeviceApprovalFailure(error: error, deviceName: peer.displayName)
+      }
+      await refresh(appState: appState)
+      return
+    }
     guard let coordinator = await appState.getOrOpenMLSCoordinator() else {
       failure = .notReady
       return
