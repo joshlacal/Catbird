@@ -198,7 +198,7 @@ actor CirclePostOpener {
     do {
       return try await keys.refreshKeys(circle: circle)
     } catch {
-      logger.error("Circles: key refresh failed (\(String(describing: type(of: error)), privacy: .public))")
+      logger.error("Circles: key refresh failed (\(CircleErrorLabel.text(for: error), privacy: .public))")
       return try? await keys.latestLocalVersion(circle: circle)
     }
   }
@@ -323,7 +323,7 @@ actor CirclePostOpener {
     } catch {
       // I3: the local key store failed (e.g. the Keychain before first
       // unlock). Not a verdict on the post, so not memoized.
-      logger.error("Circles: key lookup failed (\(String(describing: type(of: error)), privacy: .public))")
+      logger.error("Circles: key lookup failed (\(CircleErrorLabel.text(for: error), privacy: .public))")
       return .unavailable
     }
 
@@ -349,7 +349,7 @@ actor CirclePostOpener {
       return .unverifiable
     } catch {
       // Offline or the author's PDS unreachable: not a verification failure.
-      logger.notice("Circles: author epoch unavailable (\(String(describing: type(of: error)), privacy: .public))")
+      logger.notice("Circles: author epoch unavailable (\(CircleErrorLabel.text(for: error), privacy: .public))")
       return .retryLater
     }
     await limiter.acquire()
@@ -370,14 +370,14 @@ actor CirclePostOpener {
       if failure.isMemoizable { failedOpens[failureKey] = now() }
       switch failure {
       case .rejected:
-        logger.notice("Circles: opening a post failed (\(String(describing: type(of: error)), privacy: .public))")
+        logger.notice("Circles: opening a post failed (\(CircleErrorLabel.text(for: error), privacy: .public))")
         return .unverifiable
       case .untrusted, .ownerMismatch:
         logger.warning("Circles: a post's author could not be verified; retried on the next open")
         return .unverifiable
       case .transient:
         logger.notice(
-          "Circles: opening a post is unavailable right now (\(String(describing: type(of: error)), privacy: .public))")
+          "Circles: opening a post is unavailable right now (\(CircleErrorLabel.text(for: error), privacy: .public))")
         return .retryLater
       }
     }
