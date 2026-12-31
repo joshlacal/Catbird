@@ -58,15 +58,6 @@ extension View {
         }
     }
     
-    // MARK: - Elevated Background
-    
-    /// Apply elevated background color based on theme (for cards and modals)
-    func themedElevatedBackground(_ themeManager: ThemeManager, elevation: ColorElevation = .low, appSettings: AppSettings) -> some View {
-        self.background {
-            ThemedElevatedBackground(themeManager: themeManager, elevation: elevation)
-        }
-    }
-    
     // MARK: - Grouped Background
     
     /// Apply grouped background color based on theme (for list backgrounds)

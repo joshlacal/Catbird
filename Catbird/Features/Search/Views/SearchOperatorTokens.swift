@@ -55,10 +55,6 @@ enum SearchOperatorToken: String, CaseIterable, Identifiable, Sendable {
     self == .since || self == .until
   }
 
-  var isLanguageOperator: Bool {
-    self == .lang
-  }
-
   var isStandaloneToggle: Bool {
     self == .hasMedia || self == .hasLinks
   }
@@ -224,6 +220,31 @@ enum SearchOperatorQueryEditor: Sendable {
       }
     }
     return nil
+  }
+
+  /// Strips a trailing empty `from:` or `mentions:` operator token (e.g. `"from:"` or `"atproto mentions:"`)
+  /// while leaving non-empty handle tokens such as `"from:ali"` intact.
+  static func strippingEmptyTrailingHandleOperator(from query: String) -> String {
+    guard let context = activeHandleContext(in: query), context.partialHandle.isEmpty else {
+      return query
+    }
+    guard let range = trailingTokenRange(for: context.operatorToken, in: query) else {
+      return query
+    }
+    let prefix = trimTrailingWhitespace(String(query[..<range.lowerBound]))
+    return prefix.isEmpty ? "" : "\(prefix) "
+  }
+
+  /// Returns `true` if `token` is the active picker's operator or is already present in `query`.
+  static func isTokenSelected(
+    _ token: SearchOperatorToken,
+    activePicker: SearchOperatorActivePicker,
+    in query: String
+  ) -> Bool {
+    if activePicker.activeToken == token {
+      return true
+    }
+    return containsOperator(token, in: query)
   }
 
   /// Returns `true` if `token` is already present in `query`.

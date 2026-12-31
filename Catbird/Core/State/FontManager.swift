@@ -1525,6 +1525,13 @@ extension View {
     }
 }
 
+extension Text {
+  /// Applies a `FontManager`-resolved `AppTextRole` font while preserving `Text` for inline composition.
+  func appFont(_ role: AppTextRole, fontManager: FontManager) -> Text {
+    self.font(fontManager.fontForTextRole(role))
+  }
+}
+
 struct AppLineSpacingModifier: ViewModifier {
     @Environment(\.fontManager) private var fontManager
     

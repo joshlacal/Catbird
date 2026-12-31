@@ -35,7 +35,7 @@ final class StoryEditorModel {
   /// How far a finger can miss a small layer, in points.
   static let touchSlop = 16.0
   /// Maximum number of characters allowed in a story's alt-text description.
-  static let maxAltTextLength = 1000
+  static let maxAltTextLength = 2000
 
   let renderer: StoryRenderer
   private(set) var history = StoryHistory()

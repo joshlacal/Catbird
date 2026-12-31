@@ -817,8 +817,7 @@
     },
     "Catbird/Core/UI/ThemedViewModifiers.swift": {
       "enum:GlassIntensity:unused": 1,
-      "var.instance:themeManager:assignOnlyProperty": 1,
-      "var.parameter:appSettings:unused": 1
+      "var.instance:themeManager:assignOnlyProperty": 1
     },
     "Catbird/Core/UI/ThreadSeparatorView.swift": {
       "var.instance:hiddenPostCount:assignOnlyProperty": 1
@@ -2700,5 +2699,5 @@
   },
   "initialized": true,
   "schemaVersion": 1,
-  "totalUnused": 1773
+  "totalUnused": 1772
 }

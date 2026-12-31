@@ -17,15 +17,15 @@ enum AltTextBadgeMetrics {
 struct MediaBadgeLabel: View {
   let text: String
   let isLarge: Bool
+  @Environment(\.catbirdTheme) private var theme
 
   var body: some View {
     Text(text)
-      .appFont(isLarge ? AppTextRole.subheadline : AppTextRole.caption2)
-      .fontWeight(.semibold)
-      .foregroundStyle(.white)
+      .appFont(isLarge ? AppTextRole.subheadline.weight(.semibold) : AppTextRole.caption2.weight(.semibold))
+      .foregroundStyle(theme.onMediaOverlay)
       .frame(minWidth: AltTextBadgeMetrics.side(isLarge: isLarge))
-      .padding(.horizontal, isLarge ? 5 : 3)
-      .padding(.vertical, isLarge ? 4 : 2)
-      .background(.black.opacity(0.65), in: Capsule())
+      .padding(.horizontal, isLarge ? Space.sm : Space.xs)
+      .padding(.vertical, isLarge ? Space.xs : Space.hairline)
+      .background(theme.mediaOverlayScrim, in: Radius.capsule)
   }
 }

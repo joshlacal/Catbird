@@ -15,10 +15,16 @@ extension CircleKeyManager {
     try await transport.listMembers(space: circle.uri).map(\.did).filter { $0 != ownerDID }
   }
 
-  /// Syncs keys other devices wrote, then reads the server's member list.
+  /// Maximum number of concurrent operations for bounded task groups (rewrap, recipient checks).
+  static let maxConcurrentOperations = 4
+
+  /// Syncs keys other devices wrote and reads the server's member list concurrently.
   func serverView(_ circle: CircleSummary) async throws -> ServerView {
-    let latest = try await syncRemote(circle: circle, full: false)
-    return ServerView(members: try await serverMembers(circle), highestKeyVersion: UInt64(max(latest, 0)))
+    async let latest = syncRemote(circle: circle, full: false)
+    async let members = serverMembers(circle)
+    let resolvedLatest = try await latest
+    let resolvedMembers = try await members
+    return ServerView(members: resolvedMembers, highestKeyVersion: UInt64(max(resolvedLatest, 0)))
   }
 
   func roster(circle: CircleSummary, view: ServerView) async throws -> CircleRoster {
@@ -121,35 +127,43 @@ extension CircleKeyManager {
     return version
   }
 
-  /// Makes each open decision true on the server. A granted member is settled
-  /// only after every version they may read was wrapped to them.
+  /// Makes each open decision true on the server. Open grants and open removals
+  /// are batched into array-capable PDS calls, falling back to per-member calls
+  /// if a batch call fails so valid members still settle. A granted member is
+  /// settled only after every version they may read was wrapped to them.
   func settle(
     circle: CircleSummary, open: [CircleRosterMember], current: UInt64, created: UInt64?, view: inout ServerView
   ) async -> [String: any Error] {
     var failures: [String: any Error] = [:]
     var granted: [CircleRosterMember] = []
+    var toAdd: [(member: CircleRosterMember, did: DID)] = []
+    var toRemove: [(member: CircleRosterMember, did: DID)] = []
+    var removedToSettle: [CircleRosterMember] = []
+
     for member in open {
       do {
         let did = try DID(didString: member.did)
         let listed = view.members.contains(did)
-        if member.approved {
-          if !listed {
-            try await transport.addMember(space: circle.uri, did: did)
-            view.members.append(did)
-          }
-          granted.append(member)
-        } else {
-          if listed {
-            try await transport.removeMember(space: circle.uri, did: did)
-            view.members.removeAll { $0 == did }
-          }
-          try await settle(circle: circle, member)
+        switch (member.approved, listed) {
+        case (true, true): granted.append(member)
+        case (true, false): toAdd.append((member: member, did: did))
+        case (false, true): toRemove.append((member: member, did: did))
+        case (false, false): removedToSettle.append(member)
         }
       } catch {
         logger.info("Circles: a member change is still open: \(error.localizedDescription)")
         failures[member.did] = error
       }
     }
+
+    await settleOpenGrants(
+      circle: circle, entries: toAdd, view: &view, granted: &granted, failures: &failures
+    )
+    await settleOpenRemovals(
+      circle: circle, entries: toRemove, view: &view, removedToSettle: &removedToSettle, failures: &failures
+    )
+    await settleRemovedMembers(circle: circle, members: removedToSettle, failures: &failures)
+
     guard let from = granted.map(\.historyFrom).min() else { return failures }
     do {
       try await rewrap(circle: circle, from: from, current: current, skipping: created, view: view)
@@ -161,58 +175,107 @@ extension CircleKeyManager {
     return failures
   }
 
+  private static func deduplicatedEntries(
+    _ entries: [(member: CircleRosterMember, did: DID)]
+  ) -> [(member: CircleRosterMember, did: DID)] {
+    var seen: Set<String> = []
+    return entries.filter { seen.insert($0.did.didString()).inserted }
+  }
+
+  private func settleOpenGrants(
+    circle: CircleSummary, entries: [(member: CircleRosterMember, did: DID)],
+    view: inout ServerView, granted: inout [CircleRosterMember], failures: inout [String: any Error]
+  ) async {
+    for chunk in CircleConfiguration.chunked(Self.deduplicatedEntries(entries)) {
+      await settleGrantChunk(circle: circle, chunk: chunk, view: &view, granted: &granted, failures: &failures)
+    }
+  }
+
+  private func settleGrantChunk(
+    circle: CircleSummary, chunk: [(member: CircleRosterMember, did: DID)],
+    view: inout ServerView, granted: inout [CircleRosterMember], failures: inout [String: any Error]
+  ) async {
+    if chunk.count > 1 {
+      do {
+        try await transport.addMembers(space: circle.uri, dids: chunk.map(\.did))
+        for entry in chunk {
+          if !view.members.contains(entry.did) { view.members.append(entry.did) }
+          granted.append(entry.member)
+        }
+        return
+      } catch {
+        // Fall back per member for this failed chunk only.
+      }
+    }
+    for entry in chunk {
+      do {
+        try await transport.addMember(space: circle.uri, did: entry.did)
+        if !view.members.contains(entry.did) { view.members.append(entry.did) }
+        granted.append(entry.member)
+      } catch {
+        logger.info("Circles: a member change is still open: \(error.localizedDescription)")
+        failures[entry.member.did] = error
+      }
+    }
+  }
+
+  private func settleOpenRemovals(
+    circle: CircleSummary, entries: [(member: CircleRosterMember, did: DID)],
+    view: inout ServerView, removedToSettle: inout [CircleRosterMember], failures: inout [String: any Error]
+  ) async {
+    for chunk in CircleConfiguration.chunked(Self.deduplicatedEntries(entries)) {
+      await settleRemovalChunk(
+        circle: circle, chunk: chunk, view: &view, removedToSettle: &removedToSettle, failures: &failures
+      )
+    }
+  }
+
+  private func settleRemovalChunk(
+    circle: CircleSummary, chunk: [(member: CircleRosterMember, did: DID)],
+    view: inout ServerView, removedToSettle: inout [CircleRosterMember], failures: inout [String: any Error]
+  ) async {
+    if chunk.count > 1 {
+      do {
+        try await transport.removeMembers(space: circle.uri, dids: chunk.map(\.did))
+        let removedSet = Set(chunk.map(\.did))
+        view.members.removeAll { removedSet.contains($0) }
+        removedToSettle.append(contentsOf: chunk.map(\.member))
+        return
+      } catch {
+        // Fall back per member for this failed chunk only.
+      }
+    }
+    for entry in chunk {
+      do {
+        try await transport.removeMember(space: circle.uri, did: entry.did)
+        view.members.removeAll { $0 == entry.did }
+        removedToSettle.append(entry.member)
+      } catch {
+        logger.info("Circles: a member change is still open: \(error.localizedDescription)")
+        failures[entry.member.did] = error
+      }
+    }
+  }
+
+  private func settleRemovedMembers(
+    circle: CircleSummary, members: [CircleRosterMember], failures: inout [String: any Error]
+  ) async {
+    for member in members {
+      do {
+        try await settle(circle: circle, member)
+      } catch {
+        logger.info("Circles: a member change is still open: \(error.localizedDescription)")
+        failures[member.did] = error
+      }
+    }
+  }
+
   func settle(circle: CircleSummary, _ member: CircleRosterMember) async throws {
     try await crypto.settleCircleMember(
       circleID: circle.circleId.description, did: member.did, seq: member.seq)
   }
 
   // MARK: - Wrapping again
-
-  /// Wraps the versions `from...current` again, newest first: at most
-  /// `maxRewrapVersions`, none older than `maxRewrapAge` except the current one.
-  /// The Rust layer decides per version who of the approved members gets it.
-  func rewrap(
-    circle: CircleSummary, from: UInt64, current: UInt64, skipping: UInt64?, view: ServerView,
-    reason: String? = nil
-  ) async throws {
-    guard from <= current else { return }
-    // Without it the pass would skip the current version and still succeed.
-    try await requireKey(circle: circle, version: current)
-    let space = circle.uri.uriString()
-    let oldest = Date().addingTimeInterval(-CircleConfiguration.maxRewrapAge)
-    let versions = try await store.allVersions(spaceURI: space)
-      .filter { (from...current).contains($0) && $0 != skipping }
-      .sorted(by: >)
-      .prefix(CircleConfiguration.maxRewrapVersions)
-    var remoteMeta: [UInt64: (createdAt: Date, reason: String)]?
-    var wrapped: Set<String> = []
-    var excluded: Set<String> = []
-    for version in versions {
-      guard let key = try await store.key(spaceURI: space, keyVersion: version) else { continue }
-      var meta = try await store.versionMeta(spaceURI: space, keyVersion: version)
-      if meta == nil {
-        if remoteMeta == nil { remoteMeta = try await fetchRemoteMeta(circle: circle) }
-        meta = remoteMeta?[version]
-      }
-      guard let meta, version == current || meta.createdAt >= oldest else { continue }
-      let outcome = try await wrap(
-        circle: circle,
-        WrapRequest(version: version, key: key, createdAt: meta.createdAt, reason: reason ?? meta.reason), view: view)
-      try await replace(circle: circle, outcome: outcome)
-      try await store.update(spaceURI: space) { Self.applyOutcome(to: &$0, outcome: outcome) }
-      wrapped.formUnion(outcome.recipients)
-      excluded.formUnion(outcome.excluded.map(\.did))
-    }
-    // Every version in range succeeded: only now is a history need satisfied.
-    // (A throw above leaves history entries in place for the retry.)
-    let satisfied = wrapped.subtracting(excluded)
-    try await store.update(spaceURI: space) { batch in
-      for (did, reason) in batch.pendingRewraps
-      where reason.hasPrefix(Self.historyPendingPrefix) && satisfied.contains(did) {
-        batch.clearPendingRewrap(did: did)
-      }
-    }
-  }
 
   /// Rules 5–6. Returns whether the current version was written again.
   func rewrapAfterEpochChange(
@@ -248,27 +311,6 @@ extension CircleKeyManager {
       view: view)
     try await write(outcome, reason: "memberEpochRotated")
     return true
-  }
-
-  /// Serves this device's pending list. Entries of accounts that are no longer
-  /// approved are dropped.
-  func rewrapPending(circle: CircleSummary, roster: CircleRoster, view: ServerView) async throws {
-    let space = circle.uri.uriString()
-    let historyFrom = Dictionary(
-      roster.members.filter(\.approved).map { ($0.did, $0.historyFrom) }, uniquingKeysWith: { first, _ in first })
-    var from: UInt64?
-    for entry in try await store.pendingRewraps(spaceURI: space) where !entry.did.hasPrefix("__") {
-      guard let first = historyFrom[entry.did] else {
-        try await store.clearPendingRewrap(spaceURI: space, did: entry.did)
-        continue
-      }
-      let wanted = entry.reason.hasPrefix(Self.historyPendingPrefix) ? first : roster.currentKeyVersion
-      from = min(from ?? wanted, wanted)
-    }
-    guard let from else { return }
-    try await rewrap(
-      circle: circle, from: from, current: roster.currentKeyVersion, skipping: nil, view: view,
-      reason: from == roster.currentKeyVersion ? "memberEpochRotated" : nil)
   }
 
   // MARK: - Records

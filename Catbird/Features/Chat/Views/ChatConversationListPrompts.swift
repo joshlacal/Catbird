@@ -106,10 +106,24 @@
       )
     }
 
-    func markMLSConversationAsRead(_ conversation: MLSConversationModel) {
+    func togglePin(conversationID: String) {
+      let result = self.session.togglePin(conversationID: conversationID, appState: self.appState)
+      if case .limitReached(let max) = result {
+        self.inboxPrompt = .pinLimitReached(max: max)
+      }
+    }
+
+    func toggleBlueskyReadState(_ conversation: ChatBskyConvoDefs.ConvoView) {
       Task {
-        if let errorMessage = await self.session.markMLSConversationAsRead(
+        await self.session.toggleBlueskyReadState(conversation, appState: self.appState)
+      }
+    }
+
+    func toggleMLSReadState(_ conversation: MLSConversationModel, unreadCount: Int) {
+      Task {
+        if let errorMessage = await self.session.toggleMLSReadState(
           conversation,
+          unreadCount: unreadCount,
           appState: self.appState
         ) {
           self.inboxPrompt = .status(

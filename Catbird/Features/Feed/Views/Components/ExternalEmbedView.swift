@@ -269,7 +269,7 @@ struct ExternalEmbedView: View {
 
     @ViewBuilder
     private func inlineImageContent(url: URL) -> some View {
-        LazyImage(url: url) { state in
+    LazyImage(request: ExternalMediaURLPolicy.imageRequest(for: url, allowsRedirects: false)) { state in
             if let image = state.image {
                 image
                     .resizable()
@@ -563,16 +563,18 @@ struct ExternalEmbedView: View {
 
   /// Klipy links without a video name still point at an image; the others name nothing to draw.
   private func showUnplayableGif(at url: URL) {
-    let host = url.host?.lowercased() ?? ""
-    if host.contains("tenor.com") {
+    switch ExternalMediaURLPolicy.provider(for: url) {
+    case .tenor:
       gifError = String(
         localized: "Failed to parse Tenor GIF URL", comment: "Error when parsing a Tenor GIF link fails")
-    } else if host.contains("giphy.com") {
+    case .giphy:
       gifError = String(
         localized: "Failed to parse Giphy GIF URL", comment: "Error when parsing a Giphy GIF link fails")
-    } else {
-      gifAspectRatio = ExternalGif.aspectRatioHint(in: url) ?? 1.0
-      inlineImageURL = url
+    case .klipy:
+      guard let validImageURL = ExternalMediaURLPolicy.validatedKlipyInlineImageURL(for: url) else { return }
+      gifAspectRatio = ExternalGif.aspectRatioHint(in: validImageURL) ?? 1.0
+      inlineImageURL = validImageURL
+    default: break
     }
   }
 
@@ -595,21 +597,17 @@ struct ExternalEmbedView: View {
     }
 
     do {
-      var request = URLRequest(url: gif.videoURL)
-      request.httpMethod = "HEAD"
-      request.timeoutInterval = 5.0
-
-      let (_, response) = try await URLSession.shared.data(for: request)
-      guard !Task.isCancelled, let httpResponse = response as? HTTPURLResponse else { return }
+      let statusCode = try await ExternalMediaURLPolicy.validateDerivedVideoExists(at: gif.videoURL)
+      guard !Task.isCancelled else { return }
 
       isLoadingGif = false
-      if httpResponse.statusCode == 200 {
+      if statusCode == 200 {
         DerivedMP4ValidationCache.shared.setValidated(gif.videoURL)
         videoModel = makeVideoModel(for: gif)
       } else {
-        Self.logger.debug("❌ GIF video returned status \(httpResponse.statusCode)")
+        Self.logger.debug("❌ GIF video returned status \(statusCode)")
         gifError = String(
-          localized: "MP4 conversion failed (status \(httpResponse.statusCode))",
+          localized: "MP4 conversion failed (status \(statusCode))",
           comment: "Error when fetching MP4 stream for GIF returns an HTTP error — variable is HTTP status code"
         )
       }

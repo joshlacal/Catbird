@@ -935,6 +935,16 @@ struct CatbirdThemeColors: Sendable, Equatable {
     Color.white
   }
 
+  /// Translucent dark scrim behind compact media corner badges (e.g. ALT, GIF).
+  var mediaOverlayScrim: Color {
+    Color.black.opacity(isHighContrast ? 0.82 : 0.65)
+  }
+
+  /// High-contrast foreground color drawn over `mediaOverlayScrim`.
+  var onMediaOverlay: Color {
+    Color.white
+  }
+
   // MARK: - Resolvers
 
   static func resolve(
@@ -1144,7 +1154,6 @@ extension Color {
     static let tertiarySystemBackground = Color(platformColor: PlatformColor.platformTertiarySystemBackground)
     static let systemGroupedBackground = Color(platformColor: PlatformColor.platformSystemGroupedBackground)
     static let secondarySystemGroupedBackground = Color(platformColor: PlatformColor.platformSecondarySystemGroupedBackground)
-    static let systemFill = Color(platformColor: PlatformColor.platformSystemFill)
     static let systemGray4 = Color(platformColor: PlatformColor.platformSystemGray4)
     static let systemGray6 = Color(platformColor: PlatformColor.platformSystemGray6)
     static let separator = Color(platformColor: PlatformColor.platformSeparator)

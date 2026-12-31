@@ -5,6 +5,7 @@ import Petrel
 struct ReportConversationView: View {
   @Environment(AppState.self) private var appState
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.catbirdTheme) private var theme
 
   let conversation: ChatBskyConvoDefs.ConvoView
   var onConversationLeft: (() -> Void)? = nil
@@ -58,7 +59,7 @@ struct ReportConversationView: View {
 
       Image(systemName: "checkmark.circle.fill")
         .appFont(size: 56, weight: .regular, relativeTo: .largeTitle)
-        .foregroundStyle(.green)
+        .foregroundStyle(theme.semantic(.success))
 
       VStack(spacing: Space.sm) {
         Text("Report Submitted")
@@ -75,7 +76,7 @@ struct ReportConversationView: View {
       if let errorMessage {
         Text(errorMessage)
           .appFont(AppTextRole.caption)
-          .foregroundStyle(.red)
+          .foregroundStyle(theme.semantic(.danger))
           .padding(.horizontal, Space.xxl)
       }
 

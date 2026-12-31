@@ -3,6 +3,8 @@ import Petrel
 
 struct LanguagePickerSheet: View {
   @Binding var selectedLanguages: [LanguageCodeContainer]
+  var accountDID: String = ""
+  var onSaveDefaultLanguage: ((String) -> Void)?
   @Environment(\.dismiss) private var dismiss
   @Environment(\.locale) private var locale
   @Environment(\.catbirdTheme) private var theme
@@ -150,7 +152,11 @@ struct LanguagePickerSheet: View {
   private func saveDefaultLanguage() {
     guard let first = selectedLanguages.first else { return }
     let code = first.lang.languageCode?.identifier ?? first.lang.minimalIdentifier
-    UserDefaults.standard.set(code, forKey: "defaultComposerLanguage")
+    if let onSaveDefaultLanguage {
+      onSaveDefaultLanguage(code)
+    } else {
+      ComposerLanguagePreference.setDefaultLanguage(code, for: accountDID)
+    }
     dismiss()
   }
 }

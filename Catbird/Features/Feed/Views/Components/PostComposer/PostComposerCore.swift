@@ -713,6 +713,8 @@ extension PostComposerViewModel {
 
         let vm = PostComposerViewModel(parentPost: resolvedParent, appState: appState)
         vm.restoreDraftState(draft, hydrateRemoteReferences: false)
+    await vm.awaitDraftMediaHydration()
+    try Task.checkCancellation()
         if let resolvedParent {
             vm.parentPost = resolvedParent
             vm.replyTo = resolvedParent
@@ -1242,62 +1244,6 @@ extension PostComposerViewModel {
         return completeEditingSubmission(submissionSnapshot, content: submittedContent)
     }
 
-    // MARK: - Thumbnail Management
-
-    /// Starts uploading the selected link card's thumbnail as soon as the card and the
-    /// selection both exist, so submit only waits for an upload already in flight. Cards that
-    /// are not the embed are never uploaded.
-    @MainActor
-    func preUploadThumbnails() {
-        guard let embedURL = selectedEmbedURL, let urlCard = urlCards[embedURL] else { return }
-        _ = thumbnailUploadTask(for: urlCard)
-    }
-
-    /// Returns the in-flight upload for a card's thumbnail, starting one if the card has an
-    /// image that isn't uploaded yet.
-    @MainActor
-    private func thumbnailUploadTask(for urlCard: URLCardResponse) -> Task<Blob?, Never>? {
-        let cacheKey = urlCard.resolvedURL
-        guard destination == .public, !urlCard.image.isEmpty, urlCard.thumbnailBlob == nil,
-              thumbnailCache[cacheKey] == nil else {
-            return nil
-        }
-        if let inFlight = thumbnailUploadTasks[cacheKey] { return inFlight }
-        let task = Task { [weak self] () -> Blob? in
-            guard let self else { return nil }
-            let blob = await self.uploadAndCacheThumbnail(imageURL: urlCard.image, urlCard: urlCard)
-            // A failed upload is retried by the next request for this card. A cancelled task
-            // was already removed, and a newer one may hold its key.
-            if !Task.isCancelled {
-                self.thumbnailUploadTasks[cacheKey] = nil
-            }
-            return blob
-        }
-        thumbnailUploadTasks[cacheKey] = task
-        return task
-    }
-
-  // periphery:ignore - CircleDestinationTests checks that private thumbnails are never uploaded.
-    /// Get thumbnail blob for a URL
-    func getThumbnail(for url: String) -> Blob? {
-        return urlCards[url]?.thumbnailBlob ?? thumbnailCache[url]
-    }
-
-  // periphery:ignore - CircleDestinationTests also exercises the retry path.
-    /// Retry thumbnail upload for a specific URL
-    @MainActor
-    func retryThumbnailUpload(for url: String) async {
-        guard let urlCard = urlCards[url],
-              !urlCard.image.isEmpty,
-              thumbnailCache[url] == nil,
-              urlCard.thumbnailBlob == nil else {
-            return
-        }
-
-        logger.info("Retrying thumbnail upload for: \(url)")
-        _ = await thumbnailUploadTask(for: urlCard)?.value
-    }
-
     // MARK: - Additional Helper Methods
 
     func selectGif(_ gif: TenorGif) {
@@ -1387,11 +1333,16 @@ extension PostComposerViewModel {
         )
         #endif
 
-        // Restoring a value does not resume its former task.
-        for index in mediaItems.indices where mediaItems[index].image == nil {
+    // Restoring a value does not resume its former task, unless a load is still active.
+    for index in mediaItems.indices
+    where mediaItems[index].image == nil
+      && !mediaPreviewLoads.hasActiveLoad(for: mediaItems[index].id)
+    {
             mediaItems[index].isLoading = false
         }
-        if videoItem?.image == nil {
+    if let currentVideo = videoItem, currentVideo.image == nil,
+      !mediaPreviewLoads.hasActiveLoad(for: currentVideo.id)
+    {
             videoItem?.isLoading = false
         }
 
@@ -1444,273 +1395,6 @@ extension PostComposerViewModel {
             loadEntryState()
         }
         saveDraftIfNeeded()
-    }
-
-    // MARK: - Embed Creation Helpers
-
-    private func createGifEmbed(_ gif: TenorGif) async throws -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
-        guard destination == .public else {
-            throw CircleError.invalidParameter("GIFs are unavailable in Circles.")
-        }
-        try appState.ageAccess.require(.generalContent)
-        guard let client = appState.atProtoClient else { return nil }
-
-        // Get the proper GIF media URL (not the Tenor page URL)
-        // Debug: Log all available formats to find the right one
-        logger.debug("Available media formats:")
-        logger.debug("gif: \(gif.media_formats.gif?.url ?? "nil")")
-        logger.debug("mediumgif: \(gif.media_formats.mediumgif?.url ?? "nil")")
-        logger.debug("tinygif: \(gif.media_formats.tinygif?.url ?? "nil")")
-        logger.debug("nanogif: \(gif.media_formats.nanogif?.url ?? "nil")")
-        logger.debug("mp4: \(gif.media_formats.mp4?.url ?? "nil")")
-        logger.debug("loopedmp4: \(gif.media_formats.loopedmp4?.url ?? "nil")")
-
-        // `external.uri` must always point at the canonical static image asset
-        // (`.gif`), never at an `.mp4`/`.loopedmp4` URL. app.bsky.embed.external has
-        // no video/animated type, and other clients' GIF renderers (e.g. the
-        // official Bluesky app's SDWebImage-based decoder) expect image bytes at
-        // this URI — handing them an MP4 makes decoding silently fail and the
-        // embed spins forever. Klipy's `.gif` and `.mp4` filenames aren't
-        // derivable from one another, so instead of swapping the URI we encode
-        // the video variants as `mp4=`/`webm=` query-param slugs alongside the
-        // existing `hh=`/`ww=` dims — mirroring the official Bluesky composer's
-        // Klipy convention (`parseKlipyGif` in bluesky-social/social-app) so
-        // clients that DO support inline video can still play it, while every
-        // client's image path keeps working. Catbird's own reader
-        // (ExternalEmbedView.setupKlipyMedia) derives the playable MP4 URL from
-        // these slugs.
-        let baseFormat = gif.media_formats.gif ?? gif.media_formats.mediumgif ?? gif.media_formats.tinygif
-
-        let gifURL: String
-        if let baseFormat {
-            var queryItems: [String] = []
-            if baseFormat.dims.count >= 2 {
-                queryItems.append("hh=\(baseFormat.dims[1])")
-                queryItems.append("ww=\(baseFormat.dims[0])")
-            }
-            if let mp4Format = gif.media_formats.loopedmp4 ?? gif.media_formats.mp4,
-               let mp4Slug = klipySlug(from: mp4Format.url) {
-                queryItems.append("mp4=\(mp4Slug)")
-            }
-            if let webmFormat = gif.media_formats.webm,
-               let webmSlug = klipySlug(from: webmFormat.url) {
-                queryItems.append("webm=\(webmSlug)")
-            }
-            if baseFormat.url.contains("?") || queryItems.isEmpty {
-                gifURL = baseFormat.url
-            } else {
-                gifURL = "\(baseFormat.url)?\(queryItems.joined(separator: "&"))"
-            }
-            logger.debug("🔬 Selected GIF URL for embed: \(gifURL)")
-        } else {
-            // Fallback to the page URL if no static image format is available
-            gifURL = gif.url
-        }
-
-        // Upload thumbnail if available
-        var thumbBlob: Blob?
-        if let previewURL = gif.media_formats.gifpreview?.url ?? gif.media_formats.tinygifpreview?.url {
-            do {
-                guard let previewRequestURL = URL(string: previewURL) else { throw URLError(.badURL) }
-                let (data, _) = try await URLSession.shared.data(from: previewRequestURL)
-                let thumbMimeType = ImageMetadataStripper.detectMIMEType(from: data)
-                try appState.ageAccess.require(.generalContent)
-                guard !Task.isCancelled, appState.atProtoClient === client,
-                      !appState.isAccountSwitchSuspended else { throw CancellationError() }
-                let (_, uploadResult) = try await client.com.atproto.repo.uploadBlob(data: data, mimeType: thumbMimeType)
-                thumbBlob = uploadResult?.blob
-            } catch {
-                logger.debug("Failed to upload GIF thumbnail: \(error)")
-            }
-        }
-
-        // Use proper title and description
-        let title = gif.content_description.isEmpty ? gif.title : gif.content_description
-        let description = gif.content_description.isEmpty ? "via KLIPY" : "ALT: \(gif.content_description)"
-
-        let external = AppBskyEmbedExternal.External(
-            uri: URI(uriString: gifURL),
-            title: title.isEmpty ? "GIF" : title,
-            description: description,
-            thumb: thumbBlob,
-            associatedRefs: nil
-        )
-
-        return .appBskyEmbedExternal(AppBskyEmbedExternal(external: external))
-    }
-
-    /// Klipy media-format URLs share a directory prefix but have unrelated
-    /// per-format filenames (e.g. `.../VBhPiYbU.gif` vs `.../vmABfQaq.mp4`).
-    /// Returns just the filename slug (no extension) so it can be carried as a
-    /// `mp4=`/`webm=` query param on the canonical `.gif` URI and substituted
-    /// back into the path by the reader to reconstruct the playable URL.
-    private func klipySlug(from urlString: String) -> String? {
-        guard let url = URL(string: urlString) else { return nil }
-        let name = url.deletingPathExtension().lastPathComponent
-        return name.isEmpty ? nil : name
-    }
-
-    /// Create external embed with synchronous thumbnail if available
-    @MainActor
-    private func createExternalEmbedWithThumbnail(_ urlCard: URLCardResponse) async -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
-        // Check for existing thumbnail
-        let cacheKey = urlCard.resolvedURL
-        var thumbBlob = destination == .public ? (urlCard.thumbnailBlob ?? thumbnailCache[cacheKey]) : nil
-
-        // Wait for the upload started when the card was selected, or start it now. A failed
-        // earlier attempt is not cached, so this tries again.
-        if destination == .public, thumbBlob == nil, let upload = thumbnailUploadTask(for: urlCard) {
-            let uploaded = await upload.value
-            thumbBlob = destination == .public ? uploaded : nil
-        }
-
-        let external = AppBskyEmbedExternal.External(
-            uri: URI(uriString: cacheKey),
-            title: urlCard.title,
-            description: urlCard.description,
-            thumb: thumbBlob,
-            associatedRefs: urlCard.associatedRefs
-        )
-
-        return .appBskyEmbedExternal(AppBskyEmbedExternal(external: external))
-    }
-
-    /// Uploads thumbnail for external embed and caches the blob reference
-    @MainActor
-    private func uploadAndCacheThumbnail(imageURL: String, urlCard: URLCardResponse) async -> Blob? {
-        guard destination == .public else { return nil }
-        guard let client = appState.atProtoClient,
-              let url = URL(string: imageURL) else {
-            logger.warning("Cannot upload thumbnail: invalid URL or missing client")
-            return nil
-        }
-
-        do {
-            try appState.ageAccess.require(.generalContent)
-            logger.debug("Downloading thumbnail from: \(imageURL)")
-
-            // The og:image URL comes from the linked page, so it is untrusted: download it
-            // through the hardened fetcher (public hosts only, capped stream), then decode and
-            // re-encode it so only real image pixels ever reach the PDS.
-            let data: Data
-            let response: URLResponse
-            #if DEBUG
-            if let thumbnailDownloadForTesting {
-                (data, response) = try await thumbnailDownloadForTesting(url)
-            } else {
-                (data, response) = try await Self.downloadThumbnail(from: url)
-            }
-            #else
-            (data, response) = try await Self.downloadThumbnail(from: url)
-            #endif
-
-            guard let httpResponse = response as? HTTPURLResponse,
-                  httpResponse.statusCode == 200 else {
-                logger.warning("Failed to download thumbnail: invalid HTTP response")
-                return nil
-            }
-
-            let processedData = try await Self.preparedThumbnailUpload(data)
-            let mimeType = Self.thumbnailUploadMIMEType(
-                declared: httpResponse.mimeType, data: processedData, reencoded: true
-            )
-
-            logger.debug("Uploading thumbnail (\(processedData.count) bytes) with MIME type: \(mimeType)")
-
-            // The audience can change while the thumbnail downloads.
-            guard destination == .public else { return nil }
-            try appState.ageAccess.require(.generalContent)
-            guard !Task.isCancelled, appState.atProtoClient === client,
-                  !appState.isAccountSwitchSuspended else { throw CancellationError() }
-            let blob: Blob
-            #if DEBUG
-            if let testUpload = imageBlobUploadForTesting {
-                blob = try await testUpload(processedData, mimeType)
-            } else {
-                let (uploadCode, uploadResult) = try await client.com.atproto.repo.uploadBlob(
-                    data: processedData,
-                    mimeType: mimeType
-                )
-                guard uploadCode >= 200 && uploadCode < 300,
-                      let uploaded = uploadResult?.blob else {
-                    logger.error("Failed to upload thumbnail: HTTP \(uploadCode)")
-                    return nil
-                }
-                blob = uploaded
-            }
-            #else
-            let (uploadCode, uploadResult) = try await client.com.atproto.repo.uploadBlob(
-                data: processedData,
-                mimeType: mimeType
-            )
-
-            guard uploadCode >= 200 && uploadCode < 300,
-                  let uploaded = uploadResult?.blob else {
-                logger.error("Failed to upload thumbnail: HTTP \(uploadCode)")
-                return nil
-            }
-            blob = uploaded
-            #endif
-
-            logger.info("Successfully uploaded thumbnail for external embed: \(String(describing:blob.ref?.cid.string))")
-
-            // Cache the blob reference for future use
-            let cacheKey = urlCard.resolvedURL
-            thumbnailCache[cacheKey] = blob
-
-            // Update the URL card if it still exists in current cards
-            if var existingCard = urlCards[cacheKey] {
-                existingCard.thumbnailBlob = blob
-                if existingCard.sourceURL == nil {
-                    existingCard.sourceURL = cacheKey
-                }
-                urlCards[cacheKey] = existingCard
-            }
-            return blob
-        } catch {
-            logger.error("Failed to upload thumbnail: \(error.localizedDescription)")
-            return nil
-        }
-    }
-
-    /// Link-card thumbnails: http(s) to public hosts, at most three redirects, an image (or
-    /// untyped binary that must still decode as one), and never more than 10 MB read.
-    nonisolated static let thumbnailFetchPolicy = HardenedFetchPolicy(
-        allowedSchemes: ["http", "https"],
-        maximumRedirects: 3,
-        maximumBytes: 10 * 1_048_576,
-        oversizeBehavior: .fail,
-        acceptedMIMETypes: ["application/octet-stream", "binary/octet-stream"],
-        acceptedMIMEPrefixes: ["image/"],
-        totalTimeout: 20,
-        headers: ["Accept": "image/*"]
-    )
-
-    nonisolated static func downloadThumbnail(
-        from url: URL,
-        using fetcher: HardenedURLFetcher = .shared
-    ) async throws -> (Data, URLResponse) {
-        let result = try await fetcher.fetch(url, policy: thumbnailFetchPolicy)
-        return (result.data, result.response)
-    }
-
-    /// Decodes the downloaded bytes as an image and re-encodes them as a metadata-free JPEG
-    /// within the blob limit. Anything that is not a decodable image (HTML, JSON, text, a
-    /// truncated file) throws, so it is never uploaded.
-    nonisolated static func preparedThumbnailUpload(_ data: Data) async throws -> Data {
-        guard !data.isEmpty else { throw ComposerImagePreparation.PreparationError.unreadableImage }
-        return try await ComposerImagePreparation.prepareForUpload(data).data
-    }
-
-    /// The Content-Type for a link-card thumbnail upload. Re-encoded bytes are JPEG. Otherwise
-    /// the server's type is used when it names an image; when it doesn't (for example a WebP
-    /// served as application/octet-stream), the type comes from the bytes. Petrel converts and
-    /// strips only `image/` uploads, so a mislabelled WebP would otherwise fail its metadata
-    /// strip and the card would lose its thumbnail.
-    nonisolated static func thumbnailUploadMIMEType(declared: String?, data: Data, reencoded: Bool) -> String {
-        if reencoded { return "image/jpeg" }
-        if let declared = declared?.lowercased(), declared.hasPrefix("image/") { return declared }
-        return ImageMetadataStripper.detectMIMEType(from: data)
     }
 
     // MARK: - Facet Processing
@@ -1794,7 +1478,7 @@ extension PostComposerViewModel {
         for mentions: [(handle: String, range: NSRange)],
         in text: String
     ) async -> [AppBskyRichtextFacet] {
-        guard let client = appState.atProtoClient, !mentions.isEmpty else { return [] }
+    guard !mentions.isEmpty, let client = try? await resolveActivePostingClient() else { return [] }
         #if DEBUG
         let testSearch = mentionSearchForTesting
         #endif
