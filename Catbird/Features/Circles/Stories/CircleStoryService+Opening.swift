@@ -21,6 +21,9 @@ extension CircleStoryService {
     } catch {
       try check(token)
       let failure = Self.viewingError(error)
+      if !(error is CircleStoryError) {
+        Self.logger.notice("Opening a story failed (\(CircleErrorLabel.text(for: error), privacy: .public))")
+      }
       // Past its end, every other failure is just "ended".
       if let now = serverNow(), story.endsAt <= now { throw CircleStoryError.ended }
       // The next listing brings the Circle back if access returns.
@@ -92,14 +95,18 @@ extension CircleStoryService {
       {
         return .unverifiable
       }
-      return CircleOpenFailure(crypto) == .transient ? .network : .unverifiable
+      return CircleOpenFailure(crypto) == .transient ? .couldNotLoad : .unverifiable
     }
     if let circle = error as? CircleError, circle == .accessRemoved { return .accessRemoved }
     switch errorName(error) {
     case "NotFound": return .ended
     case "AccessRemoved": return .accessRemoved
     case "UnsupportedPDS": return .unavailable
-    default: return .network
+    default: break
+    }
+    switch UserFacingError.kind(of: error) {
+    case .offline, .timedOut: return .network
+    default: return .couldNotLoad
     }
   }
 }
