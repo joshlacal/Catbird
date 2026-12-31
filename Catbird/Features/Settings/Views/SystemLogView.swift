@@ -1,69 +1,95 @@
-import SwiftUI
 import OSLog
+import SwiftUI
 
-/// System log viewer for debugging and diagnostics
+/// System log viewer for debugging and diagnostics.
 struct SystemLogView: View {
   @Environment(AppState.self) private var appState
-  
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
   @State private var logService: SystemLogService?
   @State private var error: Error?
-  @State private var showingFilters = false
+  @State private var searchText = ""
+  @State private var selectedSeverity: SystemLogSeverityFilter = .all
+  @State private var catbirdLogsOnly = false
+  @State private var showingClearConfirmation = false
   // periphery:ignore - selected by the log list and presented through the sheet binding.
   @State private var showingLogDetail: LogEntry?
-  @State private var showingExportSheet = false
-  @State private var exportText = ""
-  
+
+  private var allEntries: [LogEntry] {
+    logService?.logEntries ?? []
+  }
+
+  private var filteredEntries: [LogEntry] {
+    let trimmedQuery = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    return allEntries.filter { entry in
+      guard selectedSeverity.matches(entry.level) else { return false }
+      guard !trimmedQuery.isEmpty else { return true }
+      return entry.message.localizedCaseInsensitiveContains(trimmedQuery)
+        || entry.subsystem.localizedCaseInsensitiveContains(trimmedQuery)
+        || entry.category.localizedCaseInsensitiveContains(trimmedQuery)
+        || entry.level.displayName.localizedCaseInsensitiveContains(trimmedQuery)
+    }
+  }
+
+  private var exportText: String {
+    Self.formatExportText(for: filteredEntries)
+  }
+
   var body: some View {
-    // The sheet is built when it opens, and what `body` doesn’t read itself would be out of date there.
-    let export = LogExportView(exportText: exportText)
     Group {
-      if let logService = logService {
-        LogContentView(
+      if let logService {
+        LogConsoleBody(
           logService: logService,
-          showingFilters: $showingFilters,
+          allEntries: allEntries,
+          filteredEntries: filteredEntries,
+          selectedSeverity: $selectedSeverity,
           showingLogDetail: $showingLogDetail,
-          showingExportSheet: $showingExportSheet,
-          exportText: $exportText
+          exportText: exportText,
+          onSelectTimeRange: updateTimeRange
         )
-      } else if let error = error {
-        ErrorView(error: error, onRetry: initializeLogService)
+      } else if let error {
+        SystemLogErrorView(error: error, onRetry: initializeLogService)
       } else {
         SystemLogLoadingView()
       }
     }
-    .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
+    .background(theme.surface(.canvas))
     .navigationTitle("System Logs")
     .modifier(SystemLogInlineTitleModifier())
+    .searchable(text: $searchText, prompt: "Search logs…")
     .toolbar {
       if logService != nil {
         ToolbarItem(placement: .primaryAction) {
           Menu {
             Button {
-              Task {
-                await logService?.loadRecentLogs()
-              }
+              Task { await logService?.loadRecentLogs() }
             } label: {
               Label("Refresh", systemImage: "arrow.clockwise")
             }
-            
+
             Button {
-              showingFilters = true
+              toggleCatbirdSubsystemFilter()
             } label: {
-              Label("Filters", systemImage: "line.3.horizontal.decrease.circle")
+              Label(
+                catbirdLogsOnly ? "Show All Subsystems" : "Catbird Logs Only",
+                systemImage: catbirdLogsOnly ? "checkmark.circle.fill" : "line.3.horizontal.decrease.circle"
+              )
             }
-            
-            Button {
-              logService?.clearLogs()
+
+            ShareLink(item: exportText) {
+              Label("Export Logs", systemImage: "square.and.arrow.up")
+            }
+            .disabled(filteredEntries.isEmpty)
+
+            Divider()
+
+            Button(role: .destructive) {
+              showingClearConfirmation = true
             } label: {
-              Label("Clear", systemImage: "trash")
+              Label("Clear Logs", systemImage: "trash")
             }
-            
-            Button {
-              exportText = logService?.exportLogsAsText() ?? ""
-              showingExportSheet = true
-            } label: {
-              Label("Export", systemImage: "square.and.arrow.up")
-            }
+            .disabled(allEntries.isEmpty)
           } label: {
             Image(systemName: "ellipsis.circle")
               .accessibilityLabel("More")
@@ -71,24 +97,27 @@ struct SystemLogView: View {
         }
       }
     }
-    .sheet(isPresented: $showingFilters) {
-      if let logService = logService {
-        LogFilterView(logService: logService)
+    .confirmationDialog(
+      "Clear System Logs?",
+      isPresented: $showingClearConfirmation,
+      titleVisibility: .visible
+    ) {
+      Button("Clear Logs", role: .destructive) {
+        logService?.clearLogs()
       }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("This clears the loaded log entries from this view. You can refresh to reload recent logs from the system.")
     }
     .sheet(item: $showingLogDetail) { logEntry in
-      LogDetailView(logEntry: logEntry)
-    }
-    .sheet(isPresented: $showingExportSheet) {
-      export
+      SystemLogDetailView(logEntry: logEntry)
     }
     .appDisplayScale(appState: appState)
-    .contrastAwareBackground(appState: appState, defaultColor: Color.systemBackground)
     .task {
       await initializeLogService()
     }
   }
-  
+
   private func initializeLogService() async {
     do {
       let service = try SystemLogService()
@@ -104,465 +133,126 @@ struct SystemLogView: View {
       }
     }
   }
+
+  private func updateTimeRange(_ range: LogTimeRange) {
+    guard let logService else { return }
+    var updated = logService.filterSettings
+    updated.timeRange = range
+    Task {
+      await logService.updateFilter(updated)
+    }
+  }
+
+  private func toggleCatbirdSubsystemFilter() {
+    guard let logService else { return }
+    Motion.withAnimation(Motion.instant, reduceMotion: reduceMotion) {
+      catbirdLogsOnly.toggle()
+    }
+    var updated = logService.filterSettings
+    updated.subsystems = catbirdLogsOnly ? [OSLog.subsystem] : []
+    Task {
+      await logService.updateFilter(updated)
+    }
+  }
+
+  private static func formatExportText(for entries: [LogEntry]) -> String {
+    let formatter = DateFormatter()
+    formatter.dateStyle = .short
+    formatter.timeStyle = .medium
+    return entries.map { entry in
+      let timestamp = formatter.string(from: entry.timestamp)
+      return "[\(timestamp)] [\(entry.level.displayName)] [\(entry.category)] \(entry.message)"
+    }.joined(separator: "\n")
+  }
 }
 
-// MARK: - Log Content View
+// MARK: - Console Body
 
-private struct LogContentView: View {
-  @Bindable var logService: SystemLogService
-  @Binding var showingFilters: Bool
+private struct LogConsoleBody: View {
+  let logService: SystemLogService
+  let allEntries: [LogEntry]
+  let filteredEntries: [LogEntry]
+  @Binding var selectedSeverity: SystemLogSeverityFilter
   @Binding var showingLogDetail: LogEntry?
-  @Binding var showingExportSheet: Bool
-  @Binding var exportText: String
-  @Environment(\.catbirdTheme) private var theme
-  
+  let exportText: String
+  let onSelectTimeRange: (LogTimeRange) -> Void
+
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  private func count(for filter: SystemLogSeverityFilter) -> Int {
+    guard filter != .all else { return allEntries.count }
+    return allEntries.reduce(0) { $0 + (filter.matches($1.level) ? 1 : 0) }
+  }
+
   var body: some View {
     VStack(spacing: 0) {
-      // Status bar with entry count and filters
-      StatusBarView(logService: logService)
-      
-      // Log entries list
-      if logService.logEntries.isEmpty {
-        EmptyStateView(isLoading: logService.isLoading)
-      } else {
-        LogListView(
-          entries: logService.logEntries,
-          isLoading: logService.isLoading,
-          showingLogDetail: $showingLogDetail
-        )
-      }
-    }
-    .background(theme.surface(.canvas))
-  }
-}
-
-// MARK: - Status Bar
-
-private struct StatusBarView: View {
-  let logService: SystemLogService
-  
-  var body: some View {
-    HStack {
-      Text("\(logService.logEntries.count) entries", comment: "Count of system log entries shown in the status bar.")
-        .appCaption()
-        .foregroundStyle(.secondary)
-      
-      if !logService.filterSettings.searchText.isEmpty {
-        Text("• Search applied")
-          .appCaption()
-          .foregroundStyle(Color.accentColor)
-      }
-      
-      Spacer()
-      
-      if logService.isLoading {
-        ProgressView()
-          .scaleEffect(0.8)
-      }
-    }
-    .padding(.horizontal, Space.screenMargin)
-    .padding(.vertical, Space.sm)
-  }
-}
-
-// MARK: - Empty State
-
-private struct EmptyStateView: View {
-  let isLoading: Bool
-  
-  var body: some View {
-    VStack(spacing: 16) {
-      if isLoading {
-        ProgressView("Loading logs…")
-          .progressViewStyle(CircularProgressViewStyle())
-      } else {
-        Image(systemName: "doc.text.magnifyingglass")
-          .appFont(size: 48)
-          .foregroundStyle(.secondary)
-        
-        Text("No Log Entries")
-          .appHeadline()
-          .foregroundStyle(.secondary)
-        
-        Text("Nothing matches the current filters. Change the filters or refresh to look again.")
-          .appBody()
-          .foregroundStyle(.tertiary)
-          .multilineTextAlignment(.center)
-      }
-    }
-    .padding()
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-  }
-}
-
-// MARK: - Log List
-
-private struct LogListView: View {
-  @Environment(\.catbirdTheme) private var theme
-  let entries: [LogEntry]
-  let isLoading: Bool
-  @Binding var showingLogDetail: LogEntry?
-  
-  var body: some View {
-    List {
-      ForEach(entries) { entry in
-        LogEntryRow(entry: entry) {
-          showingLogDetail = entry
-        }
-        .listRowBackground(Color.clear)
-      }
-      
-      if isLoading {
-        HStack {
-          Spacer()
-          ProgressView()
-            .padding()
-          Spacer()
-        }
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.clear)
-      }
-    }
-    .listStyle(.plain)
-    .scrollContentBackground(.hidden)
-    .background(theme.surface(.canvas))
-  }
-}
-
-// MARK: - Log Entry Row
-
-private struct LogEntryRow: View {
-  let entry: LogEntry
-  let onTap: () -> Void
-  
-  var body: some View {
-    Button(action: onTap) {
-      VStack(alignment: .leading, spacing: 4) {
-        HStack {
-          // Log level indicator
-          Image(systemName: entry.level.systemImage)
-            .foregroundStyle(entry.level.color)
-            .appFont(AppTextRole.caption)
-          
-          Text(entry.level.displayName)
-            .appCaption()
-            .foregroundStyle(entry.level.color)
-          
-          Spacer()
-          
-          Text(entry.formattedTimestamp)
-            .appCaption()
-            .foregroundStyle(.secondary)
-        }
-        
-        Text(entry.message)
-          .appBody()
-          .lineLimit(3)
-          .multilineTextAlignment(.leading)
-        
-        HStack {
-          Text(entry.subsystem)
-            .appCaption()
-            .foregroundStyle(.secondary)
-          
-          Text(verbatim: "•")
-            .appCaption()
-            .foregroundStyle(.secondary)
-          
-          Text(entry.category)
-            .appCaption()
-            .foregroundStyle(.secondary)
-        }
-      }
-      .padding(.vertical, 4)
-    }
-    .buttonStyle(PlainButtonStyle())
-  }
-}
-
-// MARK: - Error View
-
-private struct ErrorView: View {
-  let error: Error
-  let onRetry: () async -> Void
-  
-  var body: some View {
-    VStack(spacing: 16) {
-      Image(systemName: "exclamationmark.triangle")
-        .appFont(size: 48)
-        .foregroundStyle(.orange)
-      
-      Text("Couldn’t Load Logs")
-        .appHeadline()
-      
-      Text(
-        UserFacingError.message(
-          for: error,
-          action: String(localized: "load system logs", comment: "Action phrase when loading system logs fails")
-        ) ?? String(localized: "Couldn’t load system logs. Try again.", comment: "Fallback error when loading system logs fails")
+      severityChipStrip
+      CatbirdHairline()
+      SystemLogStatusBarView(
+        filteredCount: filteredEntries.count,
+        isLoading: logService.isLoading,
+        timeRange: logService.filterSettings.timeRange,
+        exportText: exportText,
+        onSelectTimeRange: onSelectTimeRange
       )
-        .appBody()
-        .foregroundStyle(.secondary)
-        .multilineTextAlignment(.center)
-      
-      Button("Retry") {
-        Task {
-          await onRetry()
-        }
-      }
-      .buttonStyle(.catbird(.primary))
-    }
-    .padding()
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-  }
-}
+      CatbirdHairline()
 
-// MARK: - Loading View
-
-private struct SystemLogLoadingView: View {
-  var body: some View {
-    VStack(spacing: 16) {
-      ProgressView()
-        .scaleEffect(1.2)
-      
-      Text("Loading logs…")
-        .appBody()
-        .foregroundStyle(.secondary)
-    }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-  }
-}
-
-// MARK: - Log Filter View
-
-private struct LogFilterView: SettingsFormContent {
-  @Environment(\.dismiss) private var dismiss
-  @Bindable var logService: SystemLogService
-  @State private var filterSettings: LogFilterSettings
-  
-  init(logService: SystemLogService) {
-    self.logService = logService
-    self._filterSettings = State(initialValue: logService.filterSettings)
-  }
-  
-  var body: some View {
-    NavigationStack {
-      Form {
-        Section("Log Levels") {
-          ForEach(LogLevel.allCases, id: \.self) { level in
-            Toggle(isOn: Binding(
-              get: { filterSettings.logLevels.contains(level) },
-              set: { isSelected in
-                if isSelected {
-                  filterSettings.logLevels.insert(level)
-                } else {
-                  filterSettings.logLevels.remove(level)
-                }
-              }
-            )) {
-              HStack {
-                Image(systemName: level.systemImage)
-                  .foregroundStyle(level.color)
-                Text(level.displayName)
-              }
+      if filteredEntries.isEmpty {
+        SystemLogEmptyStateView(isLoading: logService.isLoading)
+      } else {
+        List {
+          ForEach(filteredEntries) { entry in
+            SystemLogEntryRow(entry: entry) {
+              showingLogDetail = entry
             }
+            .listRowBackground(Color.clear)
           }
-        }
-        
-        Section("Time Range") {
-          Picker("Time Range", selection: $filterSettings.timeRange) {
-            ForEach(LogTimeRange.allCases, id: \.self) { range in
-              Text(range.displayName).tag(range)
-            }
-          }
-          .modifier(SystemLogWheelPickerModifier())
-        }
-        
-        Section("Search") {
-          TextField("Search message text", text: $filterSettings.searchText)
-        }
-        
-        Section("Subsystems") {
-          Toggle("Show only Catbird logs", isOn: Binding(
-            get: { filterSettings.subsystems.contains(OSLog.subsystem) },
-            set: { isSelected in
-              if isSelected {
-                filterSettings.subsystems = [OSLog.subsystem]
-              } else {
-                filterSettings.subsystems = []
-              }
-            }
-          ))
-        }
-      }
-      .navigationTitle("Log Filters")
-      .modifier(SystemLogInlineTitleModifier())
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel", systemImage: "xmark") {
-            dismiss()
-          }
-        }
-        
-        ToolbarItem(placement: .primaryAction) {
-          Button("Apply") {
-            Task {
-              await logService.updateFilter(filterSettings)
-              dismiss()
-            }
-          }
-        }
-      }
-    }
-  }
-}
 
-// MARK: - Log Detail View
-
-private struct LogDetailView: View {
-  @Environment(\.dismiss) private var dismiss
-  let logEntry: LogEntry
-  
-  var body: some View {
-    NavigationStack {
-      ScrollView {
-        VStack(alignment: .leading, spacing: 16) {
-          // Header info
-          VStack(alignment: .leading, spacing: 8) {
+          if logService.isLoading {
             HStack {
-              Image(systemName: logEntry.level.systemImage)
-                .foregroundStyle(logEntry.level.color)
-              Text(logEntry.level.displayName)
-                .appHeadline()
-                .foregroundStyle(logEntry.level.color)
+              Spacer()
+              ProgressView()
+                .padding(Space.md)
               Spacer()
             }
-            
-            Text(logEntry.fullTimestamp)
-              .appBody()
-              .foregroundStyle(.secondary)
-          }
-          
-          // Message
-          VStack(alignment: .leading, spacing: 4) {
-            Text("Message")
-              .appSubheadline()
-              .fontWeight(.semibold)
-            
-            Text(logEntry.message)
-              .appBody()
-              .textSelection(.enabled)
-          }
-          
-          // Metadata
-          VStack(alignment: .leading, spacing: 8) {
-            Text("Metadata")
-              .appSubheadline()
-              .fontWeight(.semibold)
-            
-            DetailRow(label: "Subsystem", value: logEntry.subsystem)
-            DetailRow(label: "Category", value: logEntry.category)
-            DetailRow(label: "Process", value: logEntry.process)
-            DetailRow(label: "Thread", value: String(logEntry.thread))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
           }
         }
-        .padding()
-      }
-      .navigationTitle("Log Entry")
-      .modifier(SystemLogInlineTitleModifier())
-      .toolbar {
-        ToolbarItem(placement: .primaryAction) {
-          Button("Done") {
-            dismiss()
-          }
-        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
       }
     }
   }
-}
 
-private struct DetailRow: View {
-  let label: LocalizedStringKey
-  let value: String
-  
-  var body: some View {
-    HStack {
-      Text(label)
-        .appCaption()
-        .foregroundStyle(.secondary)
-        .frame(minWidth: 80, alignment: .leading)
-      
-      Text(value)
-        .appCaption()
-        .textSelection(.enabled)
-      
-      Spacer()
+  private var severityChipStrip: some View {
+    ScrollView(.horizontal, showsIndicators: false) {
+      HStack(spacing: Space.sm) {
+        ForEach(SystemLogSeverityFilter.allCases) { filter in
+          let itemCount = count(for: filter)
+          CatbirdChip(
+            title: Text(verbatim: "\(filter.title) (\(itemCount))"),
+            isSelected: selectedSeverity == filter,
+            size: .sm
+          ) {
+            Motion.withAnimation(Motion.instant, reduceMotion: reduceMotion) {
+              selectedSeverity = filter
+            }
+          }
+          .monospacedDigit()
+          .accessibilityIdentifier("system-logs-filter-\(filter.rawValue)")
+        }
+      }
+      .padding(.horizontal, Space.screenMargin)
+      .padding(.vertical, Space.xs)
     }
   }
 }
-
-// MARK: - Log Export View
-
-private struct LogExportView: View {
-  @Environment(\.dismiss) private var dismiss
-  let exportText: String
-  
-  var body: some View {
-    NavigationStack {
-      ScrollView {
-        Text(exportText)
-          .appFont(AppTextRole.caption.monospaced())
-          .textSelection(.enabled)
-          .padding()
-      }
-      .navigationTitle("Export Logs")
-      .modifier(SystemLogInlineTitleModifier())
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Done") {
-            dismiss()
-          }
-        }
-        
-        ToolbarItem(placement: .primaryAction) {
-          ShareLink(item: exportText) {
-            Image(systemName: "square.and.arrow.up")
-          }
-        }
-      }
-    }
-  }
-}
-
-// MARK: - Helpers
-
-private struct SystemLogInlineTitleModifier: ViewModifier {
-  func body(content: Content) -> some View {
-    #if os(iOS)
-    content.toolbarTitleDisplayMode(.inline)
-    #else
-    content
-    #endif
-  }
-}
-
-private struct SystemLogWheelPickerModifier: ViewModifier {
-  func body(content: Content) -> some View {
-    #if os(iOS)
-    content.pickerStyle(WheelPickerStyle())
-    #else
-    content
-    #endif
-  }
-}
-
-// MARK: - Preview
 
 #if DEBUG
-#Preview {
-  AsyncPreviewContent { appState in
-    SystemLogView()
+  #Preview {
+    AsyncPreviewContent { _ in
+      SystemLogView()
+    }
   }
-}
 #endif
-

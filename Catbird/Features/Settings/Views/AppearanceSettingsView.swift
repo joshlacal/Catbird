@@ -181,7 +181,7 @@ struct AccentColorPicker: View {
                     .foregroundStyle(option.onAccentColor(for: colorScheme))
                 }
               }
-              .shadow(color: option.chromeColor(for: colorScheme).opacity(0.4), radius: 3, y: 1)
+              .catbirdElevation(.raised)
 
             Text(option.displayName)
               .appFont(AppTextRole.caption2)
@@ -195,7 +195,7 @@ struct AccentColorPicker: View {
         .accessibilityAddTraits(selection == option.rawValue ? .isSelected : [])
       }
     }
-    .padding(.vertical, 8)
+    .padding(.vertical, Space.sm)
   }
 }
 

@@ -59,7 +59,9 @@ struct CircleViewLifecycleTests {
 
   @Test("CircleManagementView keys on appState.userDID, guards rendering by active userDID, and uses shared modifiers")
   func circleManagementViewEnforcesAccountIsolation() throws {
-    let source = try sourceFile("Catbird/Features/Circles/Views/CircleManagementView.swift")
+    let source =
+      try sourceFile("Catbird/Features/Circles/Views/CircleManagementView.swift")
+      + sourceFile("Catbird/Features/Circles/Views/CircleManagementView+Actions.swift")
     #expect(source.contains(".task(id: appState.userDID)"))
     #expect(source.contains("model.userDID == appState.userDID"))
     #expect(source.contains(".circleBackupSetupSheet("))

@@ -858,7 +858,7 @@ struct ChatDataExportView: View {
 
   var body: some View {
     NavigationStack {
-      VStack(spacing: 20) {
+      VStack(spacing: Space.xl) {
         Image(systemName: "square.and.arrow.up.circle")
           .appFont(size: 64)
           .foregroundStyle(.tint)
@@ -872,7 +872,7 @@ struct ChatDataExportView: View {
           .multilineTextAlignment(.center)
           .foregroundStyle(.secondary)
 
-        VStack(spacing: 12) {
+        VStack(spacing: Space.md) {
           if let fileSize {
             Text("File size: \(fileSize.formatted(.byteCount(style: .file)))", comment: "Exported chat data file size label (%@ = formatted byte count)")
               .appFont(AppTextRole.caption)

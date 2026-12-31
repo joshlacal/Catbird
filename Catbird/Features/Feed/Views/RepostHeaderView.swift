@@ -11,6 +11,7 @@ import SwiftUI
 struct RepostHeaderView: View {
   @Environment(AppState.self) private var appState: AppState?
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.catbirdTheme) private var theme
   /// The reposter fields the header renders. The full profile is about 2 KB
   /// inline, and every view temporary in the body would copy it.
   private let reposterDID: DID
@@ -51,8 +52,16 @@ struct RepostHeaderView: View {
   /// badge keeps the surrounding typography and truncation.
   private var repostedByText: Text {
     let hideBadges = appState?.preferencesManager.hideVerificationBadges ?? false
-    return RepostHeaderLabel.title(name: reposterName, badge: VerificationBadge.inlineText(
-      for: reposterVerification, did: reposterDID, hideBadges: hideBadges))
+    return RepostHeaderLabel.title(
+      name: reposterName,
+      badge: VerificationBadge.inlineText(
+        for: reposterVerification,
+        did: reposterDID,
+        hideBadges: hideBadges,
+        theme: theme
+      ),
+      fontManager: appState?.fontManager ?? .environmentDefault
+    )
   }
 
   private var repostedByAccessibilityLabel: String {
@@ -78,13 +87,13 @@ struct RepostHeaderLabel: View {
   var body: some View {
     HStack(alignment: .center, spacing: Space.xs) {
       Image(systemName: "arrow.2.squarepath")
-        .foregroundColor(metadataColor)
+        .foregroundStyle(metadataColor)
         .appFont(AppTextRole.subheadline)
 
       title
         .appFont(AppTextRole.body)
         .textScale(.secondary)
-        .foregroundColor(metadataColor)
+        .foregroundStyle(metadataColor)
         .lineLimit(1)
         .truncationMode(.tail)
         .allowsTightening(true)
@@ -92,12 +101,17 @@ struct RepostHeaderLabel: View {
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityLabel(accessibilityTitle)
     }
-    .padding(.leading, 3)
+    .padding(.leading, Space.xs)
   }
 
-  static func title(name: String, badge: Text?) -> Text {
+  static func title(
+    name: String,
+    badge: Text?,
+    fontManager: FontManager = .environmentDefault
+  ) -> Text {
     if let badge {
-      let nameWithBadge = Text(name) + Text(verbatim: " ") + badge.font(.caption2)
+      let nameWithBadge =
+        Text(name) + Text(verbatim: " ") + badge.appFont(AppTextRole.caption2, fontManager: fontManager)
       return Text(
         "Reposted by \(nameWithBadge)",
         comment: "Repost attribution header — variable is the reposter's display name or handle"

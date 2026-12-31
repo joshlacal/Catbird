@@ -27,9 +27,7 @@ struct PostShareLiveServices {
   }
 
   func makeModel() -> PostShareModel {
-    // Kept apart from the search field's model, whose results a lookup must not disturb.
-    let people = ShareRecipientSelectionModel.live(appState: appState, sceneContext: sceneContext)
-    return PostShareModel(
+    PostShareModel(
       services: .init(
         isOriginValid: { isOriginValid },
         isOnline: { NetworkMonitor.shared.isConnected },
@@ -42,15 +40,14 @@ struct PostShareLiveServices {
         sendEncrypted: { conversationID, messageID, body in
           try await sendEncrypted(to: conversationID, messageID: messageID, body: body)
         },
-        resolvePerson: { did in
-          if let conversationID = await people.select(recipientDID: did) { return conversationID }
-          throw PostShareSendError(
-            message: people.errorMessage ?? ShareRecipientError.message(for: ShareRecipientError.lookupFailed))
-        },
+        resolvePerson: { did in try await resolvePerson(did: did) },
         failureMessage: { Self.failureMessage(for: $0) },
         announce: { announce($0) },
         refreshEncrypted: { conversationID in
           _ = try? await appState.mlsCoordinator?.syncConversation(conversationId: conversationID)
+        },
+        prepareEncryptedBatch: { conversationIDs in
+          try await prepareEncryptedBatch(conversationIDs: conversationIDs)
         }
       ),
       attempts: .shared,
@@ -60,14 +57,34 @@ struct PostShareLiveServices {
 
   // MARK: - Sending
 
+  struct EncryptedBatchSnapshot: Sendable {
+    let pendingRequestIDs: Set<String>
+    let membersByConversationID: [String: [String]]
+  }
+
+  private func resolvePerson(did: String) async throws -> String {
+    do {
+      return try await ShareRecipientSelectionModel.resolveConversation(
+        recipientDID: did,
+        accountDID: accountDID,
+        appState: appState,
+        isOriginValid: { isOriginValid }
+      )
+    } catch let error as ShareRecipientError {
+      throw error
+    } catch is CancellationError {
+      throw isOriginValid ? CancellationError() : ShareRecipientError.accountChanged
+    } catch {
+      throw PostShareSendError(message: ShareRecipientError.message(for: error))
+    }
+  }
+
   private func sendBluesky(to conversationID: String, note: String) async throws {
     let post = postBox.value
     try Self.checkShareable(post)
     let chats = appState.chatManager
-    // Any older error isn't about this send, and must not be given as its reason.
-    chats.errorState = nil
     var wasDelivered = false
-    let sent = await chats.sendMessage(
+    let result = await chats.sendMessageResult(
       convoId: conversationID,
       text: note,
       embed: .appBskyEmbedRecord(
@@ -75,29 +92,65 @@ struct PostShareLiveServices {
       onConfirmedMessage: { _ in wasDelivered = true }
     )
     // The server can accept a message and the send still be cut short, and trying again would send it twice.
-    guard !sent, !wasDelivered else { return }
-    let message = chats.errorState?.errorDescription
-    // The sheet shows this failure, so the chat list shouldn't raise it again later.
-    chats.errorState = nil
-    throw PostShareSendError(message: message ?? ChatFailureMessage.genericText(for: .sendMessage))
+    if case .success = result { return }
+    guard !wasDelivered else { return }
+    guard case .failure(let error) = result else {
+      throw PostShareSendError(message: ChatFailureMessage.genericText(for: .sendMessage))
+    }
+    throw PostShareSendError(message: error.errorDescription ?? ChatFailureMessage.genericText(for: .sendMessage))
   }
 
-  private func sendEncrypted(to conversationID: String, messageID: String, body: String) async throws {
+  private func prepareEncryptedBatch(
+    conversationIDs: [String]
+  ) async throws -> PostShareEncryptedSender {
     try Self.checkShareable(postBox.value)
+    guard isOriginValid else { throw ShareRecipientError.accountChanged }
     guard let coordinator = await appState.getOrOpenMLSCoordinator() else {
       throw PostShareSendError(message: ChatFailureMessage.genericText(for: .sendMessage))
     }
     guard isOriginValid else { throw ShareRecipientError.accountChanged }
-    // The list can be minutes old, so check again for what would make a send wrong or pointless.
-    guard try await !MLSShareConversationLoader.pendingRequestIDs(coordinator).contains(conversationID) else {
-      throw PostShareSendError(message: PostShareTarget.cannotMessageReason)
-    }
-    let members = try? await coordinator.listMembers(conversationId: conversationID)
-    guard !MLSConversationDataSource.isLocalAccountRemoved(members: members, currentUserDID: accountDID) else {
-      throw PostShareSendError(message: PostShareTarget.removedReason)
-    }
+    // The list can be minutes old, so fetch pending requests and members once for the whole batch.
+    let pendingRequestIDs = try await MLSShareConversationLoader.pendingRequestIDs(coordinator)
     guard isOriginValid else { throw ShareRecipientError.accountChanged }
-    _ = try await coordinator.sendMessage(conversationId: conversationID, messageId: messageID, text: body)
+    let membersByConversationID = await coordinator.listMembersBatch(conversationIds: conversationIDs)
+    guard isOriginValid else { throw ShareRecipientError.accountChanged }
+    let snapshot = EncryptedBatchSnapshot(
+      pendingRequestIDs: pendingRequestIDs,
+      membersByConversationID: membersByConversationID
+    )
+    return Self.makeEncryptedBatchSender(
+      snapshot: snapshot,
+      accountDID: accountDID,
+      isOriginValid: { isOriginValid },
+      sendMessage: { conversationID, messageID, body in
+        _ = try await coordinator.sendMessage(conversationId: conversationID, messageId: messageID, text: body)
+      }
+    )
+  }
+
+  static func makeEncryptedBatchSender(
+    snapshot: EncryptedBatchSnapshot,
+    accountDID: String,
+    isOriginValid: @escaping @MainActor () -> Bool,
+    sendMessage: @escaping PostShareEncryptedSender
+  ) -> PostShareEncryptedSender {
+    { conversationID, messageID, body in
+      guard isOriginValid() else { throw ShareRecipientError.accountChanged }
+      guard !snapshot.pendingRequestIDs.contains(conversationID) else {
+        throw PostShareSendError(message: PostShareTarget.cannotMessageReason)
+      }
+      let members = snapshot.membersByConversationID[conversationID]
+      guard !MLSConversationDataSource.isLocalAccountRemoved(members: members, currentUserDID: accountDID) else {
+        throw PostShareSendError(message: PostShareTarget.removedReason)
+      }
+      guard isOriginValid() else { throw ShareRecipientError.accountChanged }
+      try await sendMessage(conversationID, messageID, body)
+    }
+  }
+
+  private func sendEncrypted(to conversationID: String, messageID: String, body: String) async throws {
+    let sender = try await prepareEncryptedBatch(conversationIDs: [conversationID])
+    try await sender(conversationID, messageID, body)
   }
 
   /// Recheck the record at send time even if the sheet hid its share controls.
@@ -109,10 +162,8 @@ struct PostShareLiveServices {
 
   /// The encrypted message for a shared post. Falls back to its address if the preview can't be encoded.
   static func encryptedBody(for post: AppBskyFeedDefs.PostView, note: String) -> String {
-    if let encoded = try? MLSMessagePayload.text(note, embed: .post(PendingChatShare.makeMLSPostEmbed(from: post)))
-      .encodeToJSON(),
-      let body = String(data: encoded, encoding: .utf8)
-    {
+    let payload = MLSMessagePayload.text(note, embed: .post(PendingChatShare.makeMLSPostEmbed(from: post)))
+    if let encoded = try? payload.encodeToJSON(), let body = String(data: encoded, encoding: .utf8) {
       return body
     }
     let address = post.uri.uriString()
@@ -126,9 +177,11 @@ struct PostShareLiveServices {
     default: ChatFailureMessage.text(for: error, context: .sendMessage)
     }
   }
+}
 
-  // MARK: - After the sheet
+// MARK: - After the sheet
 
+extension PostShareLiveServices {
   private func announce(_ announcement: PostShareAnnouncement) {
     switch announcement {
     case .sent(let target, let conversation):

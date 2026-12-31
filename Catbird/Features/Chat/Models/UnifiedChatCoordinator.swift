@@ -27,6 +27,24 @@ final class UnifiedChatCoordinator {
   }
 
   private(set) var conversations: [UnifiedConversation] = []
+  private(set) var pinnedConversations: [UnifiedConversation] = []
+  private(set) var unpinnedConversations: [UnifiedConversation] = []
+
+  /// Ordered pinned conversation IDs for the active account, synced from `ChatInboxTriageStore`.
+  var pinnedConversationIDs: [String] = [] {
+    didSet {
+      guard pinnedConversationIDs != oldValue else { return }
+      recompute()
+    }
+  }
+
+  /// Manually marked-unread conversation IDs for the active account, synced from `ChatInboxTriageStore`.
+  var manuallyUnreadConversationIDs: Set<String> = [] {
+    didSet {
+      guard manuallyUnreadConversationIDs != oldValue else { return }
+      recompute()
+    }
+  }
 
   /// Set by ChatTabView / MacOSChatContentView from `appState.chatManager.acceptedConversations`
   var blueskyConversations: [ChatBskyConvoDefs.ConvoView] = [] {
@@ -135,6 +153,46 @@ final class UnifiedChatCoordinator {
       && !isLabyrinthBackupConfiguredOrDismissed
   }
 
+  func isPinned(_ conversationID: String) -> Bool {
+    pinnedConversationIDs.contains(conversationID)
+  }
+
+  func isManuallyUnread(_ conversationID: String) -> Bool {
+    manuallyUnreadConversationIDs.contains(conversationID)
+  }
+
+  func isEffectivelyUnread(_ item: UnifiedConversation) -> Bool {
+    item.isUnread || manuallyUnreadConversationIDs.contains(item.id)
+  }
+
+  /// Returns pinned and unpinned conversations matching the given inbox filter
+  /// while preserving server and activity order within each partition.
+  func filteredPartitions(
+    for filter: ChatInboxFilter
+  ) -> (pinned: [UnifiedConversation], unpinned: [UnifiedConversation]) {
+    let effectiveFilter: ChatInboxFilter =
+      ChatInboxFilter.availableFilters(mlsEnabled: mlsEnabled).contains(filter) ? filter : .all
+    switch effectiveFilter {
+    case .all:
+      return (pinnedConversations, unpinnedConversations)
+    case .unread:
+      return (
+        pinnedConversations.filter { isEffectivelyUnread($0) },
+        unpinnedConversations.filter { isEffectivelyUnread($0) }
+      )
+    case .encrypted:
+      return (
+        pinnedConversations.filter(\.isMLS),
+        unpinnedConversations.filter(\.isMLS)
+      )
+    case .bluesky:
+      return (
+        pinnedConversations.filter(\.isBluesky),
+        unpinnedConversations.filter(\.isBluesky)
+      )
+    }
+  }
+
   func reset() {
     blueskyConversations = []
     blueskyLoading = false
@@ -144,6 +202,10 @@ final class UnifiedChatCoordinator {
     mlsEnabled = false
     localEncryptedMessageCount = 0
     isLabyrinthBackupConfiguredOrDismissed = false
+    pinnedConversationIDs = []
+    manuallyUnreadConversationIDs = []
+    pinnedConversations = []
+    unpinnedConversations = []
     conversations = []
   }
 
@@ -152,35 +214,48 @@ final class UnifiedChatCoordinator {
     // system events and deleted messages, which would sink active groups below
     // stale chats. MLS conversations are merged in around that order by activity.
     let bsky = blueskyConversations.map { UnifiedConversation.bluesky($0) }
+    let merged: [UnifiedConversation]
 
-    guard mlsEnabled, !mlsState.conversations.isEmpty else {
-      conversations = bsky
-      return
-    }
-
-    let mls = mlsState.conversations.map { convo in
-      UnifiedConversation.mls(
-        conversation: convo,
-        participants: mlsState.participants[convo.conversationID] ?? [],
-        unreadCount: mlsState.unreadCounts[convo.conversationID] ?? 0,
-        lastMessage: mlsState.lastMessages[convo.conversationID],
-        memberChange: mlsState.memberChanges[convo.conversationID],
-        lastActivityDate: mlsState.latestActivity[convo.conversationID] ?? convo.createdAt
-      )
-    }
-    .sorted { $0.lastActivityDate > $1.lastActivityDate }
-
-    var merged: [UnifiedConversation] = []
-    merged.reserveCapacity(bsky.count + mls.count)
-    var mlsIndex = mls.startIndex
-    for convo in bsky {
-      while mlsIndex < mls.endIndex, mls[mlsIndex].lastActivityDate > convo.lastActivityDate {
-        merged.append(mls[mlsIndex])
-        mlsIndex += 1
+    if !mlsEnabled || mlsState.conversations.isEmpty {
+      merged = bsky
+    } else {
+      let mls = mlsState.conversations.map { convo in
+        UnifiedConversation.mls(
+          conversation: convo,
+          participants: mlsState.participants[convo.conversationID] ?? [],
+          unreadCount: mlsState.unreadCounts[convo.conversationID] ?? 0,
+          lastMessage: mlsState.lastMessages[convo.conversationID],
+          memberChange: mlsState.memberChanges[convo.conversationID],
+          lastActivityDate: mlsState.latestActivity[convo.conversationID] ?? convo.createdAt
+        )
       }
-      merged.append(convo)
+      .sorted { $0.lastActivityDate > $1.lastActivityDate }
+
+      var combined: [UnifiedConversation] = []
+      combined.reserveCapacity(bsky.count + mls.count)
+      var mlsIndex = mls.startIndex
+      for convo in bsky {
+        while mlsIndex < mls.endIndex, mls[mlsIndex].lastActivityDate > convo.lastActivityDate {
+          combined.append(mls[mlsIndex])
+          mlsIndex += 1
+        }
+        combined.append(convo)
+      }
+      combined.append(contentsOf: mls[mlsIndex...])
+      merged = combined
     }
-    merged.append(contentsOf: mls[mlsIndex...])
-    conversations = merged
+
+    if pinnedConversationIDs.isEmpty {
+      pinnedConversations = []
+      unpinnedConversations = merged
+      conversations = merged
+    } else {
+      let pinnedSet = Set(pinnedConversationIDs)
+      let pinned = merged.filter { pinnedSet.contains($0.id) }
+      let unpinned = merged.filter { !pinnedSet.contains($0.id) }
+      pinnedConversations = pinned
+      unpinnedConversations = unpinned
+      conversations = pinned + unpinned
+    }
   }
 }

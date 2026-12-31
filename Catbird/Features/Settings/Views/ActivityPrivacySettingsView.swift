@@ -82,12 +82,12 @@ struct ActivityPrivacySettingsView: View {
             }
             ForEach(ActivityPrivacyOption.allCases) { option in
               Button { select(option, in: editor) } label: {
-                HStack(alignment: .top, spacing: 12) {
+                HStack(alignment: .top, spacing: Space.md) {
                   Image(systemName: editor.displayedValue?.allowSubscriptions == option.rawValue
                     ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(Color.accentColor)
                     .accessibilityHidden(true)
-                  VStack(alignment: .leading, spacing: 4) {
+                  VStack(alignment: .leading, spacing: Space.xs) {
                     Text(option.title).foregroundStyle(.primary)
                     Text(option.subtitle).appFont(AppTextRole.footnote).foregroundStyle(.secondary)
                   }

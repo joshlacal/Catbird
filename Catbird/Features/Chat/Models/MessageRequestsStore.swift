@@ -9,10 +9,37 @@ enum MessageRequestAcceptance: Hashable, Sendable {
   case encrypted(conversationID: String)
 }
 
+/// Retains an accepted request whose initial reply failed to send so the user
+/// can retry only the send in the same account and conversation.
+struct MessageRequestPendingReplyRetry: Equatable, Identifiable, Sendable {
+  let accountDID: String
+  let item: MessageRequestItem
+  let acceptance: MessageRequestAcceptance
+  let unsentText: String
+  let messageID: String?
+  let failureMessage: String
+
+  var id: String { "\(accountDID):\(item.id)" }
+}
+
+/// Outcome of accepting a message request with an optional initial reply,
+/// or retrying a failed initial reply for an already-accepted request.
+enum MessageRequestAcceptAndReplyResult: Hashable, Sendable {
+  /// The request was accepted and (when non-empty) the initial reply was delivered.
+  case accepted(MessageRequestAcceptance)
+  /// The request was accepted, but the initial reply failed to send. Retry only the send.
+  case acceptedReplyFailed(acceptance: MessageRequestAcceptance, unsentText: String, message: String)
+  /// Acceptance failed before the request was accepted.
+  case acceptFailed
+  /// The operation was cancelled or the active account/session changed.
+  case cancelled
+}
+
 /// Data and actions behind the Message Requests sheet. The live store talks to
 /// Bluesky chat and the MLS manager; the DEBUG UI fixture supplies canned data.
 @MainActor
 protocol MessageRequestsStore: AnyObject, Observable {
+  var accountDID: String { get }
   var blueskyRequests: [MessageRequestItem] { get }
   var outgoingJoinRequests: [ChatBskyGroupDefs.JoinRequestConvoView] { get }
   var hasUnreadBlueskyRequests: Bool { get }
@@ -24,6 +51,7 @@ protocol MessageRequestsStore: AnyObject, Observable {
   var isLoading: Bool { get }
   var hasLoaded: Bool { get }
   var inFlight: [MessageRequestItem.ID: MessageRequestDecision] { get }
+  var pendingReplyRetries: [MessageRequestPendingReplyRetry] { get }
   var errorMessage: String? { get set }
   /// Verified encrypted requests open through `MLSRequestConversationGate`.
   var usesVerifiedEncryptedDetail: Bool { get }
@@ -31,8 +59,19 @@ protocol MessageRequestsStore: AnyObject, Observable {
   func refresh() async
   /// Accepts the request. Returns where to go on success, nil on failure.
   func accept(_ item: MessageRequestItem) async -> MessageRequestAcceptance?
+  /// Accepts the request and immediately sends a first reply when `text` is non-empty.
+  func acceptAndReply(_ item: MessageRequestItem, text: String) async -> MessageRequestAcceptAndReplyResult
+  /// Retries sending the initial reply for an already-accepted request without accepting again.
+  func retryAcceptedReply(
+    for acceptance: MessageRequestAcceptance,
+    text: String
+  ) async -> MessageRequestAcceptAndReplyResult
+  /// Clears any retained failed-reply retry state for one accepted conversation.
+  func clearPendingReplyRetry(for acceptance: MessageRequestAcceptance)
   /// Declines the request. Returns true once it has been removed.
   func decline(_ item: MessageRequestItem) async -> Bool
+  /// Batch-declines multiple pending Bluesky and/or encrypted requests.
+  func decline(_ items: [MessageRequestItem]) async
   /// Blocks the sender and closes the request. Returns true on success.
   func blockAndClose(_ item: MessageRequestItem) async -> Bool
   /// Declines every pending Bluesky request.
@@ -44,6 +83,12 @@ protocol MessageRequestsStore: AnyObject, Observable {
 }
 
 extension MessageRequestsStore {
+  var pendingReplyRetries: [MessageRequestPendingReplyRetry] { [] }
+
+  func pendingReplyRetry(for itemID: MessageRequestItem.ID) -> MessageRequestPendingReplyRetry? {
+    pendingReplyRetries.first { $0.item.id == itemID && $0.accountDID == accountDID }
+  }
+
   func item(withID id: MessageRequestItem.ID) -> MessageRequestItem? {
     blueskyRequests.first { $0.id == id } ?? encryptedRequests.first { $0.id == id }
   }
@@ -52,6 +97,26 @@ extension MessageRequestsStore {
     blueskyRequests.isEmpty && encryptedRequests.isEmpty && outgoingJoinRequests.isEmpty
       && groupInvitationNotes.isEmpty && savedInvitationNotes.isEmpty
   }
+
+  func decline(_ items: [MessageRequestItem]) async {
+    for item in items {
+      _ = await decline(item)
+    }
+  }
+
+  func acceptAndReply(_ item: MessageRequestItem, text: String) async -> MessageRequestAcceptAndReplyResult {
+    guard let acceptance = await accept(item) else { return .acceptFailed }
+    return .accepted(acceptance)
+  }
+
+  func retryAcceptedReply(
+    for acceptance: MessageRequestAcceptance,
+    text: String
+  ) async -> MessageRequestAcceptAndReplyResult {
+    .cancelled
+  }
+
+  func clearPendingReplyRetry(for acceptance: MessageRequestAcceptance) {}
 }
 
 // MARK: - Live Store
@@ -69,11 +134,13 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
   private(set) var isLoading = false
   private(set) var hasLoaded = false
   private(set) var inFlight: [MessageRequestItem.ID: MessageRequestDecision] = [:]
+  private(set) var pendingReplyRetries: [MessageRequestPendingReplyRetry] = []
   var errorMessage: String?
 
   let usesVerifiedEncryptedDetail = true
 
   @ObservationIgnored private let appState: AppState
+  @ObservationIgnored private let replyHooks: ReplyDeliveryHooks?
   @ObservationIgnored private var generation = UUID()
   @ObservationIgnored private var isLoadingEncrypted = false
   @ObservationIgnored private var pendingRowsByConvo: [String: CatbirdMLS.RequestRow] = [:]
@@ -84,8 +151,9 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
   private var spamLabelsByDID: [String: [ComAtprotoLabelDefs.Label]] = [:]
   private var refreshes = 0
 
-  init(appState: AppState) {
+  init(appState: AppState, replyHooks: ReplyDeliveryHooks? = nil) {
     self.appState = appState
+    self.replyHooks = replyHooks
     self.accountDID = appState.userDID
   }
 
@@ -134,6 +202,11 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
     generation = UUID()
     isLoadingEncrypted = false
     isLoading = false
+    pendingReplyRetries.removeAll()
+  }
+
+  func clearPendingReplyRetry(for acceptance: MessageRequestAcceptance) {
+    removePendingReplyRetry(for: acceptance)
   }
 
   // MARK: Loading
@@ -226,7 +299,7 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
         incoming.map { ($0.conversationId, $0) },
         uniquingKeysWith: { _, latest in latest }
       )
-      withAnimation {
+      Motion.withAnimation(.enter, reduceMotion: CatbirdAccessibilityRuntime.isReduceMotionEnabled) {
         loadedEncryptedRequests = items.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
       }
     } catch is CancellationError {
@@ -265,7 +338,9 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
         try ensureCurrent(coordinator, generation: generation)
         try await coordinator.acceptDirectRequest(requestId: row.requestId)
         try ensureCurrent(coordinator, generation: generation)
-        withAnimation { loadedEncryptedRequests.removeAll { $0.id == item.id } }
+        Motion.withAnimation(.exit, reduceMotion: CatbirdAccessibilityRuntime.isReduceMotionEnabled) {
+          loadedEncryptedRequests.removeAll { $0.id == item.id }
+        }
         await appState.loadMLSConversations()
         return .encrypted(conversationID: conversationID)
       } catch is CancellationError {
@@ -284,6 +359,53 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
         return nil
       }
     }
+  }
+
+  func acceptAndReply(_ item: MessageRequestItem, text: String) async -> MessageRequestAcceptAndReplyResult {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let generation = self.generation
+    guard !Task.isCancelled, isCurrentAccount(generation: generation) else { return .cancelled }
+    guard let acceptance = await performAcceptForReply(item) else {
+      return (!Task.isCancelled && isCurrentAccount(generation: generation)) ? .acceptFailed : .cancelled
+    }
+    guard !Task.isCancelled, isCurrentAccount(generation: generation) else { return .cancelled }
+    guard !trimmed.isEmpty else {
+      removePendingReplyRetry(for: acceptance)
+      return .accepted(acceptance)
+    }
+    guard begin(.accept, on: item) else { return .cancelled }
+    defer { end(item) }
+    return await sendAcceptedReply(
+      acceptance: acceptance,
+      item: item,
+      text: trimmed,
+      messageID: nil,
+      generation: generation
+    )
+  }
+
+  func retryAcceptedReply(
+    for acceptance: MessageRequestAcceptance,
+    text: String
+  ) async -> MessageRequestAcceptAndReplyResult {
+    let generation = self.generation
+    guard !Task.isCancelled, isCurrentAccount(generation: generation) else { return .cancelled }
+    guard let pending = pendingReplyRetry(for: acceptance) else { return .cancelled }
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else {
+      removePendingReplyRetry(for: acceptance)
+      return .accepted(acceptance)
+    }
+    guard begin(.accept, on: pending.item) else { return .cancelled }
+    defer { end(pending.item) }
+    let messageID = trimmed == pending.unsentText ? pending.messageID : nil
+    return await sendAcceptedReply(
+      acceptance: acceptance,
+      item: pending.item,
+      text: trimmed,
+      messageID: messageID,
+      generation: generation
+    )
   }
 
   func decline(_ item: MessageRequestItem) async -> Bool {
@@ -309,7 +431,9 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
         try ensureCurrent(coordinator, generation: generation)
         try await coordinator.declineDirectRequest(requestId: row.requestId)
         try ensureCurrent(coordinator, generation: generation)
-        withAnimation { loadedEncryptedRequests.removeAll { $0.id == item.id } }
+        Motion.withAnimation(.exit, reduceMotion: CatbirdAccessibilityRuntime.isReduceMotionEnabled) {
+          loadedEncryptedRequests.removeAll { $0.id == item.id }
+        }
         await reconcileEncrypted()
         return true
       } catch is CancellationError {
@@ -360,7 +484,9 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
         try ensureCurrent(coordinator, generation: generation)
         try await coordinator.declineDirectRequest(requestId: row.requestId)
         try ensureCurrent(coordinator, generation: generation)
-        withAnimation { loadedEncryptedRequests.removeAll { $0.id == item.id } }
+        Motion.withAnimation(.exit, reduceMotion: CatbirdAccessibilityRuntime.isReduceMotionEnabled) {
+          loadedEncryptedRequests.removeAll { $0.id == item.id }
+        }
         await reconcileEncrypted()
         return true
       }
@@ -400,7 +526,7 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
   // MARK: Fencing
 
   private func begin(_ decision: MessageRequestDecision, on item: MessageRequestItem) -> Bool {
-    guard appState.userDID == accountDID, inFlight[item.id] == nil else { return false }
+    guard currentAccountDID() == accountDID, inFlight[item.id] == nil else { return false }
     inFlight[item.id] = decision
     return true
   }
@@ -446,7 +572,11 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
   }
 
   private func isCurrentAccount(generation: UUID) -> Bool {
-    appState.userDID == accountDID && self.generation == generation
+    currentAccountDID() == accountDID && self.generation == generation
+  }
+
+  private func currentAccountDID() -> String {
+    replyHooks?.currentAccountDID() ?? appState.userDID
   }
 
   private static func isIncomingPending(_ consent: String) -> Bool {
@@ -498,6 +628,200 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
       avatarURL: profile?.avatarURL,
       labels: profile?.labels ?? []
     )
+  }
+}
+
+extension LiveMessageRequestsStore {
+  struct ReplyDeliveryHooks {
+    var currentAccountDID: @MainActor () -> String
+    var acceptItem: (@MainActor (MessageRequestItem) async -> MessageRequestAcceptance?)?
+    var sendBlueskyReply: (@MainActor (String, String) async -> Bool)?
+    var sendEncryptedReply: (@MainActor (String, String, String, UUID) async throws -> Void)?
+  }
+
+  fileprivate func pendingReplyRetry(for acceptance: MessageRequestAcceptance) -> MessageRequestPendingReplyRetry? {
+    pendingReplyRetries.first {
+      $0.accountDID == accountDID && $0.acceptance == acceptance
+    }
+  }
+
+  fileprivate func upsertPendingReplyRetry(_ retry: MessageRequestPendingReplyRetry) {
+    if let index = pendingReplyRetries.firstIndex(where: {
+      $0.accountDID == retry.accountDID && $0.acceptance == retry.acceptance
+    }) {
+      pendingReplyRetries[index] = retry
+    } else {
+      pendingReplyRetries.append(retry)
+    }
+  }
+
+  fileprivate func removePendingReplyRetry(for acceptance: MessageRequestAcceptance) {
+    pendingReplyRetries.removeAll {
+      $0.accountDID == accountDID && $0.acceptance == acceptance
+    }
+  }
+
+  fileprivate func performAcceptForReply(_ item: MessageRequestItem) async -> MessageRequestAcceptance? {
+    if let acceptOverride = replyHooks?.acceptItem {
+      return await acceptOverride(item)
+    }
+    return await accept(item)
+  }
+
+  fileprivate func sendAcceptedReply(
+    acceptance: MessageRequestAcceptance,
+    item: MessageRequestItem,
+    text: String,
+    messageID: String?,
+    generation: UUID
+  ) async -> MessageRequestAcceptAndReplyResult {
+    switch acceptance {
+    case .bluesky(let convoID):
+      return await sendAcceptedBlueskyReply(
+        convoID: convoID,
+        acceptance: acceptance,
+        item: item,
+        text: text,
+        generation: generation
+      )
+    case .encrypted(let conversationID):
+      return await sendAcceptedEncryptedReply(
+        conversationID: conversationID,
+        item: item,
+        text: text,
+        messageID: messageID,
+        generation: generation
+      )
+    }
+  }
+
+  private func sendAcceptedBlueskyReply(
+    convoID: String,
+    acceptance: MessageRequestAcceptance,
+    item: MessageRequestItem,
+    text: String,
+    generation: UUID
+  ) async -> MessageRequestAcceptAndReplyResult {
+    let priorError = appState.chatManager.errorState
+    let sent: Bool
+    if let sendOverride = replyHooks?.sendBlueskyReply {
+      sent = await sendOverride(convoID, text)
+    } else {
+      sent = await appState.chatManager.sendMessage(convoId: convoID, text: text)
+    }
+    guard !Task.isCancelled, isCurrentAccount(generation: generation) else { return .cancelled }
+    if sent {
+      removePendingReplyRetry(for: acceptance)
+      return .accepted(acceptance)
+    }
+    let currentError = appState.chatManager.errorState
+    let failureMessage = Self.replyFailureMessage(for: currentError, priorError: priorError)
+    if let currentError, currentError != priorError, Self.isOwnedReplySendError(currentError) {
+      appState.chatManager.errorState = priorError
+    }
+    logger.error("Accepted Bluesky request \(convoID, privacy: .public) but failed to send initial reply")
+    upsertPendingReplyRetry(
+      MessageRequestPendingReplyRetry(
+        accountDID: accountDID,
+        item: item,
+        acceptance: acceptance,
+        unsentText: text,
+        messageID: nil,
+        failureMessage: failureMessage
+      )
+    )
+    return .acceptedReplyFailed(acceptance: acceptance, unsentText: text, message: failureMessage)
+  }
+
+  private func sendAcceptedEncryptedReply(
+    conversationID: String,
+    item: MessageRequestItem,
+    text: String,
+    messageID: String?,
+    generation: UUID
+  ) async -> MessageRequestAcceptAndReplyResult {
+    let acceptance: MessageRequestAcceptance = .encrypted(conversationID: conversationID)
+    let resolvedMessageID = messageID ?? UUID().uuidString.lowercased()
+    do {
+      if let sendOverride = replyHooks?.sendEncryptedReply {
+        try await sendOverride(conversationID, resolvedMessageID, text, generation)
+      } else {
+        let coordinator = try await currentCoordinator(generation: generation)
+        try ensureCurrent(coordinator, generation: generation)
+        _ = try await coordinator.sendMessage(
+          conversationId: conversationID,
+          messageId: resolvedMessageID,
+          text: text
+        )
+        try ensureCurrent(coordinator, generation: generation)
+      }
+      guard !Task.isCancelled, isCurrentAccount(generation: generation) else { return .cancelled }
+      removePendingReplyRetry(for: acceptance)
+      return .accepted(acceptance)
+    } catch is CancellationError {
+      return .cancelled
+    } catch {
+      guard !Task.isCancelled, isCurrentAccount(generation: generation) else { return .cancelled }
+      logger.error(
+        """
+        Accepted encrypted request \(conversationID, privacy: .public) \
+        but failed to send initial reply: \(error.localizedDescription, privacy: .public)
+        """
+      )
+      let failureMessage = Self.defaultReplyFailureMessage
+      upsertPendingReplyRetry(
+        MessageRequestPendingReplyRetry(
+          accountDID: accountDID,
+          item: item,
+          acceptance: acceptance,
+          unsentText: text,
+          messageID: resolvedMessageID,
+          failureMessage: failureMessage
+        )
+      )
+      return .acceptedReplyFailed(acceptance: acceptance, unsentText: text, message: failureMessage)
+    }
+  }
+
+  private static var defaultReplyFailureMessage: String {
+    String(
+      localized: "Request accepted, but your reply couldn’t be sent. Try sending it again.",
+      comment: "Message shown when a message request is accepted but the initial reply fails to send"
+    )
+  }
+
+  private static func isOwnedReplySendError(_ error: ChatManager.ChatError) -> Bool {
+    switch error {
+    case .noClient, .messageTooLong, .conversationLocked, .emptyResponse:
+      return true
+    case .operationFailed(let operation):
+      return operation == "send this message"
+    default:
+      return false
+    }
+  }
+
+  private static func replyFailureMessage(
+    for currentError: ChatManager.ChatError?,
+    priorError: ChatManager.ChatError?
+  ) -> String {
+    guard let currentError, currentError != priorError, isOwnedReplySendError(currentError) else {
+      return defaultReplyFailureMessage
+    }
+    switch currentError {
+    case .messageTooLong:
+      return String(
+        localized: "Request accepted, but your reply is too long. Shorten it and try sending again.",
+        comment: "Message shown when an initial reply fails because it exceeds the message length limit"
+      )
+    case .conversationLocked:
+      return String(
+        localized: "Request accepted, but this conversation is currently locked for sending.",
+        comment: "Message shown when an initial reply fails because the conversation is locked"
+      )
+    default:
+      return defaultReplyFailureMessage
+    }
   }
 }
 

@@ -22,6 +22,7 @@ struct HardenedFetchPolicy: Sendable {
   /// Wall-clock limit for the whole fetch, redirects included.
   var totalTimeout: TimeInterval = 20
   var headers: [String: String] = [:]
+  var httpMethod = "GET"
 
   func accepts(mimeType: String) -> Bool {
     if acceptedMIMETypes.isEmpty && acceptedMIMEPrefixes.isEmpty { return true }
@@ -101,7 +102,7 @@ struct HardenedURLFetcher: Sendable {
 
   func fetch(_ url: URL, policy: HardenedFetchPolicy) async throws -> HardenedFetchResult {
     var request = URLRequest(url: url)
-    request.httpMethod = "GET"
+    request.httpMethod = policy.httpMethod
     request.httpShouldHandleCookies = false
     request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
     for (field, value) in policy.headers {
