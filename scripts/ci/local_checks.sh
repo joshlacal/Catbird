@@ -70,13 +70,7 @@ check_swiftlint() {
   fi
   python3 scripts/check_swiftlint_baseline.py --diff-budgets "$LOGS/base-swiftlint.json" .swiftlint-budget.json || return 1
   # The whole repository, as main does, so files that didn't change count too.
-  local swiftlint_rc=0
-  swiftlint lint --reporter json --quiet >"$LOGS/swiftlint-report.json" || swiftlint_rc=$?
-  if [[ "$swiftlint_rc" -ne 0 && "$swiftlint_rc" -ne 2 ]]; then
-    echo "ERROR: swiftlint exited unexpectedly with status ${swiftlint_rc}." >&2
-    return "$swiftlint_rc"
-  fi
-  python3 scripts/check_swiftlint_baseline.py --check --budget .swiftlint-budget.json --report "$LOGS/swiftlint-report.json"
+  ./scripts/run_swiftlint.sh --quiet
 }
 
 check_design() {

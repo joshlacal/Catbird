@@ -330,5 +330,166 @@ class CheckSwiftLintBaselineHookTests(unittest.TestCase):
             self.assertEqual(proc_self.returncode, 0, msg=proc_self.stderr)
 
 
+class RunSwiftLintWrapperTests(unittest.TestCase):
+    RUN_SWIFTLINT_SCRIPT = REPO_ROOT / "scripts" / "run_swiftlint.sh"
+
+    def _make_stub_swiftlint(
+        self,
+        tools_root: pathlib.Path,
+        args_log: pathlib.Path,
+        report_json: str = "[]",
+        exit_code: int = 0,
+    ) -> None:
+        stub = tools_root / "swiftlint-0.65.1" / "swiftlint"
+        stub.parent.mkdir(parents=True, exist_ok=True)
+        stub.write_text(
+            f"""#!/usr/bin/env bash
+if [[ "${{1:-}}" == "version" ]]; then
+  echo "0.65.1"
+  exit 0
+fi
+printf '%s\\n' "$@" > "{args_log}"
+cat <<'JSON'
+{report_json}
+JSON
+exit {exit_code}
+""",
+            encoding="utf-8",
+        )
+        stub.chmod(0o755)
+
+    def _make_poisoned_path(self, fake_bin_dir: pathlib.Path) -> str:
+        fake_bin_dir.mkdir(parents=True, exist_ok=True)
+        poison = fake_bin_dir / "swiftlint"
+        poison.write_text(
+            "#!/usr/bin/env bash\necho 'ERROR: unpinned PATH swiftlint invoked' >&2\nexit 99\n",
+            encoding="utf-8",
+        )
+        poison.chmod(0o755)
+        return f"{fake_bin_dir}:{os.environ.get('PATH', '')}"
+
+    def test_uses_cached_pinned_binary_for_full_repo_and_file_scoped_modes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = pathlib.Path(tmpdir)
+            tools_root = tmp_path / "tools"
+            args_log = tmp_path / "args.log"
+            self._make_stub_swiftlint(tools_root, args_log)
+
+            env = os.environ.copy()
+            env["SWIFTLINT_TOOLS_ROOT"] = str(tools_root)
+            env["PATH"] = self._make_poisoned_path(tmp_path / "bad-path")
+
+            cases = [
+                (
+                    "full_default",
+                    [],
+                    ["lint", "--reporter", "json", "--quiet"],
+                ),
+                (
+                    "full_quiet",
+                    ["--quiet"],
+                    ["lint", "--reporter", "json", "--quiet"],
+                ),
+                (
+                    "scoped_default",
+                    ["Catbird/App/CatbirdApp.swift", "Catbird/Features/With Space.swift"],
+                    [
+                        "lint",
+                        "--reporter",
+                        "json",
+                        "--quiet",
+                        "--force-exclude",
+                        "--",
+                        "Catbird/App/CatbirdApp.swift",
+                        "Catbird/Features/With Space.swift",
+                    ],
+                ),
+                (
+                    "scoped_quiet",
+                    ["--quiet", "Catbird/App/CatbirdApp.swift"],
+                    [
+                        "lint",
+                        "--reporter",
+                        "json",
+                        "--quiet",
+                        "--force-exclude",
+                        "--",
+                        "Catbird/App/CatbirdApp.swift",
+                    ],
+                ),
+            ]
+
+            for label, cli_args, expected_args in cases:
+                with self.subTest(mode=label):
+                    if args_log.exists():
+                        args_log.unlink()
+                    proc = subprocess.run(
+                        ["/bin/bash", str(self.RUN_SWIFTLINT_SCRIPT), *cli_args],
+                        cwd=REPO_ROOT,
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+                    self.assertEqual(
+                        args_log.read_text(encoding="utf-8").splitlines(),
+                        expected_args,
+                    )
+
+    def test_enforces_budget_and_propagates_swiftlint_crash_exit_codes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = pathlib.Path(tmpdir)
+            tools_root = tmp_path / "tools"
+            args_log = tmp_path / "args.log"
+            env = os.environ.copy()
+            env["SWIFTLINT_TOOLS_ROOT"] = str(tools_root)
+            env["PATH"] = self._make_poisoned_path(tmp_path / "bad-path")
+
+            unbudgeted_report = json.dumps(
+                [
+                    {
+                        "file": str(REPO_ROOT / "Catbird/UnbudgetedExample.swift"),
+                        "line": 12,
+                        "character": 5,
+                        "rule_id": "force_unwrapping",
+                        "severity": "Warning",
+                        "reason": "Force unwrapping should be avoided",
+                    }
+                ]
+            )
+            self._make_stub_swiftlint(tools_root, args_log, report_json=unbudgeted_report, exit_code=2)
+
+            proc_fail = subprocess.run(
+                ["/bin/bash", str(self.RUN_SWIFTLINT_SCRIPT), "Catbird/UnbudgetedExample.swift"],
+                cwd=REPO_ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc_fail.returncode, 1)
+            self.assertIn("Catbird/UnbudgetedExample.swift:12:5: force_unwrapping", proc_fail.stderr)
+
+            self._make_stub_swiftlint(tools_root, args_log, report_json="", exit_code=132)
+            proc_crash = subprocess.run(
+                ["/bin/bash", str(self.RUN_SWIFTLINT_SCRIPT)],
+                cwd=REPO_ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc_crash.returncode, 132)
+            self.assertIn("exited unexpectedly with status 132", proc_crash.stderr)
+
+    def test_lefthook_and_local_checks_use_pinned_wrapper_and_workflow_guardrails(self) -> None:
+        lefthook = (REPO_ROOT / "lefthook.yml").read_text(encoding="utf-8")
+        self.assertNotIn("brew install lefthook swiftlint", lefthook)
+        self.assertIn("./scripts/run_swiftlint.sh {staged_files}", lefthook)
+        self.assertIn("python3 scripts/check_workflow_guardrails.py", lefthook)
+
+        local_checks = (REPO_ROOT / "scripts" / "ci" / "local_checks.sh").read_text(encoding="utf-8")
+        self.assertIn("./scripts/run_swiftlint.sh --quiet", local_checks)
+        self.assertNotIn("\n  swiftlint lint ", local_checks)
+
+
 if __name__ == "__main__":
     unittest.main()

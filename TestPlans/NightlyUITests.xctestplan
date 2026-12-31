@@ -1,0 +1,31 @@
+{
+  "configurations" : [
+    {
+      "id" : "F3B8D5C2-9E4A-4F0B-8C3D-2A7E9B5F6D22",
+      "name" : "Nightly UI Tests",
+      "options" : {
+
+      }
+    }
+  ],
+  "defaultOptions" : {
+    "codeCoverage" : false,
+    "defaultTestExecutionTimeAllowance" : 300,
+    "maximumTestExecutionTimeAllowance" : 480,
+    "testTimeoutsEnabled" : true
+  },
+  "testTargets" : [
+    {
+      "parallelizable" : false,
+      "skippedTests" : [
+        "MLSChatModerationUITests"
+      ],
+      "target" : {
+        "containerPath" : "container:Catbird.xcodeproj",
+        "identifier" : "212E941A2D60132A00D3E1DD",
+        "name" : "CatbirdUITests"
+      }
+    }
+  ],
+  "version" : 1
+}
