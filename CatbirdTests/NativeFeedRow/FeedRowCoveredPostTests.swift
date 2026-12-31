@@ -32,7 +32,8 @@
 
       post.smartFilterCollapseRuleID = "other"
       let (other, _) = try RowFixture.cell(showing: post, in: context)
-      #expect(other.leafIDsForTesting.map(\.variant) == ["collapsed-other"], "the card names the rule that hid the post")
+      #expect(
+        other.leafIDsForTesting.map(\.variant) == ["collapsed-other"], "the card names the rule that hid the post")
     }
 
     // MARK: - Moderation
