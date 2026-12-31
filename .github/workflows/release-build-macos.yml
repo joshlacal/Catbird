@@ -5,16 +5,18 @@ name: Release Build (macOS)
 # Catbird.xcodeproj/project.pbxproj.
 #
 # Runs independently of .github/workflows/release-build.yml on a scheduled main
-# cadence and on-demand workflow_dispatch (against the selected branch or tag)
-# so multi-hour macOS Release queues cannot block or displace iOS Release runs
-# on main while still producing the exact `Release Build (macOS)` check run
-# required by .github/workflows/release-cd.yml and scripts/verify_release_gate.py.
+# cadence, on-demand workflow_dispatch (against the selected branch or tag),
+# and workflow_call from .github/workflows/release-cd.yml when a tagged commit
+# does not yet have a passing `Release Build (macOS)` check run, so multi-hour
+# macOS Release queues cannot block or displace iOS Release runs on main while
+# still satisfying .github/workflows/release-cd.yml and scripts/verify_release_gate.py.
 on:
   schedule:
     # Twice daily (01:30 and 13:30 UTC), offset from 07:00 UTC nightly iOS runs
     # and spaced well beyond the ~3-hour universal macOS build duration.
     - cron: "30 1,13 * * *"
   workflow_dispatch:
+  workflow_call:
 
 concurrency:
   # Dedicated macOS Release concurrency group, separate from iOS Release builds.
