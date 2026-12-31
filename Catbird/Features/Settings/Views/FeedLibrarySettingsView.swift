@@ -11,6 +11,7 @@ struct FeedLibrarySettingsView: View {
   private var showDefaultFeedHero: Bool = FeedsDrawerPreferences.defaultShowDefaultFeedHero
   var initialFocus: SettingsControlID?
   @State private var isLoading = true
+  @State private var isLoadingMetadata = false
   @State private var names: [String: String] = [:]
   @State private var creators: [String: String] = [:]
   @State private var actionError: String?
@@ -110,16 +111,16 @@ struct FeedLibrarySettingsView: View {
   private func title(_ uri: String) -> String {
     if SystemFeedTypes.isTimelineFeed(uri) { return "Timeline" }
     if let name = names[uri] { return name }
-    if isLoading { return "Loading…" }
+    if isLoading || isLoadingMetadata { return "Loading…" }
     return isList(uri) ? "List" : "Custom Feed"
   }
 
   private func isList(_ uri: String) -> Bool { uri.contains("/app.bsky.graph.list/") }
 
   private func libraryRow(_ raw: String, pinned: Bool) -> some View {
-    VStack(alignment: .leading, spacing: 6) {
+    VStack(alignment: .leading, spacing: Space.xs) {
     HStack {
-      VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Space.xs) {
         Text(title(raw))
         if pinned && actions.pinnedFeeds.first == raw { Text("Default Feed").appFont(AppTextRole.caption).foregroundStyle(.secondary) }
         if let creator = creators[raw] { Text(creator).appFont(AppTextRole.caption).foregroundStyle(.secondary) }
@@ -176,39 +177,46 @@ struct FeedLibrarySettingsView: View {
     }
   }
 
+  private func applyMetadata(_ metadata: FeedLibraryMetadata) {
+    names.merge(metadata.names) { _, new in new }
+    creators.merge(metadata.creators) { _, new in new }
+  }
+
   private func load() async {
     let did = appState.userDID
     isLoading = true
-    defer { isLoading = false }
+    isLoadingMetadata = false
+    names = [:]
+    creators = [:]
     await actions.refresh()
-    guard !Task.isCancelled, appState.userDID == did, let client = appState.atProtoClient else { return }
+    guard !Task.isCancelled, appState.userDID == did else { return }
+
     let library = actions.pinnedFeeds + actions.savedFeeds
-    let uris = library
-      .filter { $0.contains("/app.bsky.feed.generator/") }.compactMap { try? ATProtocolURI(uriString: $0) }
-    for start in stride(from: 0, to: uris.count, by: 25) {
-      do {
-        let batch = Array(uris[start..<min(start + 25, uris.count)])
-        let response = try await client.app.bsky.feed.getFeedGenerators(input: .init(feeds: batch))
-        guard !Task.isCancelled, appState.userDID == did else { return }
-        let feeds = response.data?.feeds ?? []
-        appState.feedGeneratorInfoCache.store(feeds)
-        for feed in feeds {
-          names[feed.uri.uriString()] = feed.displayName
-          creators[feed.uri.uriString()] = "By @" + feed.creator.handle.description
-        }
-      } catch { break }
-    }
-    for raw in library where isList(raw) && names[raw] == nil {
-      guard let uri = try? ATProtocolURI(uriString: raw) else { continue }
-      do {
-        let response = try await client.app.bsky.graph.getList(input: .init(list: uri, limit: 1))
-        guard !Task.isCancelled, appState.userDID == did else { return }
-        if let list = response.data?.list {
-          names[raw] = list.name
-          creators[raw] = "List by @" + list.creator.handle.description
-        }
-      } catch is CancellationError { return } catch { continue }
-    }
+    let preparation = FeedLibraryMetadataLoader.prepare(
+      libraryURIs: library,
+      cache: appState.feedGeneratorInfoCache
+    )
+    applyMetadata(preparation.cachedMetadata)
+    isLoading = false
+
+    guard preparation.hasPendingFetches, let client = appState.atProtoClient else { return }
+
+    isLoadingMetadata = true
+    let loader = FeedLibraryMetadataLoader(
+      cache: appState.feedGeneratorInfoCache,
+      client: client,
+      listManager: appState.listManager
+    )
+    await loader.loadRemaining(
+      feedURIs: preparation.uncachedFeedURIs,
+      listURIs: preparation.listURIs,
+      shouldContinue: { !Task.isCancelled && appState.userDID == did },
+      onUpdate: { update in
+        applyMetadata(update)
+      }
+    )
+    guard !Task.isCancelled, appState.userDID == did else { return }
+    isLoadingMetadata = false
   }
 }
 

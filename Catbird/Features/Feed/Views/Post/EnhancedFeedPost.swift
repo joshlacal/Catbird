@@ -193,21 +193,21 @@ private struct FeedEntryContent: View {
 
   @ViewBuilder
   private var pinnedPostBadge: some View {
-    HStack(alignment: .center, spacing: 4) {
+    HStack(alignment: .center, spacing: Space.xs) {
       Image(systemName: "pin")
-        .foregroundColor(.secondary)
+        .foregroundStyle(.secondary)
         .appFont(AppTextRole.subheadline)
 
       Text("Pinned", comment: "Badge above a post indicating it is pinned to the author's profile")
         .appFont(AppTextRole.body)
         .textScale(.secondary)
-        .foregroundColor(.secondary)
+        .foregroundStyle(.secondary)
         .lineLimit(1)
         .allowsTightening(true)
         .offset(y: -2)
     }
-    .foregroundColor(.secondary)
-    .padding(.leading, 3)
+    .foregroundStyle(.secondary)
+    .padding(.leading, Space.xs)
   }
 }
 
@@ -305,7 +305,7 @@ private struct FeedParentPostRow: View {
       case .unexpected:
         Text("Post unavailable")
           .appFont(AppTextRole.caption)
-          .foregroundColor(.secondary)
+          .foregroundStyle(.secondary)
           .padding(.vertical, Self.baseUnit * 2)
       }
     }

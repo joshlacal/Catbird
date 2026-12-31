@@ -681,17 +681,6 @@ enum TrendingTopicPreviewPolicy {
 /// Matches the existing external-card provider gate, including links without a playable ID.
 enum TrendingTopicExternalMediaPolicy {
   static func provider(for url: URL) -> ExternalMediaProvider? {
-    if let type = ExternalMediaType.detect(from: url) { return type.provider }
-    let host = url.host?.lowercased() ?? ""
-    if host.contains("youtube.com") || host.contains("youtu.be") {
-      return .youTubeProvider(for: url)
-    }
-    let hosts: [(String, ExternalMediaProvider)] = [
-      ("tenor.com", .tenor), ("giphy.com", .giphy), ("klipy.com", .klipy),
-      ("vimeo.com", .vimeo), ("twitch.tv", .twitch), ("spotify.com", .spotify),
-      ("music.apple.com", .appleMusic), ("soundcloud.com", .soundcloud),
-      ("flickr.com", .flickr), ("flic.kr", .flickr), ("bandcamp.com", .bandcamp)
-    ]
-    return hosts.first { host.contains($0.0) }?.1
+    ExternalMediaURLPolicy.provider(for: url)
   }
 }

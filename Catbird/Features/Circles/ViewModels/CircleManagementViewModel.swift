@@ -236,6 +236,9 @@ final class CircleManagementViewModel {
   /// Handles for DIDs the view knows (picker selections, hydrated roster), used
   /// in ineligible-member copy; the DID is shown otherwise.
   var knownHandles: [String: String] = [:]
+  /// Messages for members skipped as ineligible during the most recent `addMembers`
+  /// call, preserved even when the subsequent service call fails.
+  private(set) var lastIneligibleAddMessages: [String] = []
   /// The dry run shown before an upgrade is confirmed.
   private(set) var upgradeEligibility: CircleUpgradeEligibility?
   private var upgradeEligibilityDetail: String?
@@ -574,56 +577,92 @@ final class CircleManagementViewModel {
 
   private static let activationLogger = Logger(subsystem: "blue.catbird", category: "CircleActivation")
 
-  /// Adds a member to an existing Circle (owner only). `includeMissedPosts`
-  /// matters only for someone removed from an encrypted Circle earlier.
-  func addMember(did: DID, includeMissedPosts: Bool = false) async throws {
+  /// Adds multiple members to an existing Circle in a single batch (owner only).
+  /// On an encrypted Circle, runs eligibility once for the selection, skips and
+  /// returns messages for ineligible accounts, approves and settles all eligible
+  /// accounts together, and refreshes owner state once.
+  @discardableResult
+  func addMembers(dids: [DID], includeMissedPosts: Bool = false) async throws -> [String] {
+    lastIneligibleAddMessages = []
     guard canManageMembers else {
       let error = CircleError.notAuthorized
       state = .failed(message: error.userFacingMessage())
       throw error
     }
 
+    var seen: Set<String> = []
+    let uniqueDIDs = dids.filter { seen.insert($0.didString()).inserted }
+    guard !uniqueDIDs.isEmpty else { return [] }
+
     guard members.count < 150 else {
-      let error = CircleError.invalidParameter(String(
-        localized: "Circle cannot exceed 150 unique members",
-        comment: "Validation error when more than 150 members are added to a Circle."
-      ))
-      state = .failed(message: error.userFacingMessage())
-      throw error
+      state = .failed(message: memberCapError.userFacingMessage())
+      throw memberCapError
     }
 
-    if circle.isEncrypted {
-      let outcome = await checkEligibleMembers([did], flow: .addMember)
-      switch outcome.eligibility {
-      case .checkFailed(let failure):
-        let message = outcome.detail ?? CircleManagementCopy.eligibilityFailure(failure, flow: .addMember)
-        state = .failed(message: message)
-        throw CircleError.invalidParameter(message)
-      case .checked(_, let ineligible) where !ineligible.isEmpty:
-        let message = ineligibleMessage(for: did)
-        state = .failed(message: message)
-        throw CircleError.ineligibleMember(reason: message)
-      case .checked:
-        break
-      }
+    let (toAdd, skippedMessages) = try await resolveEligibleMembersForAdd(uniqueDIDs)
+    lastIneligibleAddMessages = skippedMessages
+    guard !toAdd.isEmpty else { return skippedMessages }
+
+    let existingDIDStrings = Set(members.map { $0.didString() })
+    let newMemberCount = toAdd.filter { !existingDIDStrings.contains($0.didString()) }.count
+    guard members.count + newMemberCount <= 150 else {
+      state = .failed(message: memberCapError.userFacingMessage())
+      throw memberCapError
     }
 
     state = .submitting
     do {
-      try await service.addMember(circle: circle, did: did, includeMissedPosts: includeMissedPosts)
-      if !members.contains(where: { $0.didString() == did.didString() }) {
+      try await service.addMembers(
+        circle: circle,
+        dids: toAdd,
+        includeMissedPosts: includeMissedPosts,
+        verifiedEligible: circle.isEncrypted
+      )
+      for did in toAdd where !members.contains(where: { $0.didString() == did.didString() }) {
         members.append(did)
       }
       state = .complete
       await refreshOwnerState()
+      return skippedMessages
     } catch {
       Self.activationLogger.error("Failed to add Circle member: \(error.localizedDescription, privacy: .public)")
       let cError = circleError(from: error)
-      state = .failed(message: cError.userFacingMessage(
-        action: String(localized: "add this member", comment: "Action phrase when adding a member to a Circle fails")
-      ))
+      state = .failed(
+        message: cError.userFacingMessage(
+          action: String(localized: "add this member", comment: "Action phrase when adding a member to a Circle fails")
+        )
+      )
       await refreshOwnerState()
+      await refreshPlaintextMembersAfterFailure()
       throw cError
+    }
+  }
+
+  private var memberCapError: CircleError {
+    CircleError.invalidParameter(
+      String(
+        localized: "Circle cannot exceed 150 unique members",
+        comment: "Validation error when more than 150 members are added to a Circle."
+      )
+    )
+  }
+
+  private func resolveEligibleMembersForAdd(
+    _ uniqueDIDs: [DID]
+  ) async throws -> (toAdd: [DID], skippedMessages: [String]) {
+    guard circle.isEncrypted else { return (uniqueDIDs, []) }
+    let outcome = await checkEligibleMembers(uniqueDIDs, flow: .addMember)
+    switch outcome.eligibility {
+    case .checkFailed(let failure):
+      let message = outcome.detail ?? CircleManagementCopy.eligibilityFailure(failure, flow: .addMember)
+      state = .failed(message: message)
+      throw CircleError.invalidParameter(message)
+    case .checked(let eligible, let ineligible):
+      let skippedMessages = ineligible.map { ineligibleMessage(for: $0.did) }
+      if eligible.isEmpty, let first = skippedMessages.first {
+        state = .failed(message: first)
+      }
+      return (eligible, skippedMessages)
     }
   }
 
@@ -650,6 +689,7 @@ final class CircleManagementViewModel {
       ))
       // The decision is stored; the row keeps its badge until it is through.
       await refreshOwnerState()
+      await refreshPlaintextMembersAfterFailure()
       throw cError
     }
   }
@@ -1047,6 +1087,13 @@ final class CircleManagementViewModel {
     guard circle.isEncrypted else { return }
     await loadMemberList()
     await refreshPendingRewraps()
+  }
+
+  private func refreshPlaintextMembersAfterFailure() async {
+    guard !circle.isEncrypted, canManageMembers else { return }
+    guard let listed = try? await service.listMembers(space: circle.uri) else { return }
+    memberPermissions = listed
+    members = listed.map(\.did)
   }
 
   private func refreshPendingRewraps() async {
