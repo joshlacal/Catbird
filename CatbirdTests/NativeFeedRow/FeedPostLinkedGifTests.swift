@@ -88,9 +88,11 @@
         NativeFeedRowSupport.supportsEmbed(embed, moderation: .empty, policy: nil, media: media)
       }
       #expect(draws(FeedRowTestPosts.externalEmbed(uri: Self.tenor)))
-      #expect(draws(FeedRowTestPosts.recordWithExternalEmbed(uri: Self.tenor)))
+      let besideQuote = try FeedRowTestPosts.recordWithExternalEmbed(uri: Self.tenor)
+      #expect(draws(besideQuote))
       #expect(!draws(FeedRowTestPosts.externalEmbed(uri: Self.stillKlipy)))
-      #expect(!draws(try FeedRowTestPosts.quoteEmbed(withExternal: true, externalURI: Self.tenor)))
+      let quoted = try FeedRowTestPosts.quoteEmbed(withExternal: true, externalURI: Self.tenor)
+      #expect(!draws(quoted))
     }
 
     // MARK: - The Space It Gets
