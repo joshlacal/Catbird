@@ -1208,7 +1208,6 @@ extension Color {
     static let secondaryLabel = Color(platformColor: PlatformColor.platformSecondaryLabel)
     static let tertiaryLabel = Color(platformColor: PlatformColor.platformTertiaryLabel)
     static let quaternaryLabel = Color(platformColor: PlatformColor.platformQuaternaryLabel)
-    static let systemFill = Color(platformColor: PlatformColor.platformSystemFill)
     static let quaternarySystemFill = Color(platformColor: PlatformColor.platformQuaternarySystemFill)
     static let systemBlue = Color(platformColor: PlatformColor.platformSystemBlue)
     static let systemRed = Color(platformColor: PlatformColor.platformSystemRed)

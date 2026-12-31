@@ -77,7 +77,9 @@ struct FeedPostRow: View, Identifiable {
     @Environment(\.feedInteractionTarget) private var feedInteractionTarget
     @Environment(\.invalidateFeedRowHeight) private var inheritedInvalidateFeedRowHeight
   @Environment(\.isReadOnlyPostPreview) private var isReadOnlyPreview
-  @Environment(\.catbirdTheme) private var catbirdTheme
+  #if os(macOS)
+    @Environment(\.catbirdTheme) private var catbirdTheme
+  #endif
   @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
   @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
     @State private var isSmartFilterRevealed = false
