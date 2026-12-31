@@ -650,6 +650,37 @@ enum FeedRowLayoutEngine {
       max(ControlHeight.minHitTarget, ceil(typography.caption.lineHeight) + Space.sm)
     }
 
+    /// The width the pronouns get on the header line: their own, up to a share of the free room.
+    private static func fittedPronounsWidth(_ size: CGSize?, room: CGFloat) -> CGFloat {
+      size.map { min(ceil($0.width), max(0, room * 0.45)) } ?? 0
+    }
+
+    /// Stacks the views between the header and the text: the body gate, then the label chips.
+    private static func bodyLeafFrames(
+      _ extras: FeedRowSectionExtras, x: CGFloat, top: CGFloat, width: CGFloat
+    ) -> (frames: [FeedRowLeafSlot: CGRect], bottom: CGFloat) {
+      var frames: [FeedRowLeafSlot: CGRect] = [:]
+      var bottom = top
+      for slot in [FeedRowLeafSlot.gate, .labels] {
+        guard let height = extras.leafHeights[slot], slot == .gate || !extras.concealsBody else { continue }
+        let frame = CGRect(x: x, y: bottom + Space.xs, width: width, height: height)
+        frames[slot] = frame
+        bottom = frame.maxY
+      }
+      return (frames, bottom)
+    }
+
+    private static func languageLineFrame(
+      _ line: FeedRowLayoutInput.LanguageLineInput, below textFrame: CGRect, typography: FeedRowTypography,
+      scale: CGFloat
+    ) -> CGRect {
+      let extraTop =
+        line.showsTranslateIcon && line.originalText == nil ? FeedRowMetrics.translateLineExtraTop : 0
+      return CGRect(
+        x: textFrame.minX, y: textFrame.maxY + FeedRowMetrics.languageLineTop + extraTop, width: textFrame.width,
+        height: languageLineLayout(line, width: textFrame.width, typography: typography, scale: scale).height)
+    }
+
     /// Lays out one `PostView`-equivalent section starting at `originY` within the row's content lane.
     private static func layoutPostSection(
       originY: CGFloat,
@@ -752,16 +783,10 @@ enum FeedRowLayoutEngine {
 
     // Mirrors PostHeaderView: the pronouns text renders inside the name HStack only when
     // displayName is non-empty.
-    let pronounsWidth: CGFloat
-    let pronounsSpace: CGFloat
-    if let pronounSize, !displayName.isEmpty {
-      let maxPronounsW = max(0, (available - badgeSpace - leadingAutomationSpace) * 0.45)
-      pronounsWidth = min(ceil(pronounSize.width), maxPronounsW)
-      pronounsSpace = pronounsWidth > 0 ? pronounsWidth + m.pronounsSpacing : 0
-    } else {
-      pronounsWidth = 0
-      pronounsSpace = 0
-    }
+      let pronounsWidth =
+        displayName.isEmpty
+        ? 0 : fittedPronounsWidth(pronounSize, room: available - badgeSpace - leadingAutomationSpace)
+      let pronounsSpace = pronounsWidth > 0 ? pronounsWidth + m.pronounsSpacing : 0
 
     let nameWidth = min(
       t.singleLineNameWidth(displayName),
@@ -815,8 +840,6 @@ enum FeedRowLayoutEngine {
     }
     let timeFrame = CGRect(x: cursor + timeGap, y: contentTop, width: timeWidth, height: lineHeight)
 
-    let replyIndicatorFrame: CGRect?
-    let afterHeaderY: CGFloat
       var headerBottom = contentTop + headerHeight
       if let height = leafHeights[.topic] {
         let frame = CGRect(
@@ -825,29 +848,18 @@ enum FeedRowLayoutEngine {
         extraFrames.leaves[.topic] = frame
         headerBottom = frame.maxY
       }
-    if hasReplyIndicator {
-      let indicatorH = pixelCeil(t.replyLineHeight, scale: scale)
-        let indicatorY = headerBottom + m.replyIndicatorTop
-      let indicatorW = max(0, contentWidth - m.replyIndicatorLeading - m.headerHorizontal)
-      let frame = CGRect(
-        x: contentX + m.replyIndicatorLeading,
-        y: indicatorY,
-        width: indicatorW,
-        height: indicatorH)
-      replyIndicatorFrame = frame
-      afterHeaderY = frame.maxY
-    } else {
-      replyIndicatorFrame = nil
-        afterHeaderY = headerBottom
-    }
+      let replyIndicatorFrame: CGRect? =
+        hasReplyIndicator
+        ? CGRect(
+          x: contentX + m.replyIndicatorLeading, y: headerBottom + m.replyIndicatorTop,
+          width: max(0, contentWidth - m.replyIndicatorLeading - m.headerHorizontal),
+          height: pixelCeil(t.replyLineHeight, scale: scale))
+        : nil
 
-      var bodyTop = afterHeaderY
-      for slot in [FeedRowLeafSlot.gate, .labels] {
-        guard let height = leafHeights[slot], slot == .gate || !extras.concealsBody else { continue }
-        let frame = CGRect(x: contentX, y: bodyTop + Space.xs, width: contentWidth, height: height)
-        extraFrames.leaves[slot] = frame
-        bodyTop = frame.maxY
-      }
+      let bodyLeaves = bodyLeafFrames(
+        extras, x: contentX, top: replyIndicatorFrame?.maxY ?? headerBottom, width: contentWidth)
+      extraFrames.leaves.merge(bodyLeaves.frames) { _, new in new }
+      let bodyTop = bodyLeaves.bottom
 
     let textWidth = max(0, contentWidth - m.textHorizontal * 2)
       let measuredTextHeight =
@@ -860,37 +872,23 @@ enum FeedRowLayoutEngine {
         y: extras.concealsBody ? bodyTop : bodyTop + m.textTop - missingTextInset,
       width: textWidth, height: measuredTextHeight)
 
-      let languageLineFrame: CGRect?
-      let belowTextY: CGFloat
-      if extras.concealsBody {
-        languageLineFrame = nil
-        belowTextY = bodyTop + Space.xs
-      } else if let languageLine, text.length > 0 {
-        let frame = CGRect(
-          x: textFrame.minX,
-          y: textFrame.maxY + m.languageLineTop
-            + (languageLine.showsTranslateIcon && languageLine.originalText == nil ? m.translateLineExtraTop : 0),
-          width: textWidth,
-          height: languageLineLayout(languageLine, width: textWidth, typography: t, scale: scale).height)
-        languageLineFrame = frame
-        belowTextY = frame.maxY + m.languageLineBottom
-      } else {
-        languageLineFrame = nil
-        belowTextY = textFrame.maxY + m.textBottom - missingTextInset
-      }
-    let embedLayout: FeedRowEmbedLayout?
-    let actionTop: CGFloat
-      if let embedInput = embed, !extras.concealsBody {
-      let embedWidth = max(0, contentWidth - m.embedTrailing)
-      let computed = layoutEmbed(
-        embedInput, origin: CGPoint(x: contentX, y: belowTextY), width: embedWidth,
-        typography: t, displayScale: scale)
-      embedLayout = computed
-      actionTop = computed.frame.maxY + m.embedToActionBar
-    } else {
-      embedLayout = nil
-      actionTop = belowTextY
-    }
+      let hidesLanguageLine = extras.concealsBody || text.length == 0
+      let languageLineFrame: CGRect? =
+        hidesLanguageLine
+        ? nil : languageLine.map { Self.languageLineFrame($0, below: textFrame, typography: t, scale: scale) }
+      let textBottom = languageLineFrame.map { $0.maxY + m.languageLineBottom }
+      let belowTextY =
+        extras.concealsBody
+        ? bodyTop + Space.xs : textBottom ?? textFrame.maxY + m.textBottom - missingTextInset
+      let embedLayout: FeedRowEmbedLayout? =
+        extras.concealsBody
+        ? nil
+        : embed.map {
+          layoutEmbed(
+            $0, origin: CGPoint(x: contentX, y: belowTextY), width: max(0, contentWidth - m.embedTrailing),
+            typography: t, displayScale: scale)
+        }
+      let actionTop = embedLayout.map { $0.frame.maxY + m.embedToActionBar } ?? belowTextY
 
     let actionBarFrame = CGRect(x: contentX, y: actionTop, width: contentWidth, height: m.actionBarHeight)
       let likerHeight = hasKnownLikers ? FeedRowLayoutEngine.knownLikersHeight(typography: t) : 0
