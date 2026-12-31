@@ -56,7 +56,7 @@ final class TrendingTopicMediaStore {
   @ObservationIgnored private var startedRequests: Set<UUID> = []
   @ObservationIgnored private var inFlightGeneratorPrefetchURIs: Set<String> = []
   @ObservationIgnored private var generatorPrefetchTasks: [UUID: Task<Void, Never>] = [:]
-  @ObservationIgnored private var clusterTrendSampleURIs: [String: [ATProtocolURI]] = [:]
+  @ObservationIgnored fileprivate private(set) var clusterSources = ClusterTrendPreviewSources()
   private struct PendingPreviewBatchKey {
     let batchID: UUID
     var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
@@ -99,6 +99,9 @@ final class TrendingTopicMediaStore {
 
   init(lists: TrendingTopicListCache? = nil) {
     self.lists = lists ?? TrendingTopicListCache()
+    self.lists.onClusterTrendsReplaced = { [weak self] trends in
+      self?.updateClusterTrends(trends, replacing: true)
+    }
     graphObserver = NotificationCenter.default.addObserver(forName: NSNotification.Name("UserGraphChanged"),
       object: nil, queue: .main) { [weak self] _ in
         // Graph notifications may originate off the main actor. Delivery is on the main queue.
@@ -200,8 +203,8 @@ final class TrendingTopicMediaStore {
     guard isActive, !Task.isCancelled else { return }
     let id = UUID()
     // Own direct row requests as well as metadata batches, so account suspension cancels both.
-    let request = Task { [weak self] in
-      guard let self else { return }
+    let request = Task { [weak self, revision = self.revision] in
+      guard let self, self.revision == revision else { return }
       await self.performLoad(id: id, key: key, hydrate: hydrate, fetch: fetch)
     }
     requests[id] = request
@@ -240,35 +243,33 @@ final class TrendingTopicMediaStore {
     }
   }
 
-  func registerClusterTrendSampleURIs(_ uris: [ATProtocolURI], for key: String) {
-    guard !key.isEmpty, !uris.isEmpty else { return }
-    var seen = Set<String>()
-    var bounded: [ATProtocolURI] = []
-    bounded.reserveCapacity(min(10, uris.count))
-    for uri in uris {
-      let raw = uri.uriString()
-      guard seen.insert(raw).inserted else { continue }
-      bounded.append(uri)
-      if bounded.count == 10 { break }
-    }
-    guard !bounded.isEmpty else { return }
-    if clusterTrendSampleURIs.count >= 100 && clusterTrendSampleURIs[key] == nil {
-      clusterTrendSampleURIs.removeAll(keepingCapacity: true)
-    }
-    clusterTrendSampleURIs[key] = bounded
+  func registerClusterTrends(_ trends: [ClusterTrendItem]) {
+    updateClusterTrends(trends, replacing: false)
   }
 
-  func registerClusterTrends(_ trends: [ClusterTrendItem]) {
-    for trend in trends {
-      let uris = trend.resolvedSamplePostURIs
-      if !uris.isEmpty {
-        registerClusterTrendSampleURIs(uris, for: trend.resolvedFeedURIString)
+  fileprivate func permitsClusterSamples(_ samples: [ATProtocolURI]?, for link: String) -> Bool {
+    guard let current = clusterSources.samples(for: link) else { return false }
+    return samples == nil || samples == current
+  }
+
+  private func updateClusterTrends(_ trends: [ClusterTrendItem], replacing: Bool) {
+    let invalid = clusterSources.update(trends, replacing: replacing)
+    guard !invalid.isEmpty else { return }
+    // Supersede both direct loads and batches before waking rows waiting for the old samples.
+    revision += 1
+    for key in Set(entries.keys).union(pendingPreviewBatchKeys.keys) {
+      guard let link = key.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false).last,
+        invalid.contains(String(link))
+      else { continue }
+      removeEntry(key)
+      if let batch = pendingPreviewBatchKeys[key] {
+        releasePreviewBatchKey(key, batchID: batch.batchID)
       }
     }
   }
 
   func sampleURIs(for key: String) -> [ATProtocolURI] {
-    clusterTrendSampleURIs[key] ?? []
+    clusterSources.samples(for: key) ?? []
   }
 
   func hasInFlightPreviewBatch(for cacheKey: String) -> Bool {
@@ -442,6 +443,7 @@ final class TrendingTopicMediaStore {
   }
 
   private func removeAllEntries() {
+    _ = clusterSources.update([], replacing: true)
     retainedImages.removeAll()
     entries.removeAll()
     selections.removeAll()
@@ -697,26 +699,24 @@ extension AppState {
     let clusterTrendID = ClusterTrendItem.parseTrendFeedURI(link)
     let globalFeedURI = clusterTrendID == nil ? TrendingTopicPreviewPolicy.feedURI(for: link) : nil
     guard clusterTrendID != nil || globalFeedURI != nil else { return }
-    if let sampleURIs, clusterTrendID != nil, !sampleURIs.isEmpty {
-      trendingTopicMediaStore.registerClusterTrendSampleURIs(sampleURIs, for: link)
-    }
+    if clusterTrendID != nil, !trendingTopicMediaStore.permitsClusterSamples(sampleURIs, for: link) { return }
+    let revision = trendingTopicMediaStore.revision
     let labelers = topicPreviewLabelers
     let viewerDID = userDID
     let cacheKey = labelers + "|" + link
     await trendingTopicMediaStore.waitForPreviewBatch(for: cacheKey)
     guard trendingTopicMediaStore.isActive, !Task.isCancelled, !isAccountSwitchSuspended,
       userDID == viewerDID, topicPreviewLabelers == labelers,
-      topicPreviewLabelerScopeIsCurrent
+      topicPreviewLabelerScopeIsCurrent, trendingTopicMediaStore.revision == revision
     else { return }
     if trendingTopicMediaStore.labelDefinitions(for: labelers) != nil,
        trendingTopicMediaStore.hasFreshEntry(for: cacheKey) {
       return
     }
     await loadTopicPreviewLabelDefinitions(client: client)
-    if trendingTopicMediaStore.hasFreshEntry(for: cacheKey) {
-      return
-    }
+    if trendingTopicMediaStore.hasFreshEntry(for: cacheKey) { return }
     await withTopicPreviewAccountOperation {
+      guard trendingTopicMediaStore.revision == revision else { return }
       await trendingTopicMediaStore.load(
         key: cacheKey,
         hydrate: { posts in
@@ -724,7 +724,7 @@ extension AppState {
         },
         fetch: {
           try await self.fetchTopicPreviewPosts(
-            link: link, sampleURIs: sampleURIs, client: client, viewerDID: viewerDID, labelers: labelers)
+            link: link, client: client, viewerDID: viewerDID, labelers: labelers)
         }
       )
     }
@@ -734,7 +734,6 @@ extension AppState {
   @MainActor
   private func fetchTopicPreviewPosts(
     link: String,
-    sampleURIs: [ATProtocolURI]?,
     client: ATProtoClient,
     viewerDID: String,
     labelers: String
@@ -746,7 +745,7 @@ extension AppState {
     if let trendID = ClusterTrendItem.parseTrendFeedURI(link) {
       return try await fetchClusterTrendPreviewPosts(
         trendID: trendID,
-        candidateURIs: sampleURIs ?? trendingTopicMediaStore.sampleURIs(for: link),
+        candidateURIs: trendingTopicMediaStore.sampleURIs(for: link),
         client: client,
         viewerDID: viewerDID,
         labelers: labelers
@@ -924,10 +923,11 @@ extension AppState {
   /// and runs the exact same moderation + Nuke bitmap retention pipeline as Global Trends.
   @MainActor
   func prefetchTopicPreviews(clusterTrends: [ClusterTrendItem], displayScale: CGFloat, owner: TopicPreviewPrefetchOwner) {
-    trendingTopicMediaStore.registerClusterTrends(clusterTrends)
     guard trendingTopicMediaStore.isActive, !isAccountSwitchSuspended, appSettings.showTrendingTopics,
           topicPreviewLabelerScopeIsCurrent, (try? preferencesManager.getLocalPreferences()) != nil,
           let client = atProtoClient else { return }
+    trendingTopicMediaStore.registerClusterTrends(clusterTrends)
+    let clusterTrends = clusterTrends.filter { trendingTopicMediaStore.clusterSources.matches($0) }
     let links = TopicPreviewPrefetchCoordinator.boundedLinks(clusterTrends.map(\.resolvedFeedURIString))
     guard !links.isEmpty else { return }
 

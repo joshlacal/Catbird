@@ -51,13 +51,12 @@ extension BlockAccountView {
     defer { isLoadingMLSCount = false }
 
     let targetDID = profile.did.didString()
-    let blockCoordinator = appState.mlsBlockCoordinator
     let reconciliation = await BlockAccountMLSMembershipVerifier.resolveAndVerify(
       suppliedConversations: providedMLSAffectedConversations,
       providedCount: providedMLSAffectedConvoCount,
       targetDID: targetDID,
       fetchAffectedConversations: {
-        guard let blockCoordinator else { return nil }
+        guard let blockCoordinator = await appState.getOrOpenMLSBlockCoordinator() else { return nil }
         return await blockCoordinator.affectedConversations(for: targetDID)
       },
       fetchMembersBatch: { conversationIDs in

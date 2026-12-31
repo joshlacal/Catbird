@@ -84,11 +84,19 @@ enum DiscoverySuggestions {
 
   /// The rows render names and bios directly, so omit any recommendation
   /// requiring a moderation interstitial. This is local to suggestions.
-  private static func allows(
+  static func allows(
     _ profile: some ModerationAccountSubject,
     viewer: AppBskyActorDefs.ViewerState?, account: String, policy: ModerationPolicy
   ) -> Bool {
-    guard !account.isEmpty, profile.moderationDID != account,
+    profile.moderationDID != account && permitsDisplay(profile, viewer: viewer, account: account, policy: policy)
+  }
+
+  /// A post can belong to the reader even though a follow suggestion never can.
+  static func permitsDisplay(
+    _ profile: some ModerationAccountSubject,
+    viewer: AppBskyActorDefs.ViewerState?, account: String, policy: ModerationPolicy
+  ) -> Bool {
+    guard !account.isEmpty,
       policy.accountDID == nil || policy.accountDID == account,
       viewer?.blockedBy != true, viewer?.blocking == nil, viewer?.blockingByList == nil,
       viewer?.muted != true, viewer?.mutedByList == nil
