@@ -1,3 +1,4 @@
+import CatbirdShared
 import Foundation
 import Intents
 import OSLog
@@ -178,14 +179,27 @@ enum LegacySmartReplyPreferenceMigration {
 /// `recentLanguages`, and `RepositorySearchHistory` global keys. When exactly one
 /// account DID is supplied, `defaultComposerLanguage` is migrated to that sole account;
 /// multi-account devices clear all legacy global keys without copying across accounts.
+/// When the known account list cannot be read (`nil`), legacy keys and the completion
+/// marker are left untouched so migration can run once the list is available.
 enum LegacyLanguageRepoSearchMigration {
   static let completedDefaultsKey = "legacyLanguageAndRepoSearchGlobalKeysRemovedV1"
 
   static func runIfNeeded(
-    signedInAccountDIDs: [String] = [],
+    appGroupDefaults: UserDefaults? = AppGroupConstants.sharedDefaults,
+    defaults: UserDefaults = .standard
+  ) {
+    let knownAccountDIDs = appGroupDefaults?.stringArray(
+      forKey: AppGroupConstants.UserDefaultsKeys.knownAccountDIDs
+    )
+    runIfNeeded(signedInAccountDIDs: knownAccountDIDs, defaults: defaults)
+  }
+
+  static func runIfNeeded(
+    signedInAccountDIDs: [String]?,
     defaults: UserDefaults = .standard
   ) {
     guard !defaults.bool(forKey: completedDefaultsKey) else { return }
+    guard let signedInAccountDIDs else { return }
 
     let uniqueDIDs = Array(Set(signedInAccountDIDs.filter { !$0.isEmpty }))
     if uniqueDIDs.count == 1,

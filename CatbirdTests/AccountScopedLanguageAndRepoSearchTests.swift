@@ -1,3 +1,4 @@
+import CatbirdShared
 import Foundation
 import Petrel
 import Testing
@@ -186,5 +187,73 @@ struct AccountScopedLanguageAndRepoSearchTests {
     )
     #expect(ComposerLanguagePreference.defaultLanguage(for: accountB, in: defaults) == nil)
     #expect(defaults.string(forKey: ComposerLanguagePreference.defaultLanguageKey) == "fr")
+  }
+
+  @Test("Launch migration skips unreadable App Group lists and keeps default for one known account")
+  func launchMigrationUnreadableListThenSingleAccount() throws {
+    let (defaults, defaultsSuite) = try makeIsolatedDefaults()
+    let (appGroupDefaults, appGroupSuite) = try makeIsolatedDefaults()
+    defer {
+      defaults.removePersistentDomain(forName: defaultsSuite)
+      appGroupDefaults.removePersistentDomain(forName: appGroupSuite)
+    }
+
+    defaults.set("ja", forKey: ComposerLanguagePreference.defaultLanguageKey)
+    let encodedRecent = try JSONEncoder().encode(["ja"])
+    defaults.set(encodedRecent, forKey: RecentLanguagesStore.recentLanguagesKey)
+    defaults.set(["query1"], forKey: RepositorySearchHistoryStore.searchHistoryKey)
+
+    // Unreadable App Group defaults (nil or missing knownAccountDIDs key) changes nothing.
+    LegacyLanguageRepoSearchMigration.runIfNeeded(appGroupDefaults: nil, defaults: defaults)
+    LegacyLanguageRepoSearchMigration.runIfNeeded(
+      appGroupDefaults: appGroupDefaults,
+      defaults: defaults
+    )
+    #expect(defaults.string(forKey: ComposerLanguagePreference.defaultLanguageKey) == "ja")
+    #expect(defaults.data(forKey: RecentLanguagesStore.recentLanguagesKey) == encodedRecent)
+    #expect(defaults.stringArray(forKey: RepositorySearchHistoryStore.searchHistoryKey) == ["query1"])
+    #expect(!defaults.bool(forKey: LegacyLanguageRepoSearchMigration.completedDefaultsKey))
+
+    // Once one known account is present in App Group defaults, its default language is kept.
+    appGroupDefaults.set([accountA], forKey: AppGroupConstants.UserDefaultsKeys.knownAccountDIDs)
+    LegacyLanguageRepoSearchMigration.runIfNeeded(
+      appGroupDefaults: appGroupDefaults,
+      defaults: defaults
+    )
+    #expect(ComposerLanguagePreference.defaultLanguage(for: accountA, in: defaults) == "ja")
+    #expect(defaults.object(forKey: ComposerLanguagePreference.defaultLanguageKey) == nil)
+    #expect(defaults.object(forKey: RecentLanguagesStore.recentLanguagesKey) == nil)
+    #expect(defaults.object(forKey: RepositorySearchHistoryStore.searchHistoryKey) == nil)
+    #expect(defaults.bool(forKey: LegacyLanguageRepoSearchMigration.completedDefaultsKey))
+  }
+
+  @Test("Launch migration clears legacy keys without copying when App Group lists two known accounts")
+  func launchMigrationTwoKnownAccountsClearsWithoutCopy() throws {
+    let (defaults, defaultsSuite) = try makeIsolatedDefaults()
+    let (appGroupDefaults, appGroupSuite) = try makeIsolatedDefaults()
+    defer {
+      defaults.removePersistentDomain(forName: defaultsSuite)
+      appGroupDefaults.removePersistentDomain(forName: appGroupSuite)
+    }
+
+    defaults.set("ja", forKey: ComposerLanguagePreference.defaultLanguageKey)
+    let encodedRecent = try JSONEncoder().encode(["ja"])
+    defaults.set(encodedRecent, forKey: RecentLanguagesStore.recentLanguagesKey)
+    defaults.set(["query1"], forKey: RepositorySearchHistoryStore.searchHistoryKey)
+    appGroupDefaults.set(
+      [accountA, accountB],
+      forKey: AppGroupConstants.UserDefaultsKeys.knownAccountDIDs
+    )
+
+    LegacyLanguageRepoSearchMigration.runIfNeeded(
+      appGroupDefaults: appGroupDefaults,
+      defaults: defaults
+    )
+    #expect(ComposerLanguagePreference.defaultLanguage(for: accountA, in: defaults) == nil)
+    #expect(ComposerLanguagePreference.defaultLanguage(for: accountB, in: defaults) == nil)
+    #expect(defaults.object(forKey: ComposerLanguagePreference.defaultLanguageKey) == nil)
+    #expect(defaults.object(forKey: RecentLanguagesStore.recentLanguagesKey) == nil)
+    #expect(defaults.object(forKey: RepositorySearchHistoryStore.searchHistoryKey) == nil)
+    #expect(defaults.bool(forKey: LegacyLanguageRepoSearchMigration.completedDefaultsKey))
   }
 }
