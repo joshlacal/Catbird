@@ -1,6 +1,7 @@
 import Foundation
 import Petrel
 import Testing
+
 @testable import Catbird
 
 @Suite("Feed feedback outbox")
@@ -15,20 +16,22 @@ struct FeedFeedbackOutboxTests {
 
   private func key(
     _ destination: FeedFeedbackDestination, item: String = "post",
-    event: String = "app.bsky.feed.defs#requestMore", context: String? = nil,
+    event: String = "app.bsky.feed.defs#interactionSeen", context: String? = nil,
     requestID: String? = nil
   ) -> FeedFeedbackKey {
-    FeedFeedbackKey(destination: destination, interaction: FeedFeedbackInteraction(
-      itemURI: "at://did:plc:author/app.bsky.feed.post/\(item)", event: event,
-      feedContext: context, requestID: requestID))
+    FeedFeedbackKey(
+      destination: destination,
+      interaction: FeedFeedbackInteraction(
+        itemURI: "at://did:plc:author/app.bsky.feed.post/\(item)", event: event,
+        feedContext: context, requestID: requestID))
   }
 
   // MARK: - Outbox
 
-  @Test("A failed event stays unconfirmed until it is explicitly retried")
-  func failureRequiresExplicitRetry() async {
+  @Test("An ambiguous preference is terminal even when the viewer taps again")
+  func ambiguousPreferenceCannotBeRetried() async {
     let outbox = FeedFeedbackOutbox()
-    let preference = key(alice)
+    let preference = key(alice, event: "app.bsky.feed.defs#requestLess", context: "ctx", requestID: "req")
     outbox.enqueue(preference)
     await outbox.flush(alice) { _, _ in throw FakeFailure.unacknowledged }
     #expect(outbox.state(for: preference) == .unconfirmed)
@@ -40,10 +43,10 @@ struct FeedFeedbackOutboxTests {
     #expect(sent == [[seen.interaction]])
     #expect(outbox.state(for: preference) == .unconfirmed)
 
-    outbox.prepareRetry(preference)
+    #expect(outbox.enqueue(preference) == .unconfirmed)
     await outbox.flush(alice) { _, batch in sent.append(batch) }
-    #expect(sent == [[seen.interaction], [preference.interaction]])
-    #expect(outbox.state(for: preference) == .confirmed)
+    #expect(sent == [[seen.interaction]])
+    #expect(outbox.state(for: preference) == .unconfirmed)
   }
 
   @Test("Batches never mix accounts or feeds")
@@ -136,13 +139,13 @@ struct FeedFeedbackOutboxTests {
     let outbox = FeedFeedbackOutbox(pendingLimit: 1)
     let retained = key(alice)
     let rejected = key(alice, item: "other")
-    #expect(outbox.enqueue(retained))
+    #expect(outbox.enqueue(retained) == .queued)
     await outbox.flush(alice) { _, _ in throw FakeFailure.unacknowledged }
-    #expect(!outbox.enqueue(rejected))
+    #expect(outbox.enqueue(rejected) == .unavailable)
     #expect(outbox.state(for: rejected) == nil)
-    outbox.prepareRetry(retained)
-    await outbox.flush(alice) { _, batch in #expect(batch == [retained.interaction]) }
-    #expect(outbox.enqueue(rejected))
+    #expect(outbox.state(for: retained) == .unconfirmed)
+    outbox.discardPending()
+    #expect(outbox.enqueue(rejected) == .queued)
   }
 
   @Test("A feed's events beyond one request's limit stay queued for the next batch")
@@ -197,36 +200,47 @@ struct FeedFeedbackOutboxTests {
     #expect(outbox.state(for: sending) == .confirmed)
   }
 
-  // MARK: - Manager account scoping
+}
+
+// MARK: - Manager account scoping
+
+extension FeedFeedbackOutboxTests {
 
   @Test("Feedback is sent with the queuing account's session, one request per feed, with its context")
   func managerSendsPerFeedWithContext() async throws {
     let harness = ManagerHarness(accountDID: "did:plc:alice")
     let post = try ATProtocolURI(uriString: "at://did:plc:author/app.bsky.feed.post/one")
-    harness.manager.sendShowMore(postURI: post, target: Self.feedA, feedContext: "ctx|a", reqId: "req|1")
+    harness.manager.sendShowMore(
+      postURI: post, target: Self.feedA, feedContext: "ctx|a", reqId: "req|1", viewerDID: alice.accountDID)
     harness.manager.trackPostSeen(postURI: post, target: Self.feedB)
     harness.manager.trackPostSeen(postURI: post, target: nil)
     await harness.manager.flushInteractions()
 
-    #expect(harness.sent.map { $0.destination } == [
-      FeedFeedbackDestination(accountDID: "did:plc:alice", target: Self.feedA),
-      FeedFeedbackDestination(accountDID: "did:plc:alice", target: Self.feedB)
-    ])
-    #expect(harness.sent.first?.interactions == [FeedFeedbackInteraction(
-      itemURI: post.uriString(), event: "app.bsky.feed.defs#requestMore",
-      feedContext: "ctx|a", requestID: "req|1")])
+    #expect(
+      harness.sent.map { $0.destination } == [
+        FeedFeedbackDestination(accountDID: "did:plc:alice", target: Self.feedA),
+        FeedFeedbackDestination(accountDID: "did:plc:alice", target: Self.feedB)
+      ])
+    #expect(
+      harness.sent.first?.interactions == [
+        FeedFeedbackInteraction(
+          itemURI: post.uriString(), event: "app.bsky.feed.defs#requestMore",
+          feedContext: "ctx|a", requestID: "req|1")
+      ])
   }
 
   @Test("Feedback queued before an account switch is dropped and never sent with the next account")
   func managerDropsFeedbackOnAccountSwitch() async throws {
     let harness = ManagerHarness(accountDID: "did:plc:alice")
     let post = try ATProtocolURI(uriString: "at://did:plc:author/app.bsky.feed.post/one")
-    harness.manager.sendShowLess(postURI: post, target: Self.feedA)
+    harness.manager.sendShowLess(
+      postURI: post, target: Self.feedA, feedContext: "ctx", reqId: "req", viewerDID: alice.accountDID)
 
     // What AppState does when this account is switched away from or signed out.
     harness.work.suspend()
     harness.manager.discardPending()
-    harness.manager.sendShowMore(postURI: post, target: Self.feedA)
+    harness.manager.sendShowMore(
+      postURI: post, target: Self.feedA, feedContext: "ctx", reqId: "req", viewerDID: alice.accountDID)
     harness.authenticatedDID = "did:plc:bob"
     await harness.manager.flushInteractions()
     #expect(harness.sent.isEmpty)
@@ -242,17 +256,20 @@ struct FeedFeedbackOutboxTests {
   func managerRefusesMismatchedSession() async throws {
     let harness = ManagerHarness(accountDID: "did:plc:alice")
     let post = try ATProtocolURI(uriString: "at://did:plc:author/app.bsky.feed.post/one")
-    harness.manager.sendShowMore(postURI: post, target: Self.feedA)
+    harness.manager.sendShowMore(
+      postURI: post, target: Self.feedA, feedContext: "ctx", reqId: "req", viewerDID: alice.accountDID)
     harness.authenticatedDID = "did:plc:bob"
     await harness.manager.flushInteractions()
     #expect(harness.sent.isEmpty)
 
-    // Asking again once the right account is back sends it; a repeated "seen" does not.
+    // The account check stopped the first attempt before dispatch. A new tap is safe.
     harness.authenticatedDID = "did:plc:alice"
-    harness.manager.sendShowMore(postURI: post, target: Self.feedA)
+    harness.manager.sendShowMore(
+      postURI: post, target: Self.feedA, feedContext: "ctx", reqId: "req", viewerDID: alice.accountDID)
     await harness.manager.flushInteractions()
     #expect(harness.sent.count == 1)
-    harness.manager.sendShowMore(postURI: post, target: Self.feedA)
+    harness.manager.sendShowMore(
+      postURI: post, target: Self.feedA, feedContext: "ctx", reqId: "req", viewerDID: alice.accountDID)
     await harness.manager.flushInteractions()
     #expect(harness.sent.count == 1, "Confirmed feedback is not sent twice")
   }
@@ -278,21 +295,24 @@ struct FeedFeedbackOutboxTests {
   func scopedFlushSendsOnlyTargetFeed() async throws {
     let harness = ManagerHarness(accountDID: "did:plc:alice")
     let post = try ATProtocolURI(uriString: "at://did:plc:author/app.bsky.feed.post/one")
-    harness.manager.sendShowMore(postURI: post, target: Self.feedA, feedContext: "ctx|a", reqId: "req|1")
+    harness.manager.sendShowMore(
+      postURI: post, target: Self.feedA, feedContext: "ctx|a", reqId: "req|1", viewerDID: alice.accountDID)
     harness.manager.trackPostSeen(postURI: post, target: Self.feedB)
 
     await harness.manager.flushInteractions(forFeedURI: Self.feedA.feedURI)
 
-    #expect(harness.sent.map { $0.destination } == [
-      FeedFeedbackDestination(accountDID: "did:plc:alice", target: Self.feedA)
-    ])
+    #expect(
+      harness.sent.map { $0.destination } == [
+        FeedFeedbackDestination(accountDID: "did:plc:alice", target: Self.feedA)
+      ])
 
     await harness.manager.flushInteractions()
 
-    #expect(harness.sent.map { $0.destination } == [
-      FeedFeedbackDestination(accountDID: "did:plc:alice", target: Self.feedA),
-      FeedFeedbackDestination(accountDID: "did:plc:alice", target: Self.feedB)
-    ])
+    #expect(
+      harness.sent.map { $0.destination } == [
+        FeedFeedbackDestination(accountDID: "did:plc:alice", target: Self.feedA),
+        FeedFeedbackDestination(accountDID: "did:plc:alice", target: Self.feedB)
+      ])
   }
 
   @Test("Scoped flush returns immediately when the target feed has no queued interactions")
@@ -312,9 +332,10 @@ struct FeedFeedbackOutboxTests {
     gate.release()
     await fullFlush.value
 
-    #expect(harness.sent.map { $0.destination } == [
-      FeedFeedbackDestination(accountDID: "did:plc:alice", target: Self.feedB)
-    ])
+    #expect(
+      harness.sent.map { $0.destination } == [
+        FeedFeedbackDestination(accountDID: "did:plc:alice", target: Self.feedB)
+      ])
   }
 
   // MARK: - Helpers
@@ -330,13 +351,15 @@ struct FeedFeedbackOutboxTests {
 
     init(accountDID: String, gate: SendGate? = nil) {
       authenticatedDID = accountDID
-      manager = FeedFeedbackManager(accountDID: accountDID, accountServiceWork: work, transport: .init(
-        authenticatedDID: { [unowned self] in self.authenticatedDID },
-        send: { [unowned self] destination, interactions in
-          if let gate { try await gate.send(destination, interactions) }
-          self.sent.append((destination, interactions))
-        }
-      ))
+      manager = FeedFeedbackManager(
+        accountDID: accountDID, accountServiceWork: work,
+        transport: .init(
+          authenticatedDID: { [unowned self] in self.authenticatedDID },
+          send: { [unowned self] destination, interactions in
+            if let gate { try await gate.send(destination, interactions) }
+            self.sent.append((destination, interactions))
+          }
+        ))
     }
   }
 

@@ -2,7 +2,7 @@ import Foundation
 
 /// Bluesky's interest identifiers (mirrors social-app `src/lib/interests.ts`).
 ///
-/// Preferences and suggestion requests use the raw ids; only `displayName(for:)` is shown.
+/// Preferences and suggestion requests use the raw ids.
 enum BlueskyInterests {
   static let ids: [String] = [
     "animals", "art", "books", "comedy", "comics", "culture", "dev", "education",
@@ -17,36 +17,6 @@ enum BlueskyInterests {
     "technology": "tech", "programming": "dev", "software dev": "dev",
     "video games": "gaming", "writing": "writers",
   ]
-
-  static func displayName(for id: String) -> String {
-    switch id {
-    case "animals": return String(localized: "Animals", comment: "Bluesky interest topic chip label.")
-    case "art": return String(localized: "Art", comment: "Bluesky interest topic chip label.")
-    case "books": return String(localized: "Books", comment: "Bluesky interest topic chip label.")
-    case "comedy": return String(localized: "Comedy", comment: "Bluesky interest topic chip label.")
-    case "comics": return String(localized: "Comics", comment: "Bluesky interest topic chip label.")
-    case "culture": return String(localized: "Culture", comment: "Bluesky interest topic chip label.")
-    case "dev": return String(localized: "Software Dev", comment: "Bluesky interest topic chip label for software development.")
-    case "education": return String(localized: "Education", comment: "Bluesky interest topic chip label.")
-    case "finance": return String(localized: "Finance", comment: "Bluesky interest topic chip label.")
-    case "food": return String(localized: "Food", comment: "Bluesky interest topic chip label.")
-    case "gaming": return String(localized: "Video Games", comment: "Bluesky interest topic chip label.")
-    case "journalism": return String(localized: "Journalism", comment: "Bluesky interest topic chip label.")
-    case "movies": return String(localized: "Movies", comment: "Bluesky interest topic chip label.")
-    case "music": return String(localized: "Music", comment: "Bluesky interest topic chip label.")
-    case "nature": return String(localized: "Nature", comment: "Bluesky interest topic chip label.")
-    case "news": return String(localized: "News", comment: "Bluesky interest topic chip label.")
-    case "pets": return String(localized: "Pets", comment: "Bluesky interest topic chip label.")
-    case "photography": return String(localized: "Photography", comment: "Bluesky interest topic chip label.")
-    case "politics": return String(localized: "Politics", comment: "Bluesky interest topic chip label.")
-    case "science": return String(localized: "Science", comment: "Bluesky interest topic chip label.")
-    case "sports": return String(localized: "Sports", comment: "Bluesky interest topic chip label.")
-    case "tech": return String(localized: "Tech", comment: "Bluesky interest topic chip label.")
-    case "tv": return String(localized: "TV", comment: "Bluesky interest topic chip label for television.")
-    case "writers": return String(localized: "Writers", comment: "Bluesky interest topic chip label.")
-    default: return id.localizedCapitalized
-    }
-  }
 
   /// Returns the Bluesky id for a stored interest, or nil when it has no Bluesky equivalent.
   static func normalizedID(_ stored: String) -> String? {
@@ -64,8 +34,17 @@ enum NewAccountOnboardingMarker {
   /// Sign-up happens in a browser sheet; allow time for email verification and a relaunch.
   private static let validity: TimeInterval = 60 * 60
 
-  static func markSignupStarted(defaults: UserDefaults = .standard) {
-    defaults.set(Date().timeIntervalSince1970, forKey: key)
+  @discardableResult
+  static func markSignupStarted(defaults: UserDefaults = .standard) -> TimeInterval {
+    let startedAt = Date().timeIntervalSince1970
+    defaults.set(startedAt, forKey: key)
+    return startedAt
+  }
+
+  /// An older browser session may finish cancelling after a new signup starts.
+  static func finishAttempt(startedAt: TimeInterval, signedIn: Bool, defaults: UserDefaults = .standard) {
+    guard !signedIn, defaults.double(forKey: key) == startedAt else { return }
+    defaults.removeObject(forKey: key)
   }
 
   /// Returns whether a sign-up started recently on this device, and clears the marker.

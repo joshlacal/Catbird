@@ -290,7 +290,7 @@ extension OnboardingIntelligenceTests {
 
   // MARK: - Scene Card Faces
 
-  @Test("Cards from a live server show the first six accounts a pick follows")
+  @Test("Sample profile lookup preserves server order and excludes followed accounts")
   @MainActor
   func cardFacesFromLiveServer() async throws {
     let samples = (0..<7).map { "did:plc:sampleface\($0)" }
@@ -314,12 +314,11 @@ extension OnboardingIntelligenceTests {
     #expect(after.loadingCount == 0)
     #expect(after.profiles.map(\.did) == [samples[0], samples[1], samples[3], samples[4], samples[5]])
     #expect(
-      SceneCardFacesRow.accessibilitySummary(for: after)
-        == "Includes Creator eface0, Creator eface1, Creator eface3, Creator eface4 and Creator eface5"
-    )
+      after.profiles.map(\.displayName)
+        == ["Creator eface0", "Creator eface1", "Creator eface3", "Creator eface4", "Creator eface5"])
   }
 
-  @Test("Cards from an older server show no faces and look nothing up")
+  @Test("An older server never triggers sample profile lookups")
   @MainActor
   func cardFacesFromOlderServer() async throws {
     let mock = MockIntelligenceService()
@@ -336,20 +335,21 @@ extension OnboardingIntelligenceTests {
     #expect(mock.hydrateCalls.isEmpty)
   }
 
-  @Test("Card faces read as one sentence to VoiceOver")
-  func cardFacesAccessibilitySummary() {
-    func faces(_ names: [String]) -> SceneOnboardingViewModel.SceneCardFaces {
-      SceneOnboardingViewModel.SceneCardFaces(
-        profiles: names.map { HydratedRecommendedProfile(did: "did:plc:\($0)", handle: $0, displayName: $0, bio: "") },
-        loadingCount: 0
-      )
+  @Test("Setup cards announce the community without unverified accounts", arguments: [0, 1, 2, 3])
+  @MainActor
+  func communityCardAccessibilitySummary(sampleCount: Int) throws {
+    let sampleDIDs = (0..<sampleCount).map { "did:plc:sampleface\($0)" }
+    let community = try Self.makeCommunity(
+      id: 497, title: "SwiftUI Builders",
+      sampleAccountDids: sampleDIDs)
+    for selected in [false, true] {
+      let card = CommunityCardTileView(community: community, isSelected: selected, onPeek: {})
+      let summary = card.accessibilitySummary
+      #expect(summary == "\(community.title), \(community.description)")
+      for did in sampleDIDs {
+        #expect(!summary.contains(did))
+      }
     }
-    #expect(SceneCardFacesRow.accessibilitySummary(for: faces([])) == nil)
-    #expect(SceneCardFacesRow.accessibilitySummary(for: faces(["Ada"])) == "Includes Ada")
-    #expect(SceneCardFacesRow.accessibilitySummary(for: faces(["Ada", "Ben"])) == "Includes Ada and Ben")
-    #expect(
-      SceneCardFacesRow.accessibilitySummary(for: faces(["Ada", "Ben", "Cy"])) == "Includes Ada, Ben and Cy"
-    )
   }
 
   // MARK: - Copy

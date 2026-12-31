@@ -10,6 +10,7 @@
     let appState: AppState
     @Binding var path: CatbirdNavigationPath
     let canUseAskCatbird: Bool
+    let onBrowseCommunities: @MainActor () -> Void
     let onCommitSearch: @MainActor () -> Void
     let onAskCatbird: @MainActor (String) -> Void
     let onApplyRecentSearch: @MainActor (RecentSearchEntry) -> Void
@@ -43,6 +44,10 @@
         )
 
         List {
+          if trimmedText.isEmpty {
+            CommunitySearchLink(action: onBrowseCommunities)
+              .modifier(SearchSuggestionRowModifier())
+          }
           if !trimmedText.isEmpty {
             typeaheadContent(trimmed: trimmedText)
           } else if hasSearchHistory || !viewModel.savedSearches.isEmpty {

@@ -2,7 +2,7 @@
 //  ClusterTrendingTopicsView.swift
 //  Catbird
 //
-//  Localized "Trending in Your Communities" source bar and velocity formatter,
+//  Community trends source bar and velocity formatter,
 //  built strictly on CatbirdTokens, CatbirdTheme, and Kit primitives.
 //
 
@@ -62,6 +62,14 @@ struct ClusterTrendSourceBar: View {
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+  private var communitiesTitle: LocalizedStringKey {
+    #if os(iOS)
+      "Communities"
+    #else
+      "Your Communities"
+    #endif
+  }
+
   var body: some View {
     ScrollView(.horizontal, showsIndicators: false) {
       HStack(spacing: Space.sm) {
@@ -75,8 +83,10 @@ struct ClusterTrendSourceBar: View {
             onSelect(.global)
           }
         }
+        .accessibilityIdentifier("trends.source.global")
+
         CatbirdChip(
-          title: LocalizedStringKey("Your Communities"),
+          title: communitiesTitle,
           systemImage: "sparkles",
           isSelected: selectedSource == .communities,
           size: .sm
@@ -85,8 +95,36 @@ struct ClusterTrendSourceBar: View {
             onSelect(.communities)
           }
         }
+        .accessibilityIdentifier("trends.source.communities")
       }
       .padding(.horizontal, Space.screenMargin)
     }
   }
 }
+
+#if os(iOS)
+  extension TrendingTopicsSource {
+    var trendSourceDescription: LocalizedStringResource {
+      switch self {
+      case .global: "Trends from Bluesky."
+      case .communities: "Catbird can suggest topics from across the network."
+      }
+    }
+
+    var emptyTrendsMessage: LocalizedStringResource {
+      switch self {
+      case .global: "No global trends are available. Try Communities."
+      case .communities: "No community trends are available. Try Global."
+      }
+    }
+  }
+
+  extension RefinedSearchViewModel {
+    func isLoadingTrends(from source: TrendingTopicsSource) -> Bool {
+      switch source {
+      case .global: isTrendingTopicsLoading
+      case .communities: isClusterTrendsLoading
+      }
+    }
+  }
+#endif

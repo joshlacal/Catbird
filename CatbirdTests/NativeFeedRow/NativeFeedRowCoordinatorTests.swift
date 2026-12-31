@@ -234,6 +234,32 @@ struct NativeFeedRowCoordinatorTests {
 
   // MARK: - Post Models
 
+    @Test("Only the current main item asks the live row for preference actions")
+    func preferenceBelongsToCurrentItem() async throws {
+      let fixture = try await Fixture()
+      defer { fixture.tearDown() }
+      let coordinator = fixture.coordinator
+      let post = try FeedRowTestPosts.cachedPost()
+      let different = try FeedRowTestPosts.cachedPost(postKey: "different").feedViewPost.post
+      let target = FeedInteractionTarget(
+        feedURI: "at://did:plc:generator/app.bsky.feed.generator/fixture", generatorDID: "did:plc:generator")
+      coordinator.update(appState: fixture.appState, sceneContext: fixture.sceneContext, feedInteractionTarget: target)
+      fixture.show([post])
+      let row = try #require(coordinator.nativeRow(forPostID: post.id))
+      var requested: [String] = []
+      coordinator.preferenceForRow = { id in
+        requested.append(id)
+        return nil
+      }
+      let actions = coordinator.actions(for: row)
+      _ = actions.optionsMenu(row.post)
+      #expect(requested == [post.id])
+      _ = actions.optionsMenu(different)
+      fixture.show([])
+      _ = actions.optionsMenu(row.post)
+      #expect(requested == [post.id])
+    }
+
   /// The options menu creates the models through its real call site.
   @Test("Menu models reconcile against the feed payload, so a decision made elsewhere stays", arguments: [true, false])
   func modelsKeepDecisionsMadeElsewhere(like: Bool) async throws {
