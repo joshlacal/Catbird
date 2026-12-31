@@ -15,92 +15,6 @@ struct ChatInboxFilterPaginationTests {
   private let listConvosPath = "/xrpc/chat.bsky.convo.listConvos"
   private let getUnreadCountsPath = "/xrpc/chat.bsky.convo.getUnreadCounts"
 
-  private func makeProfile(did: String, handle: String, name: String) throws -> ChatBskyActorDefs.ProfileViewBasic {
-    try ChatBskyActorDefs.ProfileViewBasic(
-      did: DID(didString: did),
-      handle: Handle(handleString: handle),
-      displayName: name,
-      avatar: nil,
-      associated: nil,
-      viewer: nil,
-      labels: nil,
-      createdAt: nil,
-      chatDisabled: nil,
-      verification: nil,
-      kind: nil
-    )
-  }
-
-  private func makeBlueskyConvo(
-    id: String,
-    meDID: String = "did:plc:alice11111111111111",
-    unreadCount: Int = 0
-  ) throws -> ChatBskyConvoDefs.ConvoView {
-    let currentUser = try makeProfile(did: meDID, handle: "alice.test", name: "Alice")
-    let peer = try makeProfile(did: "did:plc:peer\(id)", handle: "\(id).test", name: "Peer \(id)")
-    return ChatBskyConvoDefs.ConvoView(
-      id: id,
-      rev: "rev-\(id)",
-      members: [currentUser, peer],
-      lastMessage: nil,
-      lastReaction: nil,
-      muted: false,
-      status: .accepted,
-      unreadCount: unreadCount,
-      kind: nil
-    )
-  }
-
-  private func makeMLSConvo(
-    id: String,
-    meDID: String = "did:plc:alice11111111111111",
-    title: String
-  ) -> MLSConversationModel {
-    MLSConversationModel(
-      conversationID: id,
-      currentUserDID: meDID,
-      groupID: Data([0x01, 0x02]),
-      title: title,
-      lastMessageAt: Date()
-    )
-  }
-
-  private func encodePage(cursor: String?, convos: [ChatBskyConvoDefs.ConvoView]) throws -> String {
-    let data = try JSONEncoder().encode(ListConvosPagePayload(cursor: cursor, convos: convos))
-    return String(decoding: data, as: UTF8.self)
-  }
-
-  private func listConvosRequestCount(on server: ProfileSectionStubServer) -> Int {
-    server.otherRequests.filter { $0 == listConvosPath }.count
-  }
-
-  private func waitUntil(
-    timeout: Duration = .seconds(5),
-    _ condition: () -> Bool
-  ) async throws {
-    let deadline = ContinuousClock.now + timeout
-    while !condition() {
-      if ContinuousClock.now >= deadline {
-        Issue.record("Timed out waiting for pagination state")
-        return
-      }
-      try await Task.sleep(for: .milliseconds(10))
-    }
-  }
-
-  private func withStubbedChat(
-    _ check: (AppState, ProfileSectionStubServer) async throws -> Void
-  ) async throws {
-    let server = ProfileSectionStubProtocol.makeServer()
-    defer { ProfileSectionStubProtocol.release(server) }
-    let client = try await ModerationStateNetworkHook.withProtocol(ProfileSectionStubProtocol.self) {
-      await ATProtoClient(baseURL: server.baseURL)
-    }
-    let appState = AppState(userDID: "did:plc:alice11111111111111", client: client)
-    defer { appState.cleanup() }
-    try await check(appState, server)
-  }
-
   @Test("Unread filter keeps loading pages and defers All Caught Up while a cursor remains")
   func unreadFilterLoadsMoreAndDefersEmptyStateWhileCursorRemains() async throws {
     try await withStubbedChat { appState, server in
@@ -308,5 +222,145 @@ struct ChatInboxFilterPaginationTests {
       #expect(!session.shouldShowPaginationFailure(for: appState.chatManager))
       #expect(session.shouldShowFilteredEmpty(for: appState.chatManager))
     }
+  }
+
+  @Test("Switching filter while a page request is held continues paging for the new filter")
+  func changingFilterWhilePageRequestIsHeldContinuesPagingForNewFilter() async throws {
+    try await withStubbedChat { appState, server in
+      defer { server.releaseHeldPages() }
+      let session = ChatTabSessionController()
+      session.coordinator.mlsEnabled = true
+      let firstRead = try makeBlueskyConvo(id: "read-1", meDID: appState.userDID, unreadCount: 0)
+      let secondRead = try makeBlueskyConvo(id: "read-2", meDID: appState.userDID, unreadCount: 0)
+
+      server.answer(listConvosPath, with: try encodePage(cursor: "page-2", convos: [firstRead]))
+      await appState.chatManager.loadConversations(refresh: true)
+      session.syncAcceptedConversations(appState.chatManager.acceptedConversations, appState: appState)
+      session.activeFilter = .unread
+
+      server.holdRequests(for: listConvosPath)
+      server.answer(listConvosPath, with: try encodePage(cursor: "page-3", convos: [secondRead]))
+
+      let unreadTask = Task {
+        await session.loadNextBlueskyPage(for: appState.chatManager)
+      }
+      try await waitUntil { server.heldRequestCount == 1 }
+      #expect(session.isLoadingNextBlueskyPage)
+      #expect(session.shouldShowPagination(for: appState.chatManager))
+
+      // Mirror SwiftUI `.task(id: session.effectiveFilter)` switching from Unread to Bluesky mid-load.
+      session.activeFilter = .bluesky
+      #expect(session.shouldShowPagination(for: appState.chatManager))
+      unreadTask.cancel()
+      let blueskyTask = Task {
+        await session.loadNextBlueskyPage(for: appState.chatManager)
+      }
+
+      try await waitUntil {
+        server.cancelledHeldRequestCount == 1 && server.heldRequestCount == 2
+      }
+      #expect(session.isLoadingNextBlueskyPage)
+      #expect(session.shouldShowPagination(for: appState.chatManager))
+      #expect(!session.shouldShowFilteredEmpty(for: appState.chatManager))
+
+      server.releaseHeldPages()
+      await unreadTask.value
+      await blueskyTask.value
+
+      #expect(session.filteredPartitions().unpinned.map(\.id) == ["read-1", "read-2"])
+      #expect(appState.chatManager.conversationsCursor == "page-3")
+      #expect(!session.isLoadingNextBlueskyPage)
+      #expect(session.shouldShowPagination(for: appState.chatManager))
+      #expect(!session.shouldShowPaginationFailure(for: appState.chatManager))
+      #expect(!session.shouldShowFilteredEmpty(for: appState.chatManager))
+    }
+  }
+}
+
+extension ChatInboxFilterPaginationTests {
+  private func makeProfile(did: String, handle: String, name: String) throws -> ChatBskyActorDefs.ProfileViewBasic {
+    try ChatBskyActorDefs.ProfileViewBasic(
+      did: DID(didString: did),
+      handle: Handle(handleString: handle),
+      displayName: name,
+      avatar: nil,
+      associated: nil,
+      viewer: nil,
+      labels: nil,
+      createdAt: nil,
+      chatDisabled: nil,
+      verification: nil,
+      kind: nil
+    )
+  }
+
+  private func makeBlueskyConvo(
+    id: String,
+    meDID: String = "did:plc:alice11111111111111",
+    unreadCount: Int = 0
+  ) throws -> ChatBskyConvoDefs.ConvoView {
+    let currentUser = try makeProfile(did: meDID, handle: "alice.test", name: "Alice")
+    let peer = try makeProfile(did: "did:plc:peer\(id)", handle: "\(id).test", name: "Peer \(id)")
+    return ChatBskyConvoDefs.ConvoView(
+      id: id,
+      rev: "rev-\(id)",
+      members: [currentUser, peer],
+      lastMessage: nil,
+      lastReaction: nil,
+      muted: false,
+      status: .accepted,
+      unreadCount: unreadCount,
+      kind: nil
+    )
+  }
+
+  private func makeMLSConvo(
+    id: String,
+    meDID: String = "did:plc:alice11111111111111",
+    title: String
+  ) -> MLSConversationModel {
+    MLSConversationModel(
+      conversationID: id,
+      currentUserDID: meDID,
+      groupID: Data([0x01, 0x02]),
+      title: title,
+      lastMessageAt: Date()
+    )
+  }
+
+  private func encodePage(cursor: String?, convos: [ChatBskyConvoDefs.ConvoView]) throws -> String {
+    let data = try JSONEncoder().encode(ListConvosPagePayload(cursor: cursor, convos: convos))
+    return String(decoding: data, as: UTF8.self)
+  }
+
+  private func listConvosRequestCount(on server: ProfileSectionStubServer) -> Int {
+    server.otherRequests.filter { $0 == listConvosPath }.count
+  }
+
+  private func waitUntil(
+    timeout: Duration = .seconds(5),
+    _ condition: () -> Bool
+  ) async throws {
+    let deadline = ContinuousClock.now + timeout
+    while !condition() {
+      if ContinuousClock.now >= deadline {
+        Issue.record("Timed out waiting for pagination state")
+        return
+      }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+  }
+
+  private func withStubbedChat(
+    _ check: (AppState, ProfileSectionStubServer) async throws -> Void
+  ) async throws {
+    let server = ProfileSectionStubProtocol.makeServer()
+    defer { ProfileSectionStubProtocol.release(server) }
+    let client = try await ModerationStateNetworkHook.withProtocol(ProfileSectionStubProtocol.self) {
+      await ATProtoClient(baseURL: server.baseURL)
+    }
+    let appState = AppState(userDID: "did:plc:alice11111111111111", client: client)
+    defer { appState.cleanup() }
+    try await check(appState, server)
   }
 }

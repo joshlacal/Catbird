@@ -44,6 +44,9 @@ final class ChatTabSessionController {
   var dismissedSpacesNoticeKey: String?
   var blueskyPaginationStoppedOnFailure: Bool = false
   var isLoadingNextBlueskyPage: Bool = false
+  @ObservationIgnored var blueskyPaginationTask: Task<Void, Never>?
+  @ObservationIgnored var blueskyPaginationFilter: ChatInboxFilter?
+  @ObservationIgnored var blueskyPaginationGeneration: UInt64 = 0
 
   let userDefaults: UserDefaults
   let triageDefaults: UserDefaults
@@ -178,6 +181,7 @@ extension ChatTabSessionController {
     searchText = ""
     activeFilter = .all
     blueskyPaginationStoppedOnFailure = false
+    cancelBlueskyPagination()
     reloadTriageState(for: appState.userDID)
     onReset?()
     return true

@@ -142,14 +142,26 @@ extension ChatTabSessionController {
   }
 
   func loadNextBlueskyPage(for chatManager: ChatManager) async {
-    guard shouldShowPagination(for: chatManager), !isLoadingNextBlueskyPage else {
+    let targetFilter = effectiveFilter
+    guard !(await cancelMismatchedBlueskyPagination(for: targetFilter)) else {
       return
     }
-    await runBlueskyPagination(for: chatManager)
+    guard !Task.isCancelled,
+      effectiveFilter == targetFilter,
+      shouldShowPagination(for: chatManager)
+    else {
+      return
+    }
+    await startBlueskyPagination(for: chatManager, filter: targetFilter)
   }
 
   func retryBlueskyPagination(for chatManager: ChatManager) async {
-    guard !isLoadingNextBlueskyPage,
+    let targetFilter = effectiveFilter
+    guard !(await cancelMismatchedBlueskyPagination(for: targetFilter)) else {
+      return
+    }
+    guard !Task.isCancelled,
+      effectiveFilter == targetFilter,
       hasUnloadedBlueskyPages(for: chatManager),
       !chatManager.loadingConversations,
       isPaginationRowEligible(for: chatManager)
@@ -157,13 +169,59 @@ extension ChatTabSessionController {
       return
     }
     blueskyPaginationStoppedOnFailure = false
-    await runBlueskyPagination(for: chatManager)
+    await startBlueskyPagination(for: chatManager, filter: targetFilter)
+  }
+
+  func cancelBlueskyPagination() {
+    blueskyPaginationGeneration &+= 1
+    blueskyPaginationTask?.cancel()
+    blueskyPaginationTask = nil
+    blueskyPaginationFilter = nil
+    isLoadingNextBlueskyPage = false
+  }
+
+  private func cancelMismatchedBlueskyPagination(for targetFilter: ChatInboxFilter) async -> Bool {
+    while let existingTask = blueskyPaginationTask {
+      if blueskyPaginationFilter == targetFilter && !existingTask.isCancelled {
+        return true
+      }
+      existingTask.cancel()
+      await existingTask.value
+    }
+    return false
+  }
+
+  private func startBlueskyPagination(
+    for chatManager: ChatManager,
+    filter: ChatInboxFilter
+  ) async {
+    blueskyPaginationGeneration &+= 1
+    let generation = blueskyPaginationGeneration
+    blueskyPaginationFilter = filter
+    isLoadingNextBlueskyPage = true
+
+    let task = Task { @MainActor [weak self] in
+      guard let self else { return }
+      defer {
+        if self.blueskyPaginationGeneration == generation {
+          self.blueskyPaginationTask = nil
+          self.blueskyPaginationFilter = nil
+          self.isLoadingNextBlueskyPage = false
+        }
+      }
+      await self.runBlueskyPagination(for: chatManager)
+    }
+    blueskyPaginationTask = task
+
+    await withTaskCancellationHandler {
+      await task.value
+    } onCancel: {
+      task.cancel()
+    }
   }
 
   private func runBlueskyPagination(for chatManager: ChatManager) async {
     let initialMatchCount = filteredMatchCount
-    isLoadingNextBlueskyPage = true
-    defer { isLoadingNextBlueskyPage = false }
 
     while !Task.isCancelled {
       guard let cursorBefore = chatManager.conversationsCursor else {
