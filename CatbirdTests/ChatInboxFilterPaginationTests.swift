@@ -1,0 +1,218 @@
+import CatbirdMLSCore
+import Foundation
+import Petrel
+import Testing
+@testable import Catbird
+
+@Suite("Chat inbox filter pagination & empty state")
+@MainActor
+struct ChatInboxFilterPaginationTests {
+  private struct ListConvosPagePayload: Encodable {
+    let cursor: String?
+    let convos: [ChatBskyConvoDefs.ConvoView]
+  }
+
+  private let listConvosPath = "/xrpc/chat.bsky.convo.listConvos"
+
+  private func makeProfile(did: String, handle: String, name: String) throws -> ChatBskyActorDefs.ProfileViewBasic {
+    try ChatBskyActorDefs.ProfileViewBasic(
+      did: DID(didString: did),
+      handle: Handle(handleString: handle),
+      displayName: name,
+      avatar: nil,
+      associated: nil,
+      viewer: nil,
+      labels: nil,
+      createdAt: nil,
+      chatDisabled: nil,
+      verification: nil,
+      kind: nil
+    )
+  }
+
+  private func makeBlueskyConvo(
+    id: String,
+    meDID: String = "did:plc:alice11111111111111",
+    unreadCount: Int = 0
+  ) throws -> ChatBskyConvoDefs.ConvoView {
+    let currentUser = try makeProfile(did: meDID, handle: "alice.test", name: "Alice")
+    let peer = try makeProfile(did: "did:plc:peer\(id)", handle: "\(id).test", name: "Peer \(id)")
+    return ChatBskyConvoDefs.ConvoView(
+      id: id,
+      rev: "rev-\(id)",
+      members: [currentUser, peer],
+      lastMessage: nil,
+      lastReaction: nil,
+      muted: false,
+      status: .accepted,
+      unreadCount: unreadCount,
+      kind: nil
+    )
+  }
+
+  private func makeMLSConvo(
+    id: String,
+    meDID: String = "did:plc:alice11111111111111",
+    title: String
+  ) -> MLSConversationModel {
+    MLSConversationModel(
+      conversationID: id,
+      currentUserDID: meDID,
+      groupID: Data([0x01, 0x02]),
+      title: title,
+      lastMessageAt: Date()
+    )
+  }
+
+  private func encodePage(cursor: String?, convos: [ChatBskyConvoDefs.ConvoView]) throws -> String {
+    let data = try JSONEncoder().encode(ListConvosPagePayload(cursor: cursor, convos: convos))
+    return String(decoding: data, as: UTF8.self)
+  }
+
+  private func listConvosRequestCount(on server: ProfileSectionStubServer) -> Int {
+    server.otherRequests.filter { $0 == listConvosPath }.count
+  }
+
+  private func withStubbedChat(
+    _ check: (AppState, ProfileSectionStubServer) async throws -> Void
+  ) async throws {
+    let server = ProfileSectionStubProtocol.makeServer()
+    defer { ProfileSectionStubProtocol.release(server) }
+    let client = try await ModerationStateNetworkHook.withProtocol(ProfileSectionStubProtocol.self) {
+      await ATProtoClient(baseURL: server.baseURL)
+    }
+    let appState = AppState(userDID: "did:plc:alice11111111111111", client: client)
+    defer { appState.cleanup() }
+    try await check(appState, server)
+  }
+
+  @Test("Unread filter keeps loading pages and defers All Caught Up while a cursor remains")
+  func unreadFilterLoadsMoreAndDefersEmptyStateWhileCursorRemains() async throws {
+    try await withStubbedChat { appState, server in
+      let session = ChatTabSessionController()
+      let readConvo = try makeBlueskyConvo(id: "convo-read", meDID: appState.userDID, unreadCount: 0)
+      let unreadConvo = try makeBlueskyConvo(id: "convo-unread", meDID: appState.userDID, unreadCount: 2)
+
+      server.answer(listConvosPath, with: try encodePage(cursor: "page-2", convos: [readConvo]))
+      await appState.chatManager.loadConversations(refresh: true)
+      session.syncAcceptedConversations(appState.chatManager.acceptedConversations, appState: appState)
+      session.activeFilter = .unread
+
+      #expect(session.shouldShowPagination(for: appState.chatManager))
+      #expect(!session.shouldShowFilteredEmpty(for: appState.chatManager))
+
+      server.answer(listConvosPath, with: try encodePage(cursor: "page-3", convos: [unreadConvo]))
+      await session.loadNextBlueskyPage(for: appState.chatManager)
+      session.syncAcceptedConversations(appState.chatManager.acceptedConversations, appState: appState)
+
+      #expect(listConvosRequestCount(on: server) == 2)
+      #expect(session.filteredPartitions().unpinned.map(\.id) == ["convo-unread"])
+      #expect(session.shouldShowPagination(for: appState.chatManager))
+      #expect(!session.shouldShowFilteredEmpty(for: appState.chatManager))
+    }
+  }
+
+  @Test("Unread filter shows All Caught Up once the last page finishes with no unread chats")
+  func unreadFilterShowsEmptyStateWhenCursorExhausted() async throws {
+    try await withStubbedChat { appState, server in
+      let session = ChatTabSessionController()
+      let firstRead = try makeBlueskyConvo(id: "read-1", meDID: appState.userDID, unreadCount: 0)
+      let secondRead = try makeBlueskyConvo(id: "read-2", meDID: appState.userDID, unreadCount: 0)
+
+      server.answer(listConvosPath, with: try encodePage(cursor: "page-2", convos: [firstRead]))
+      await appState.chatManager.loadConversations(refresh: true)
+      session.syncAcceptedConversations(appState.chatManager.acceptedConversations, appState: appState)
+      session.activeFilter = .unread
+
+      #expect(session.shouldShowPagination(for: appState.chatManager))
+      #expect(!session.shouldShowFilteredEmpty(for: appState.chatManager))
+
+      server.answer(listConvosPath, with: try encodePage(cursor: nil, convos: [secondRead]))
+      await session.loadNextBlueskyPage(for: appState.chatManager)
+      session.syncAcceptedConversations(appState.chatManager.acceptedConversations, appState: appState)
+
+      #expect(listConvosRequestCount(on: server) == 2)
+      #expect(!session.shouldShowPagination(for: appState.chatManager))
+      #expect(session.shouldShowFilteredEmpty(for: appState.chatManager))
+    }
+  }
+
+  @Test("Bluesky filter loads more and defers No Bluesky Chats while a cursor remains")
+  func blueskyFilterLoadsMoreAndDefersEmptyStateWhileCursorRemains() async throws {
+    try await withStubbedChat { appState, server in
+      let session = ChatTabSessionController()
+      session.coordinator.mlsEnabled = true
+      var mlsState = MLSConversationListState()
+      mlsState.conversations = [makeMLSConvo(id: "mls-1", meDID: appState.userDID, title: "Encrypted Room")]
+      session.coordinator.mlsState = mlsState
+
+      server.answer(listConvosPath, with: try encodePage(cursor: "page-2", convos: []))
+      await appState.chatManager.loadConversations(refresh: true)
+      session.syncAcceptedConversations(appState.chatManager.acceptedConversations, appState: appState)
+      session.activeFilter = .bluesky
+
+      #expect(session.shouldShowPagination(for: appState.chatManager))
+      #expect(!session.shouldShowFilteredEmpty(for: appState.chatManager))
+
+      let blueskyConvo = try makeBlueskyConvo(id: "bsky-1", meDID: appState.userDID)
+      server.answer(listConvosPath, with: try encodePage(cursor: "page-3", convos: [blueskyConvo]))
+      await session.loadNextBlueskyPage(for: appState.chatManager)
+      session.syncAcceptedConversations(appState.chatManager.acceptedConversations, appState: appState)
+
+      #expect(listConvosRequestCount(on: server) == 2)
+      #expect(session.filteredPartitions().unpinned.map(\.id) == ["bsky-1"])
+      #expect(session.shouldShowPagination(for: appState.chatManager))
+      #expect(!session.shouldShowFilteredEmpty(for: appState.chatManager))
+    }
+  }
+
+  @Test("Encrypted filter does not load Bluesky pages even when a cursor is present")
+  func encryptedFilterDoesNotLoadBlueskyPagesWithCursorPresent() async throws {
+    try await withStubbedChat { appState, server in
+      let session = ChatTabSessionController()
+      session.coordinator.mlsEnabled = true
+      let blueskyConvo = try makeBlueskyConvo(id: "bsky-1", meDID: appState.userDID)
+
+      server.answer(listConvosPath, with: try encodePage(cursor: "page-2", convos: [blueskyConvo]))
+      await appState.chatManager.loadConversations(refresh: true)
+      session.syncAcceptedConversations(appState.chatManager.acceptedConversations, appState: appState)
+      session.activeFilter = .encrypted
+
+      #expect(!session.shouldShowPagination(for: appState.chatManager))
+      #expect(session.shouldShowFilteredEmpty(for: appState.chatManager))
+
+      await session.loadNextBlueskyPage(for: appState.chatManager)
+      #expect(listConvosRequestCount(on: server) == 1)
+    }
+  }
+
+  @Test("Failed pagination stops retrying in a loop and allows the empty state to appear")
+  func failedPaginationStopsRetryingAndShowsEmptyState() async throws {
+    try await withStubbedChat { appState, server in
+      let session = ChatTabSessionController()
+      let readConvo = try makeBlueskyConvo(id: "read-1", meDID: appState.userDID, unreadCount: 0)
+
+      server.answer(listConvosPath, with: try encodePage(cursor: "page-2", convos: [readConvo]))
+      await appState.chatManager.loadConversations(refresh: true)
+      session.syncAcceptedConversations(appState.chatManager.acceptedConversations, appState: appState)
+      session.activeFilter = .unread
+
+      #expect(session.shouldShowPagination(for: appState.chatManager))
+      #expect(!session.shouldShowFilteredEmpty(for: appState.chatManager))
+
+      // Fail the next page request while the cursor stays non-nil.
+      server.answer(listConvosPath, with: nil)
+      await session.loadNextBlueskyPage(for: appState.chatManager)
+
+      #expect(listConvosRequestCount(on: server) == 2)
+      #expect(appState.chatManager.conversationsCursor == "page-2")
+      #expect(appState.chatManager.lastConversationsLoadFailed)
+      #expect(!session.shouldShowPagination(for: appState.chatManager))
+      #expect(session.shouldShowFilteredEmpty(for: appState.chatManager))
+
+      // Calling loadNextBlueskyPage again must not retry in a loop.
+      await session.loadNextBlueskyPage(for: appState.chatManager)
+      #expect(listConvosRequestCount(on: server) == 2)
+    }
+  }
+}

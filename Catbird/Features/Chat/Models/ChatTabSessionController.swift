@@ -42,6 +42,8 @@ final class ChatTabSessionController {
   var lastErrorMessage: String?
   var isCustomServerUnauthorizedError: Bool = false
   var dismissedSpacesNoticeKey: String?
+  var blueskyPaginationStoppedOnFailure: Bool = false
+  @ObservationIgnored var isLoadingNextBlueskyPage: Bool = false
 
   let userDefaults: UserDefaults
   let triageDefaults: UserDefaults
@@ -102,9 +104,17 @@ final class ChatTabSessionController {
   }
 
   func shouldShowPagination(for chatManager: ChatManager) -> Bool {
-    !chatManager.acceptedConversations.isEmpty
-      && chatManager.conversationsCursor != nil
-      && !chatManager.loadingConversations
+    guard hasMoreBlueskyPages(for: chatManager), !chatManager.loadingConversations else {
+      return false
+    }
+    if !chatManager.acceptedConversations.isEmpty {
+      return true
+    }
+    return isFilteredResultEmpty
+  }
+
+  func shouldShowFilteredEmpty(for chatManager: ChatManager) -> Bool {
+    isFilteredResultEmpty && !hasMoreBlueskyPages(for: chatManager)
   }
 
   func isContactChatDisabled(_ profile: ChatBskyActorDefs.ProfileViewBasic) -> Bool {
@@ -159,6 +169,7 @@ extension ChatTabSessionController {
     selectedConvoId = nil
     searchText = ""
     activeFilter = .all
+    blueskyPaginationStoppedOnFailure = false
     reloadTriageState(for: appState.userDID)
     onReset?()
     return true
@@ -251,6 +262,7 @@ extension ChatTabSessionController {
   #endif
 
   func refreshAllConversations(appState: AppState, clearStaleSelection: Bool = false) async {
+    blueskyPaginationStoppedOnFailure = false
     let expectedUserDID = appState.userDID
     async let blueskyRefresh: Void = appState.chatManager.loadConversations(
       refresh: true,

@@ -111,4 +111,37 @@ extension ChatTabSessionController {
       return nil
     }
   }
+
+  // MARK: - Filter Pagination
+
+  var isFilteredResultEmpty: Bool {
+    guard effectiveFilter != .all, !coordinator.conversations.isEmpty else {
+      return false
+    }
+    let partitions = filteredPartitions()
+    return partitions.pinned.isEmpty && partitions.unpinned.isEmpty
+  }
+
+  func hasMoreBlueskyPages(for chatManager: ChatManager) -> Bool {
+    effectiveFilter.paginatesBlueskyConversations
+      && chatManager.conversationsCursor != nil
+      && !chatManager.lastConversationsLoadFailed
+      && !blueskyPaginationStoppedOnFailure
+  }
+
+  func loadNextBlueskyPage(for chatManager: ChatManager) async {
+    guard shouldShowPagination(for: chatManager), !isLoadingNextBlueskyPage else {
+      return
+    }
+    let cursorBefore = chatManager.conversationsCursor
+    isLoadingNextBlueskyPage = true
+    defer { isLoadingNextBlueskyPage = false }
+    await chatManager.loadConversations(refresh: false)
+    guard !Task.isCancelled else { return }
+    if chatManager.lastConversationsLoadFailed
+      || (cursorBefore != nil && chatManager.conversationsCursor == cursorBefore)
+    {
+      blueskyPaginationStoppedOnFailure = true
+    }
+  }
 }

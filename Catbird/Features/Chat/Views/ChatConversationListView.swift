@@ -181,9 +181,7 @@
             self.inboxState.modifier(ChatInboxStateRowStyle())
           }
 
-          if self.session.effectiveFilter == .all
-            && self.session.shouldShowPagination(for: self.appState.chatManager)
-          {
+          if self.session.shouldShowPagination(for: self.appState.chatManager) {
             self.paginationView
           }
 
@@ -214,11 +212,7 @@
     }
 
     private var isFilteredEmpty: Bool {
-      let partitions = self.session.filteredPartitions()
-      return self.session.effectiveFilter != .all
-        && !self.coordinator.conversations.isEmpty
-        && partitions.pinned.isEmpty
-        && partitions.unpinned.isEmpty
+      self.session.shouldShowFilteredEmpty(for: self.appState.chatManager)
     }
 
     @ViewBuilder
@@ -273,10 +267,8 @@
         .padding(Space.lg)
         .listRowSeparator(.hidden)
         .themedListRowBackground(self.appState.themeManager, appSettings: self.appState.appSettings)
-        .onAppear {
-          Task {
-            await self.appState.chatManager.loadConversations(refresh: false)
-          }
+        .task(id: self.appState.chatManager.conversationsCursor) {
+          await self.session.loadNextBlueskyPage(for: self.appState.chatManager)
         }
     }
 

@@ -105,11 +105,7 @@ struct MacOSChatSidebar: View {
     }
 
     private var isFilteredEmpty: Bool {
-      let partitions = session.filteredPartitions()
-      return session.effectiveFilter != .all
-        && !coordinator.conversations.isEmpty
-        && partitions.pinned.isEmpty
-        && partitions.unpinned.isEmpty
+      session.shouldShowFilteredEmpty(for: appState.chatManager)
     }
 
     private var filteredEmptyState: some View {
@@ -250,15 +246,13 @@ struct MacOSChatSidebar: View {
           sidebarConversationRow(for: item)
         }
 
-        if session.effectiveFilter == .all && session.shouldShowPagination(for: appState.chatManager) {
+        if session.shouldShowPagination(for: appState.chatManager) {
           ProgressView()
             .frame(maxWidth: .infinity)
             .padding(.vertical, Space.sm)
             .listRowBackground(Color.clear)
-            .onAppear {
-              Task {
-                await appState.chatManager.loadConversations(refresh: false)
-              }
+            .task(id: appState.chatManager.conversationsCursor) {
+              await session.loadNextBlueskyPage(for: appState.chatManager)
             }
         }
       }

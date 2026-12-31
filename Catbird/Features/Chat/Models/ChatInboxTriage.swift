@@ -19,6 +19,11 @@ enum ChatInboxFilter: String, CaseIterable, Identifiable, Equatable, Sendable {
     mlsEnabled ? [.all, .unread, .encrypted, .bluesky] : [.all, .unread]
   }
 
+  /// Whether this filter can receive additional results from Bluesky DM pagination.
+  var paginatesBlueskyConversations: Bool {
+    self != .encrypted
+  }
+
   var title: LocalizedStringKey {
     switch self {
     case .all:
