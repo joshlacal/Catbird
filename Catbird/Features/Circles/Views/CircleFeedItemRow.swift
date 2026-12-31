@@ -3,9 +3,9 @@
 //  Catbird
 //
 
-import SwiftUI
 import Petrel
 import PetrelCatbird
+import SwiftUI
 
 /// One Circle feed row: a plaintext post, an opened encrypted post, the state
 /// of an encrypted post that is not readable yet (Review Focus 5), or, for a
@@ -15,8 +15,10 @@ struct CircleFeedItemRow: View {
   let item: BlueCatbirdCircleDefs.FeedItem
   let opened: CircleOpenedItem?
   let ownerHandle: String?
+  var retryError: String?
   @Binding var path: CatbirdNavigationPath
   let appState: AppState
+  var onRetry: (() -> Void)?
 
   var body: some View {
     if let row = PostView.circleRow(
@@ -27,7 +29,12 @@ struct CircleFeedItemRow: View {
           openThread()
         }
     } else {
-      CircleEncryptedStatusRow(state: Self.statusState(item: item, opened: opened), ownerHandle: ownerHandle)
+      CircleEncryptedStatusRow(
+        state: Self.statusState(item: item, opened: opened),
+        ownerHandle: ownerHandle,
+        retryError: retryError,
+        onRetry: onRetry
+      )
     }
   }
 
@@ -161,33 +168,129 @@ struct CircleEncryptedStatusRow: View {
     }
   }
 
+  @Environment(\.catbirdTheme) private var catbirdTheme
+  @Environment(\.openURL) private var openURL
+
   let state: State
   let ownerHandle: String?
+  var retryError: String?
+  var onRetry: (() -> Void)?
+  var onUpdateApp: (() -> Void)?
 
   var body: some View {
-    HStack(alignment: .top, spacing: 12) {
+    HStack(alignment: .top, spacing: Space.md) {
       Image(systemName: iconName)
         .appFont(AppTextRole.title3)
-        .foregroundStyle(.secondary)
-        .frame(width: 40, height: 40)
+        .foregroundStyle(catbirdTheme.text(.secondary))
+        .frame(width: AvatarSize.md, height: AvatarSize.md)
         .accessibilityHidden(true)
-      VStack(alignment: .leading, spacing: 4) {
+
+      VStack(alignment: .leading, spacing: Space.xs) {
         Text(title)
-          .appFont(AppTextRole.subheadline).fontWeight(.semibold)
+          .appFont(AppTextRole.subheadline.weight(.semibold))
+          .foregroundStyle(catbirdTheme.text(.primary))
         Text(detail)
           .appFont(AppTextRole.footnote)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(catbirdTheme.text(.secondary))
           .fixedSize(horizontal: false, vertical: true)
+        if let retryError {
+          Text(retryError)
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(catbirdTheme.semantic(.danger))
+            .fixedSize(horizontal: false, vertical: true)
+        }
       }
+
       Spacer(minLength: 0)
-      if state == .opening || state == .waiting {
-        ProgressView()
-          .controlSize(.small)
-      }
+
+      trailingAccessory
     }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 12)
-    .accessibilityElement(children: .combine)
+    .padding(.horizontal, Space.screenMargin)
+    .padding(.vertical, Space.md)
+    .accessibilityElement(children: hasInlineAction ? .contain : .combine)
+  }
+
+  @ViewBuilder
+  private var trailingAccessory: some View {
+    if state == .opening || state == .waiting {
+      ProgressView()
+        .controlSize(.small)
+    } else if let action = recoveryAction {
+      Button {
+        action.perform()
+      } label: {
+        Label(action.title, systemImage: action.systemImage)
+      }
+      .buttonStyle(.catbird(.tonal, size: .sm))
+      .accessibilityLabel(action.accessibilityLabel)
+    }
+  }
+
+  private var hasInlineAction: Bool {
+    recoveryAction != nil
+  }
+
+  private struct RecoveryAction {
+    let title: LocalizedStringKey
+    let systemImage: String
+    let accessibilityLabel: Text
+    let perform: () -> Void
+  }
+
+  private var recoveryAction: RecoveryAction? {
+    switch state {
+    case .unavailable:
+      guard let onRetry else { return nil }
+      return RecoveryAction(
+        title: "Retry",
+        systemImage: "arrow.clockwise",
+        accessibilityLabel: Text(
+          "Retry opening encrypted post",
+          comment: "Accessibility label for retrying an unavailable encrypted Circle post."
+        ),
+        perform: onRetry
+      )
+    case .waitingForKey:
+      guard let onRetry else { return nil }
+      return RecoveryAction(
+        title: "Refresh",
+        systemImage: "arrow.clockwise",
+        accessibilityLabel: Text(
+          "Refresh Circle access",
+          comment: "Accessibility label for refreshing encryption keys for a pending Circle post."
+        ),
+        perform: onRetry
+      )
+    case .unverifiable:
+      guard let onRetry else { return nil }
+      return RecoveryAction(
+        title: "Retry",
+        systemImage: "arrow.clockwise",
+        accessibilityLabel: Text(
+          "Retry verifying encrypted post",
+          comment: "Accessibility label for retrying verification of an encrypted Circle post."
+        ),
+        perform: onRetry
+      )
+    case .updateRequired:
+      return RecoveryAction(
+        title: "Update",
+        systemImage: "arrow.down.app",
+        accessibilityLabel: Text(
+          "Update Catbird",
+          comment: "Accessibility label for opening updates when an encrypted Circle post requires a newer app version."
+        ),
+        perform: {
+          if let onUpdateApp {
+            onUpdateApp()
+          } else if let url = URL(string: "https://catbird.blue") {
+            openURL(url)
+          }
+        }
+      )
+    case .opening, .waiting, .postedBeforeJoined:
+      return nil
+    }
   }
 
   private var iconName: String { Self.iconName(for: state) }

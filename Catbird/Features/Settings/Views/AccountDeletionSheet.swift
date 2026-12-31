@@ -209,13 +209,13 @@ struct AccountDeletionSheet: View {
             if let permanentDeletionError {
               Text(permanentDeletionError)
                 .appFont(AppTextRole.footnote)
-                .foregroundStyle(.red)
+                .foregroundStyle(catbirdTheme.semantic(.danger))
                 .accessibilityIdentifier("AccountDeletion.PermanentDeleteError")
             }
           } header: {
             Text("Delete Account Permanently")
           } footer: {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: Space.sm) {
               Text(permanentDeletionFooterText)
               Text("Circles you own are deleted for everyone in them, and your posts and likes are removed from other people's Circles.")
                 .accessibilityIdentifier("AccountDeletion.CirclesWarning")
@@ -289,7 +289,7 @@ struct AccountDeletionSheet: View {
             if let erasureError {
               Text(erasureError)
                 .appFont(AppTextRole.footnote)
-                .foregroundStyle(.red)
+                .foregroundStyle(catbirdTheme.semantic(.danger))
                 .accessibilityIdentifier("AccountDeletion.ErasureError")
             }
 

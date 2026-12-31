@@ -4,37 +4,19 @@
 //
 
 #if os(iOS)
+  import CatbirdSharedUI
 import SwiftUI
 import UIKit
 
 // MARK: - Spacing (4pt Grid)
 
-/// 4pt widget spacing scale mirroring `Space` in the main app.
-enum NotificationWidgetSpacing {
-  static let hairline: CGFloat = 2
-  static let xs: CGFloat = 4
-  static let sm: CGFloat = 8
-  static let md: CGFloat = 12
-  static let lg: CGFloat = 16
-  static let xl: CGFloat = 20
-  static let xxl: CGFloat = 24
-}
+  /// 4pt widget spacing scale sourced from `CatbirdSharedUI`.
+  typealias NotificationWidgetSpacing = SharedWidgetSpacing
 
 // MARK: - Corner Radius (Continuous)
 
-/// Continuous corner radius scale mirroring `Radius` in the main app.
-enum NotificationWidgetRadius: CGFloat, CaseIterable, Sendable {
-  case xs = 4
-  case sm = 8
-  case md = 12
-  case lg = 16
-
-  var value: CGFloat { rawValue }
-
-  var shape: RoundedRectangle {
-    RoundedRectangle(cornerRadius: rawValue, style: .continuous)
-  }
-}
+  /// Continuous corner radius scale sourced from `CatbirdSharedUI`.
+  typealias NotificationWidgetRadius = SharedWidgetRadius
 
 // MARK: - Typography (Dynamic Type Scaled)
 
@@ -116,24 +98,18 @@ enum NotificationWidgetTextRole: Sendable {
   }
 }
 
-private struct NotificationWidgetScaledFontModifier: ViewModifier {
-  @ScaledMetric private var scaledSize: CGFloat
-  let role: NotificationWidgetTextRole
-
-  init(role: NotificationWidgetTextRole) {
-    self._scaledSize = ScaledMetric(wrappedValue: role.baseSize, relativeTo: role.relativeTextStyle)
-    self.role = role
-  }
-
-  func body(content: Content) -> some View {
-    let base = Font.system(size: min(scaledSize, role.maxSize), weight: role.weight, design: role.design)
-    content.font(role.usesLowercaseSmallCaps ? base.lowercaseSmallCaps() : base)
-  }
-}
-
 extension View {
   func notificationWidgetFont(_ role: NotificationWidgetTextRole) -> some View {
-    modifier(NotificationWidgetScaledFontModifier(role: role))
+      modifier(
+        ClampedScaledFontModifier(
+          baseSize: role.baseSize,
+          maxSize: role.maxSize,
+          relativeTo: role.relativeTextStyle,
+          weight: role.weight,
+          design: role.design,
+          usesLowercaseSmallCaps: role.usesLowercaseSmallCaps
+        )
+      )
   }
 }
 
