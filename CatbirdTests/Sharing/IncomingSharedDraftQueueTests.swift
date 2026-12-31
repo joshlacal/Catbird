@@ -89,7 +89,8 @@ struct IncomingSharedDraftQueueTests {
 
     let draftA = try #require(sceneA.context.composerEditingSession.snapshot()?.draft)
     #expect(draftA.postText == "Draft for Account A")
-    let managedAURL = try #require(URL(string: try #require(draftA.mediaItems.first?.rawImageURLString)))
+    let managedAURLString = try #require(draftA.mediaItems.first?.rawImageURLString)
+    let managedAURL = try #require(URL(string: managedAURLString))
     #expect(try Data(contentsOf: managedAURL) == imageABytes)
     for url in committedA.imageURLs {
       #expect(!FileManager.default.fileExists(atPath: url.path))
@@ -108,7 +109,8 @@ struct IncomingSharedDraftQueueTests {
 
     let draftB = try #require(sceneB.context.composerEditingSession.snapshot()?.draft)
     #expect(draftB.postText == "Draft for Account B")
-    let managedBURL = try #require(URL(string: try #require(draftB.mediaItems.first?.rawImageURLString)))
+    let managedBURLString = try #require(draftB.mediaItems.first?.rawImageURLString)
+    let managedBURL = try #require(URL(string: managedBURLString))
     #expect(try Data(contentsOf: managedBURL) == imageBBytes)
     #expect(try Data(contentsOf: managedAURL) == imageABytes)
     #expect(PendingSharedDraftQueue.loadEntries(from: fixture.defaults).isEmpty)
