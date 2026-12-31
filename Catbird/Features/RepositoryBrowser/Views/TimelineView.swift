@@ -51,6 +51,12 @@ struct RepositoryTimelineView: View {
       if viewModel.posts.isEmpty {
         viewModel.loadPosts()
       }
+      if let target = scrollToDate {
+        viewModel.loadPosts(through: target)
+        if viewModel.posts.isEmpty && !viewModel.isLoading {
+          scrollToDate = nil
+        }
+      }
     }
     .onChange(of: searchQuery) { _, newValue in
       viewModel.searchQuery = newValue
@@ -160,20 +166,28 @@ struct RepositoryTimelineView: View {
           }
         }
       }
-      .onChange(of: scrollToDate) { _, target in
-        guard let target else { return }
-        if let matchedGroup = viewModel.closestGroup(to: target) {
-          proxy.scrollTo(matchedGroup.date, anchor: .top)
-        }
-        scrollToDate = nil
+      .onAppear {
+        applyPendingScrollTarget(using: proxy)
       }
-      .onChange(of: viewModel.groupedPosts.count) { _, _ in
-        guard let target = scrollToDate else { return }
-        if let matchedGroup = viewModel.closestGroup(to: target) {
-          proxy.scrollTo(matchedGroup.date, anchor: .top)
-          scrollToDate = nil
-        }
+      .onChange(of: scrollToDate) { _, _ in
+        applyPendingScrollTarget(using: proxy)
       }
+    }
+  }
+
+  private func applyPendingScrollTarget(using proxy: ScrollViewProxy) {
+    guard let target = scrollToDate else { return }
+    let previousCount = viewModel.posts.count
+    let matchedGroup = viewModel.resolveScrollTargetGroup(for: target)
+    scrollToDate = nil
+
+    guard let matchedGroup else { return }
+    if viewModel.posts.count != previousCount {
+      Task { @MainActor in
+        proxy.scrollTo(matchedGroup.date, anchor: .top)
+      }
+    } else {
+      proxy.scrollTo(matchedGroup.date, anchor: .top)
     }
   }
 
@@ -222,60 +236,81 @@ struct RepositoryTimelineView: View {
 
 // MARK: - Chronological Scrubber Rail
 
-private struct TimelineScrubberRail: View {
+struct TimelineScrubberRail: View {
   let stops: [TimelineScrubberStop]
   @Binding var activeStopID: String?
   let onSelectStop: (TimelineScrubberStop) -> Void
 
   @Environment(\.catbirdTheme) private var theme
+  @State private var scrollOffset: CGFloat = 0
+
+  static func stopIndex(
+    forViewportY viewportY: CGFloat,
+    scrollOffset: CGFloat,
+    rowHeight: CGFloat,
+    stopCount: Int
+  ) -> Int? {
+    guard stopCount > 0, rowHeight > 0 else { return nil }
+    let contentY = viewportY + max(0, scrollOffset)
+    let index = Int(floor(contentY / rowHeight))
+    guard (0..<stopCount).contains(index) else { return nil }
+    return index
+  }
 
   var body: some View {
-    GeometryReader { geometry in
-      ScrollView(.vertical, showsIndicators: false) {
-        VStack(alignment: .trailing, spacing: 0) {
-          ForEach(stops) { stop in
-            let isActive = activeStopID == stop.id || (activeStopID == nil && stop.id == stops.first?.id)
-            Button {
-              activeStopID = stop.id
-              onSelectStop(stop)
-            } label: {
-              Text(verbatim: stop.label)
-                .appFont(
-                  stop.isYear
-                    ? AppTextRole.caption2.weight(.semibold).monospacedDigits()
-                    : AppTextRole.caption2
-                )
-                .foregroundStyle(isActive || stop.isYear ? theme.accentText : theme.text(.secondary))
-                .lineLimit(1)
-                .frame(
-                  minWidth: ControlHeight.minHitTarget,
-                  minHeight: ControlHeight.minHitTarget,
-                  alignment: .trailing
-                )
-                .padding(.trailing, Space.sm)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text(verbatim: stop.accessibilityLabel))
+    ScrollView(.vertical, showsIndicators: false) {
+      VStack(alignment: .trailing, spacing: 0) {
+        ForEach(stops) { stop in
+          let isActive = activeStopID == stop.id || (activeStopID == nil && stop.id == stops.first?.id)
+          Button {
+            activeStopID = stop.id
+            onSelectStop(stop)
+          } label: {
+            Text(verbatim: stop.label)
+              .appFont(
+                stop.isYear
+                  ? AppTextRole.caption2.weight(.semibold).monospacedDigits()
+                  : AppTextRole.caption2
+              )
+              .foregroundStyle(isActive || stop.isYear ? theme.accentText : theme.text(.secondary))
+              .lineLimit(1)
+              .frame(
+                minWidth: ControlHeight.minHitTarget,
+                height: ControlHeight.minHitTarget,
+                alignment: .trailing
+              )
+              .padding(.trailing, Space.sm)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel(Text(verbatim: stop.accessibilityLabel))
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+    .onScrollGeometryChange(for: CGFloat.self) { geometry in
+      geometry.contentOffset.y + geometry.contentInsets.top
+    } action: { _, newOffset in
+      scrollOffset = max(0, newOffset)
+    }
+    .simultaneousGesture(
+      DragGesture(minimumDistance: 0)
+        .onChanged { value in
+          guard
+            let index = Self.stopIndex(
+              forViewportY: value.location.y,
+              scrollOffset: scrollOffset,
+              rowHeight: ControlHeight.minHitTarget,
+              stopCount: stops.count
+            )
+          else { return }
+          let stop = stops[index]
+          if activeStopID != stop.id {
+            activeStopID = stop.id
+            onSelectStop(stop)
           }
         }
-        .frame(maxWidth: .infinity, alignment: .trailing)
-      }
-      .simultaneousGesture(
-        DragGesture(minimumDistance: 0)
-          .onChanged { value in
-            guard !stops.isEmpty, geometry.size.height > 0 else { return }
-            let clampedY = min(max(value.location.y, 0), geometry.size.height)
-            let progress = clampedY / geometry.size.height
-            let index = min(stops.count - 1, max(0, Int(progress * CGFloat(stops.count))))
-            let stop = stops[index]
-            if activeStopID != stop.id {
-              activeStopID = stop.id
-              onSelectStop(stop)
-            }
-          }
-      )
-    }
+    )
     .frame(width: ControlHeight.minHitTarget + Space.sm)
     .background(theme.surface(.canvas))
   }
@@ -414,6 +449,31 @@ final class TimelineViewModel {
     groupedPosts.min { lhs, rhs in
       abs(lhs.date.timeIntervalSince(targetDate)) < abs(rhs.date.timeIntervalSince(targetDate))
     }
+  }
+
+  func loadPosts(through targetDate: Date) {
+    if posts.isEmpty && hasMorePosts {
+      loadPosts()
+    }
+
+    let targetDay = Calendar.current.startOfDay(for: targetDate)
+    while hasMorePosts && errorMessage == nil {
+      guard let oldestLoaded = posts.last else { break }
+      if Calendar.current.startOfDay(for: oldestLoaded.createdAt) <= targetDay {
+        break
+      }
+      let countBefore = posts.count
+      loadMorePosts()
+      if posts.count <= countBefore {
+        break
+      }
+    }
+  }
+
+  @discardableResult
+  func resolveScrollTargetGroup(for targetDate: Date) -> TimelineGroup? {
+    loadPosts(through: targetDate)
+    return closestGroup(to: targetDate)
   }
 
   func loadPosts() {

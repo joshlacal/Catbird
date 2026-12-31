@@ -62,7 +62,7 @@ struct RepositoryUniversalSearchView: View {
     viewModel.searchQuery = query
     if query.isEmpty {
       viewModel.searchResults = []
-    } else if immediate || query.count < 2 {
+    } else if immediate {
       viewModel.performSearch()
     } else {
       viewModel.performSearchWithDelay()
@@ -411,333 +411,170 @@ final class UniversalSearchViewModel {
         }
     }
     
-    private func performUniversalSearch(query: String, context: ModelContext) async throws -> [SearchResult] {
-        var allResults: [SearchResult] = []
-        
-        // Search posts
-        let postDescriptor = FetchDescriptor<ParsedPost>()
-        let allPosts = try context.fetch(postDescriptor)
-        let posts = allPosts.filter { post in
-            post.repositoryRecordID == repositoryID &&
-            (post.text.localizedStandardContains(query) ||
-             post.recordKey.localizedStandardContains(query))
-        }
-        allResults.append(contentsOf: posts.map { post in
-            SearchResult(
-                id: post.id,
-                type: .post,
-                title: String(post.text.prefix(100)),
-                subtitle: post.postType,
-                content: post.text,
-                date: post.createdAt,
-                confidence: post.parseConfidence,
-                parseSuccessful: post.parseSuccessful,
-                recordKey: post.recordKey,
-                originalObject: .post(post)
-            )
-        })
-        
-        // Search connections
-        let connectionDescriptor = FetchDescriptor<ParsedConnection>()
-        let allConnections = try context.fetch(connectionDescriptor)
-        let connections = allConnections.filter { connection in
-            connection.repositoryRecordID == repositoryID &&
-            (connection.targetUserDID.localizedStandardContains(query) ||
-             connection.recordKey.localizedStandardContains(query))
-        }
-        allResults.append(contentsOf: connections.map { connection in
-            SearchResult(
-                id: connection.id,
-                type: .connection,
-                title: connection.targetUserDID,
-                subtitle: connection.connectionType.capitalized,
-                content: String(
-                    localized: "Connection to \(connection.targetUserDID)",
-                    comment: "Search result content describing a social connection to a target DID."
-                ),
-                date: connection.createdAt,
-                confidence: connection.parseConfidence,
-                parseSuccessful: connection.parseSuccessful,
-                recordKey: connection.recordKey,
-                originalObject: .connection(connection)
-            )
-        })
-        
-        // Search media
-        let mediaDescriptor = FetchDescriptor<ParsedMedia>()
-        let allMediaItems = try context.fetch(mediaDescriptor)
-        let mediaItems = allMediaItems.filter { media in
-            media.repositoryRecordID == repositoryID &&
-            (media.altText?.localizedStandardContains(query) == true ||
-             media.mediaType.localizedStandardContains(query) ||
-             media.mimeType?.localizedStandardContains(query) == true ||
-             media.recordKey.localizedStandardContains(query))
-        }
-        allResults.append(contentsOf: mediaItems.map { media in
-            SearchResult(
-                id: media.id,
-                type: .media,
-                title: media.altText ?? media.mediaType,
-                subtitle: media.mimeType ?? String(localized: "Unknown type", comment: "Fallback media MIME type in repository search results."),
-                content: media.altText ?? String(localized: "Media attachment", comment: "Fallback content description for a media search result without alt text."),
-                date: media.discoveredAt,
-                confidence: media.parseConfidence,
-                parseSuccessful: media.parseSuccessful,
-                recordKey: media.recordKey,
-                originalObject: .media(media)
-            )
-        })
-        
-        // Search profiles
-        let profileDescriptor = FetchDescriptor<ParsedProfile>()
-        let allProfiles = try context.fetch(profileDescriptor)
-        let profiles = allProfiles.filter { profile in
-            profile.repositoryRecordID == repositoryID &&
-            (profile.displayName?.localizedStandardContains(query) == true ||
-             profile.profileDescription?.localizedStandardContains(query) == true ||
-             profile.recordKey.localizedStandardContains(query))
-        }
-        allResults.append(contentsOf: profiles.map { profile in
-            SearchResult(
-                id: profile.id,
-                type: .profile,
-                title: profile.displayName ?? String(localized: "Profile", comment: "Fallback title for a profile search result without a display name."),
-                subtitle: String(localized: "Profile information", comment: "Subtitle for a profile record in repository search results."),
-                content: profile.profileDescription ?? String(localized: "User profile", comment: "Fallback content description for a profile search result without a bio."),
-                date: profile.updatedAt,
-                confidence: profile.parseConfidence,
-                parseSuccessful: profile.parseSuccessful,
-                recordKey: profile.recordKey,
-                originalObject: .profile(profile)
-            )
-        })
-        
-        // Sort by advanced relevance scoring algorithm
-        return allResults.sorted { result1, result2 in
-            let score1 = calculateAdvancedRelevanceScore(for: result1, query: query)
-            let score2 = calculateAdvancedRelevanceScore(for: result2, query: query)
-            return score1 > score2
-        }
+  func performUniversalSearch(query: String, context: ModelContext) async throws -> [SearchResult] {
+    var allResults: [SearchResult] = []
+    allResults.append(contentsOf: try searchPosts(query: query, context: context))
+    allResults.append(contentsOf: try searchConnections(query: query, context: context))
+    allResults.append(contentsOf: try searchMedia(query: query, context: context))
+    allResults.append(contentsOf: try searchProfiles(query: query, context: context))
+
+    return allResults.sorted { lhs, rhs in
+      let lhsScore = calculateAdvancedRelevanceScore(for: lhs, query: query)
+      let rhsScore = calculateAdvancedRelevanceScore(for: rhs, query: query)
+      return lhsScore > rhsScore
     }
-    
-    private func calculateRelevanceScore(for result: SearchResult, query: String) -> Double {
-        let queryLower = query.lowercased()
-        var score: Double = 0
-        
-        // Title match (highest weight)
-        if result.title.lowercased().contains(queryLower) {
-            score += 10
-            if result.title.lowercased().hasPrefix(queryLower) {
-                score += 5
-            }
+  }
+
+  private func calculateAdvancedRelevanceScore(for result: SearchResult, query: String) -> Double {
+    let queryLower = query.lowercased()
+    let queryWords = queryLower.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
+    var score: Double = 0
+
+    let allText = "\(result.title) \(result.content) \(result.subtitle)".lowercased()
+    let textWords = allText.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
+
+    for queryWord in queryWords {
+      let termFrequency = Double(textWords.filter { $0.contains(queryWord) }.count)
+      if termFrequency > 0 {
+        let tfScore = 1.0 + log(termFrequency)
+
+        if result.title.lowercased().contains(queryWord) {
+          score += tfScore * 15.0
+          if result.title.lowercased() == queryWord {
+            score += 25.0
+          }
+          if result.title.lowercased().hasPrefix(queryWord) {
+            score += 10.0
+          }
         }
-        
-        // Content match
-        if result.content.lowercased().contains(queryLower) {
-            score += 5
+
+        if result.content.lowercased().contains(queryWord) {
+          score += tfScore * 8.0
         }
-        
-        // Subtitle match
-        if result.subtitle.lowercased().contains(queryLower) {
-            score += 3
+
+        if result.subtitle.lowercased().contains(queryWord) {
+          score += tfScore * 5.0
         }
-        
-        // Confidence bonus
-        score += result.confidence * 2
-        
-        // Recency bonus (more recent = higher score)
-        let daysSinceDate = Date().timeIntervalSince(result.date) / (24 * 60 * 60)
-        if daysSinceDate < 30 {
-            score += max(0, 5 - (daysSinceDate / 6)) // Up to 5 points for recent items
-        }
-        
-        return score
+      }
     }
-    
-    private func calculateAdvancedRelevanceScore(for result: SearchResult, query: String) -> Double {
-        let queryLower = query.lowercased()
-        let queryWords = queryLower.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
-        var score: Double = 0
-        
-        // 1. TF-IDF Style Term Frequency Scoring
-        let allText = "\(result.title) \(result.content) \(result.subtitle)".lowercased()
-        let textWords = allText.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
-        
-        for queryWord in queryWords {
-            let termFrequency = Double(textWords.filter { $0.contains(queryWord) }.count)
-            if termFrequency > 0 {
-                // Logarithmic TF scoring to reduce impact of excessive repetition
-                let tfScore = 1.0 + log(termFrequency)
-                
-                // Field-specific boosting
-                if result.title.lowercased().contains(queryWord) {
-                    score += tfScore * 15.0 // High weight for title matches
-                    
-                    // Exact match bonus for title
-                    if result.title.lowercased() == queryWord {
-                        score += 25.0
-                    }
-                    
-                    // Prefix match bonus for title
-                    if result.title.lowercased().hasPrefix(queryWord) {
-                        score += 10.0
-                    }
-                }
-                
-                if result.content.lowercased().contains(queryWord) {
-                    score += tfScore * 8.0 // Medium weight for content matches
-                }
-                
-                if result.subtitle.lowercased().contains(queryWord) {
-                    score += tfScore * 5.0 // Lower weight for subtitle matches
-                }
-            }
-        }
-        
-        // 2. Fuzzy Matching for Typo Tolerance
-        for queryWord in queryWords {
-            if queryWord.count >= 3 { // Only apply fuzzy matching for words 3+ characters
-                let fuzzyMatches = textWords.filter { textWord in
-                    levenshteinDistance(queryWord, textWord) <= max(1, queryWord.count / 4)
-                }
-                
-                for match in fuzzyMatches {
-                    let distance = levenshteinDistance(queryWord, match)
-                    let fuzzyScore = max(0, 3.0 - Double(distance)) // Decreasing score based on edit distance
-                    score += fuzzyScore
-                }
-            }
-        }
-        
-        // 3. Semantic Proximity Scoring
-        let queryPhrase = queryWords.joined(separator: " ")
-        if allText.localizedStandardContains(queryPhrase) {
-            score += 20.0 // Bonus for exact phrase matches
-        }
-        
-        // Word order proximity bonus
-        if queryWords.count > 1 {
-            let proximityScore = calculateWordProximity(queryWords: queryWords, in: textWords)
-            score += proximityScore * 5.0
-        }
-        
-        // 4. Document Quality Factors
-        
-        // Parse confidence bonus (higher quality parsing = more reliable content)
-        score += result.confidence * 8.0
-        
-        // Content completeness bonus
-        let contentLength = result.content.count
-        let lengthBonus = min(5.0, Double(contentLength) / 100.0) // Up to 5 points for substantial content
-        score += lengthBonus
-        
-        // Record type boost (some types may be more valuable)
-        switch result.type {
-        case .post:
-            score += 2.0 // Posts are generally important
-        case .profile:
-            score += 4.0 // Profiles often searched for specifically  
-        case .connection:
-            score += 1.0 // Connections less commonly primary search target
-        case .media:
-            score += 3.0 // Media files often specifically sought
-        case .all:
-            break // No specific bonus
-        }
-        
-        // 5. Recency Scoring with More Granular Control
-        let daysSinceDate = Date().timeIntervalSince(result.date) / (24 * 60 * 60)
-        if daysSinceDate < 1 {
-            score += 12.0 // Very recent (last day)
-        } else if daysSinceDate < 7 {
-            score += 8.0 // Recent (last week)
-        } else if daysSinceDate < 30 {
-            score += 4.0 // Somewhat recent (last month)
-        } else if daysSinceDate < 90 {
-            score += 2.0 // Moderately recent (last quarter)
-        }
-        // No recency bonus for older content
-        
-        // 6. Query Length Adjustment
-        // Longer queries should have higher precision requirements
-        if queryWords.count > 3 {
-            score *= 1.2 // Boost precision for complex queries
-        }
-        
-        // 7. Document Length Normalization
-        // Prevent very long documents from getting artificially high scores
-        let wordCount = Double(textWords.count)
-        if wordCount > 100 {
-            let normalizationFactor = log(wordCount) / log(100.0)
-            score /= normalizationFactor
-        }
-        
-        return max(0, score) // Ensure no negative scores
+
+    for queryWord in queryWords where queryWord.count >= 3 {
+      let fuzzyMatches = textWords.filter { textWord in
+        levenshteinDistance(queryWord, textWord) <= max(1, queryWord.count / 4)
+      }
+
+      for match in fuzzyMatches {
+        let distance = levenshteinDistance(queryWord, match)
+        score += max(0, 3.0 - Double(distance))
+      }
     }
-    
-    // Helper function to calculate Levenshtein distance for fuzzy matching
-    private func levenshteinDistance(_ s1: String, _ s2: String) -> Int {
-        let s1Array = Array(s1)
-        let s2Array = Array(s2)
-        let s1Length = s1Array.count
-        let s2Length = s2Array.count
-        
-        if s1Length == 0 { return s2Length }
-        if s2Length == 0 { return s1Length }
-        
-        var matrix = Array(repeating: Array(repeating: 0, count: s2Length + 1), count: s1Length + 1)
-        
-        for i in 0...s1Length {
-            matrix[i][0] = i
-        }
-        
-        for j in 0...s2Length {
-            matrix[0][j] = j
-        }
-        
-        for i in 1...s1Length {
-            for j in 1...s2Length {
-                let cost = s1Array[i-1] == s2Array[j-1] ? 0 : 1
-                matrix[i][j] = min(
-                    matrix[i-1][j] + 1,      // deletion
-                    matrix[i][j-1] + 1,      // insertion
-                    matrix[i-1][j-1] + cost  // substitution
-                )
-            }
-        }
-        
-        return matrix[s1Length][s2Length]
+
+    let queryPhrase = queryWords.joined(separator: " ")
+    if allText.localizedStandardContains(queryPhrase) {
+      score += 20.0
     }
-    
-    // Helper function to calculate word proximity scoring
-    private func calculateWordProximity(queryWords: [String], in textWords: [String]) -> Double {
-        var proximityScore: Double = 0
-        
-        for i in 0..<(queryWords.count - 1) {
-            let word1 = queryWords[i]
-            let word2 = queryWords[i + 1]
-            
-            // Find positions of both words in text
-            let positions1 = textWords.enumerated().compactMap { $1.contains(word1) ? $0 : nil }
-            let positions2 = textWords.enumerated().compactMap { $1.contains(word2) ? $0 : nil }
-            
-            // Calculate minimum distance between any occurrence of word1 and word2
-            var minDistance = Int.max
-            for pos1 in positions1 {
-                for pos2 in positions2 {
-                    minDistance = min(minDistance, abs(pos2 - pos1))
-                }
-            }
-            
-            if minDistance != Int.max {
-                // Closer words get higher proximity scores
-                let distance = Double(minDistance)
-                proximityScore += max(0, 5.0 - distance) // Max 5 points when adjacent
-            }
-        }
-        
-        return proximityScore
+
+    if queryWords.count > 1 {
+      score += calculateWordProximity(queryWords: queryWords, in: textWords) * 5.0
     }
+
+    score += result.confidence * 8.0
+    score += min(5.0, Double(result.content.count) / 100.0)
+
+    switch result.type {
+    case .post:
+      score += 2.0
+    case .profile:
+      score += 4.0
+    case .connection:
+      score += 1.0
+    case .media:
+      score += 3.0
+    case .all:
+      break
+    }
+
+    let daysSinceDate = Date().timeIntervalSince(result.date) / (24 * 60 * 60)
+    if daysSinceDate < 1 {
+      score += 12.0
+    } else if daysSinceDate < 7 {
+      score += 8.0
+    } else if daysSinceDate < 30 {
+      score += 4.0
+    } else if daysSinceDate < 90 {
+      score += 2.0
+    }
+
+    if queryWords.count > 3 {
+      score *= 1.2
+    }
+
+    let wordCount = Double(textWords.count)
+    if wordCount > 100 {
+      let normalizationFactor = log(wordCount) / log(100.0)
+      score /= normalizationFactor
+    }
+
+    return max(0, score)
+  }
+
+  private func levenshteinDistance(_ source: String, _ target: String) -> Int {
+    let sourceChars = Array(source)
+    let targetChars = Array(target)
+    let sourceLength = sourceChars.count
+    let targetLength = targetChars.count
+
+    if sourceLength == 0 { return targetLength }
+    if targetLength == 0 { return sourceLength }
+
+    var matrix = Array(repeating: Array(repeating: 0, count: targetLength + 1), count: sourceLength + 1)
+
+    for row in 0...sourceLength {
+      matrix[row][0] = row
+    }
+
+    for col in 0...targetLength {
+      matrix[0][col] = col
+    }
+
+    for row in 1...sourceLength {
+      for col in 1...targetLength {
+        let cost = sourceChars[row - 1] == targetChars[col - 1] ? 0 : 1
+        matrix[row][col] = min(
+          matrix[row - 1][col] + 1,
+          matrix[row][col - 1] + 1,
+          matrix[row - 1][col - 1] + cost
+        )
+      }
+    }
+
+    return matrix[sourceLength][targetLength]
+  }
+
+  private func calculateWordProximity(queryWords: [String], in textWords: [String]) -> Double {
+    var proximityScore: Double = 0
+
+    for index in 0..<(queryWords.count - 1) {
+      let word1 = queryWords[index]
+      let word2 = queryWords[index + 1]
+
+      let positions1 = textWords.enumerated().compactMap { $1.contains(word1) ? $0 : nil }
+      let positions2 = textWords.enumerated().compactMap { $1.contains(word2) ? $0 : nil }
+
+      var minDistance = Int.max
+      for pos1 in positions1 {
+        for pos2 in positions2 {
+          minDistance = min(minDistance, abs(pos2 - pos1))
+        }
+      }
+
+      if minDistance != Int.max {
+        proximityScore += max(0, 5.0 - Double(minDistance))
+      }
+    }
+
+    return proximityScore
+  }
     
     private func addToSearchHistory(_ query: String) {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -765,6 +602,127 @@ final class UniversalSearchViewModel {
     private func saveSearchHistory() {
         UserDefaults.standard.set(searchHistory, forKey: "RepositorySearchHistory")
     }
+}
+
+extension UniversalSearchViewModel {
+  private func searchPosts(query: String, context: ModelContext) throws -> [SearchResult] {
+    let allPosts = try context.fetch(FetchDescriptor<ParsedPost>())
+    let posts = allPosts.filter { post in
+      post.repositoryRecordID == repositoryID
+        && (post.text.localizedStandardContains(query)
+          || post.recordKey.localizedStandardContains(query))
+    }
+
+    return posts.map { post in
+      SearchResult(
+        id: post.id,
+        type: .post,
+        title: String(post.text.prefix(100)),
+        subtitle: post.postType,
+        content: post.text,
+        date: post.createdAt,
+        confidence: post.parseConfidence,
+        parseSuccessful: post.parseSuccessful,
+        recordKey: post.recordKey,
+        originalObject: .post(post)
+      )
+    }
+  }
+
+  private func searchConnections(query: String, context: ModelContext) throws -> [SearchResult] {
+    let allConnections = try context.fetch(FetchDescriptor<ParsedConnection>())
+    let connections = allConnections.filter { connection in
+      connection.repositoryRecordID == repositoryID
+        && (connection.targetUserDID.localizedStandardContains(query)
+          || connection.recordKey.localizedStandardContains(query))
+    }
+
+    return connections.map { connection in
+      SearchResult(
+        id: connection.id,
+        type: .connection,
+        title: connection.targetUserDID,
+        subtitle: connection.connectionType.capitalized,
+        content: String(
+          localized: "Connection to \(connection.targetUserDID)",
+          comment: "Search result content describing a social connection to a target DID."
+        ),
+        date: connection.createdAt,
+        confidence: connection.parseConfidence,
+        parseSuccessful: connection.parseSuccessful,
+        recordKey: connection.recordKey,
+        originalObject: .connection(connection)
+      )
+    }
+  }
+
+  private func searchMedia(query: String, context: ModelContext) throws -> [SearchResult] {
+    let allMediaItems = try context.fetch(FetchDescriptor<ParsedMedia>())
+    let mediaItems = allMediaItems.filter { media in
+      media.repositoryRecordID == repositoryID
+        && (media.altText?.localizedStandardContains(query) == true
+          || media.mediaType.localizedStandardContains(query)
+          || media.mimeType?.localizedStandardContains(query) == true
+          || media.blobCID.localizedStandardContains(query)
+          || media.recordKey.localizedStandardContains(query))
+    }
+
+    return mediaItems.map { media in
+      SearchResult(
+        id: media.id,
+        type: .media,
+        title: media.altText ?? media.mediaType,
+        subtitle: media.mimeType
+          ?? String(localized: "Unknown type", comment: "Fallback media MIME type in repository search results."),
+        content: media.altText
+          ?? String(
+            localized: "Media attachment",
+            comment: "Fallback content description for a media search result without alt text."
+          ),
+        date: media.discoveredAt,
+        confidence: media.parseConfidence,
+        parseSuccessful: media.parseSuccessful,
+        recordKey: media.recordKey,
+        originalObject: .media(media)
+      )
+    }
+  }
+
+  private func searchProfiles(query: String, context: ModelContext) throws -> [SearchResult] {
+    let allProfiles = try context.fetch(FetchDescriptor<ParsedProfile>())
+    let profiles = allProfiles.filter { profile in
+      profile.repositoryRecordID == repositoryID
+        && (profile.displayName?.localizedStandardContains(query) == true
+          || profile.profileDescription?.localizedStandardContains(query) == true
+          || profile.recordKey.localizedStandardContains(query))
+    }
+
+    return profiles.map { profile in
+      SearchResult(
+        id: profile.id,
+        type: .profile,
+        title: profile.displayName
+          ?? String(
+            localized: "Profile",
+            comment: "Fallback title for a profile search result without a display name."
+          ),
+        subtitle: String(
+          localized: "Profile information",
+          comment: "Subtitle for a profile record in repository search results."
+        ),
+        content: profile.profileDescription
+          ?? String(
+            localized: "User profile",
+            comment: "Fallback content description for a profile search result without a bio."
+          ),
+        date: profile.updatedAt,
+        confidence: profile.parseConfidence,
+        parseSuccessful: profile.parseSuccessful,
+        recordKey: profile.recordKey,
+        originalObject: .profile(profile)
+      )
+    }
+  }
 }
 
 // MARK: - Supporting Views
@@ -1154,11 +1112,11 @@ enum SearchResultObject {
 }
 
 enum SearchResultType: String, CaseIterable {
-  case all = "all"
-  case post = "post"
-  case connection = "connection"
-  case media = "media"
-  case profile = "profile"
+  case all
+  case post
+  case connection
+  case media
+  case profile
 
   var displayName: String {
     switch self {

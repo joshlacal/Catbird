@@ -62,12 +62,12 @@ struct RepositoryDetailView: View {
       .modifier(RepositoryInlineTitleDisplayModeModifier())
       .searchable(text: $searchQuery, prompt: searchPrompt)
       .onSubmit(of: .search) {
-        if selectedTab == .overview || selectedTab == .diagnostics {
+        if selectedTab.routesSearchToUniversalSearch {
           selectTab(.search)
         }
       }
       .onChange(of: searchQuery) { _, newValue in
-        if !newValue.isEmpty, selectedTab == .overview || selectedTab == .diagnostics {
+        if !newValue.isEmpty, selectedTab.routesSearchToUniversalSearch {
           selectTab(.search)
         }
       }
@@ -254,10 +254,12 @@ struct RepositoryDetailView: View {
     .catbirdMeasure(.prose)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
+}
 
-  // MARK: - Repository Loading & Export
+// MARK: - Repository Loading & Export
 
-  private func loadRepository() {
+private extension RepositoryDetailView {
+  func loadRepository() {
     isLoading = true
     errorMessage = nil
 
@@ -290,15 +292,15 @@ struct RepositoryDetailView: View {
     isLoading = false
   }
 
-  private func exportAllData(for repository: RepositoryRecord) {
+  func exportAllData(for repository: RepositoryRecord) {
     guard !isExportingAll else { return }
     isExportingAll = true
     let repoData = RepositoryData(from: repository)
-    let vm = RepositoryBrowserViewModel(modelContext: modelContext)
+    let viewModel = RepositoryBrowserViewModel(modelContext: modelContext)
     Task { @MainActor in
       defer { isExportingAll = false }
       do {
-        exportedFileURL = try await vm.exportRepositoryData(repoData, format: .json)
+        exportedFileURL = try await viewModel.exportRepositoryData(repoData, format: .json)
       } catch {
         repositoryDetailLogger.error("Repository data export failed: \(error.localizedDescription)")
         errorMessage = UserFacingError.message(
@@ -689,10 +691,12 @@ private struct RepositoryOverviewView: View {
       CatbirdHairline(extent: .fullWidth)
     }
   }
+}
 
-  // MARK: - Data Loading
+// MARK: - Overview Data Loading
 
-  private func loadRecentTimelinePreview() {
+private extension RepositoryOverviewView {
+  func loadRecentTimelinePreview() {
     let repoID = repository.id
     var descriptor = FetchDescriptor<ParsedPost>(
       predicate: #Predicate { $0.repositoryRecordID == repoID },
@@ -709,7 +713,7 @@ private struct RepositoryOverviewView: View {
     }
   }
 
-  private func buildPreviewScrubberStops(from posts: [ParsedPost]) -> [OverviewScrubberStop] {
+  func buildPreviewScrubberStops(from posts: [ParsedPost]) -> [OverviewScrubberStop] {
     guard let latestPost = posts.first else { return [] }
     let calendar = Calendar.current
     var stops: [OverviewScrubberStop] = []
@@ -889,13 +893,17 @@ private struct ArchiveCompositionLegendButton: View {
 
 // MARK: - Supporting Types
 
-private enum DetailTab: String, CaseIterable {
-  case overview = "overview"
-  case timeline = "timeline"
-  case connections = "connections"
-  case media = "media"
-  case search = "search"
-  case diagnostics = "diagnostics"
+enum DetailTab: String, CaseIterable {
+  case overview
+  case timeline
+  case connections
+  case media
+  case search
+  case diagnostics
+
+  var routesSearchToUniversalSearch: Bool {
+    self == .overview || self == .diagnostics
+  }
 
   var displayName: String {
     switch self {

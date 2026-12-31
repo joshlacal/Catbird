@@ -578,10 +578,10 @@ private struct MediaAnalyticsView: View {
 // MARK: - Supporting Types
 
 enum MediaTypeFilter: String, CaseIterable {
-  case all = "all"
-  case images = "images"
-  case videos = "videos"
-  case unknown = "unknown"
+  case all
+  case images
+  case videos
+  case unknown
 
   var displayName: String {
     switch self {

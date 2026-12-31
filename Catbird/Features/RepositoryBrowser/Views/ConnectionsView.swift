@@ -609,11 +609,11 @@ struct ConnectionTimelinePoint {
 }
 
 enum ConnectionTypeFilter: String, CaseIterable {
-  case all = "all"
-  case follows = "follows"
-  case blocks = "blocks"
-  case mutes = "mutes"
-  case lists = "lists"
+  case all
+  case follows
+  case blocks
+  case mutes
+  case lists
 
   var displayName: String {
     switch self {
