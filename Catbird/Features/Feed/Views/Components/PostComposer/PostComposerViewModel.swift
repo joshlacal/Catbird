@@ -255,6 +255,8 @@ final class PostComposerViewModel {
   @ObservationIgnored private var draftMediaHydrationIDs: Set<UUID> = []
   /// In-flight off-main draft file writes enqueued by non-blocking autosaves for uncached bytes.
   @ObservationIgnored private var pendingDraftImageWriteTasks: [UUID: (revision: UInt64, task: Task<Void, Never>)] = [:]
+  /// In-flight off-main existence checks enqueued by non-blocking autosaves for cached draft files.
+  @ObservationIgnored private var draftImageExistenceChecks: [UUID: (urlString: String, task: Task<Void, Never>)] = [:]
   
   #if DEBUG
   @ObservationIgnored
@@ -1281,14 +1283,20 @@ final class PostComposerViewModel {
     }
   }
 
-  /// Returns the draft file for an image's current bytes, trusting live `draftImageFiles` entries
-  /// protected by `LiveDraftMediaReferences` without per-save `FileManager.default.fileExists`
-  /// stat checks on `@MainActor`. For uncached or edited bytes, non-blocking autosaves enqueue an
-  /// off-main write and preserve `rawImageURL` until it completes; explicit synchronous teardown
-  /// snapshots fall back to writing inline.
+  /// Returns the draft file for an image's current bytes, verifying that it still exists on disk
+  /// so files removed by cleanup are rewritten. Explicit saves check and rewrite inline;
+  /// non-blocking autosaves verify existence off `@MainActor` and queue a rewrite through
+  /// `enqueueDraftImageWrite` if the file is missing.
   private func draftImageURLString(for item: MediaItem, allowSynchronousWrite: Bool) -> String? {
     guard let data = item.rawData else { return nil }
-    if let file = draftImageFiles[item.id], file.data == data { return file.urlString }
+    if let file = draftImageFiles[item.id], file.data == data {
+      if allowSynchronousWrite {
+        if file.exists { return file.urlString }
+      } else {
+        enqueueDraftImageExistenceCheck(for: item, file: file)
+        return file.urlString
+      }
+    }
     guard allowSynchronousWrite else {
       enqueueDraftImageWrite(for: item, data: data)
       return item.rawImageURL?.absoluteString
@@ -1298,11 +1306,45 @@ final class PostComposerViewModel {
     return file.urlString
   }
 
+  /// Verifies off `@MainActor` that a cached draft file is still on disk, queueing an off-main
+  /// rewrite through `enqueueDraftImageWrite` when cleanup removed it.
+  private func enqueueDraftImageExistenceCheck(for item: MediaItem, file: DraftImageFile) {
+    let id = item.id
+    if pendingDraftImageWriteTasks[id]?.revision == item.rawDataRevision {
+      return
+    }
+    if draftImageExistenceChecks[id]?.urlString == file.urlString {
+      return
+    }
+    draftImageExistenceChecks[id]?.task.cancel()
+    let data = file.data
+    let context = mediaLoadContext()
+    let task = Task { @MainActor [weak self] in
+      let exists = await Task.detached(priority: .utility) {
+        guard !Task.isCancelled else { return true }
+        return file.exists
+      }.value
+      guard let self else { return }
+      if self.draftImageExistenceChecks[id]?.urlString == file.urlString {
+        self.draftImageExistenceChecks[id] = nil
+      }
+      guard
+        !Task.isCancelled, !exists, self.ownsMediaLoadDraft(context),
+        self.draftImageFiles[id]?.urlString == file.urlString,
+        self.draftImageFiles[id]?.data == data,
+        let current = self.attachmentHoldingBytes(id: id, data: data)
+      else { return }
+      self.enqueueDraftImageWrite(for: current, data: data)
+    }
+    draftImageExistenceChecks[id] = (urlString: file.urlString, task: task)
+  }
+
   /// Writes uncached attachment bytes off `@MainActor`, then populates `draftImageFiles` and
   /// schedules a follow-up save so periodic autosave never blocks the main thread.
   private func enqueueDraftImageWrite(for item: MediaItem, data: Data) {
     let id = item.id
     let revision = item.rawDataRevision
+    draftImageExistenceChecks.removeValue(forKey: id)?.task.cancel()
     if let existing = pendingDraftImageWriteTasks[id], existing.revision == revision {
       return
     }
@@ -1322,7 +1364,7 @@ final class PostComposerViewModel {
       }
       guard
         !Task.isCancelled, self.ownsMediaLoadDraft(context),
-        self.attachmentStillHoldsBytes(id: id, data: data),
+        self.attachmentHoldingBytes(id: id, data: data) != nil,
         let file
       else {
         self.releaseUnusedDraftImageFile(file)
@@ -1336,13 +1378,14 @@ final class PostComposerViewModel {
     pendingDraftImageWriteTasks[id] = (revision: revision, task: task)
   }
 
-  private func attachmentStillHoldsBytes(id: UUID, data: Data) -> Bool {
-    if mediaItems.contains(where: { $0.id == id && $0.rawData == data }) { return true }
-    if videoItem?.id == id && videoItem?.rawData == data { return true }
-    return threadEntries.contains { entry in
-      entry.mediaItems.contains(where: { $0.id == id && $0.rawData == data })
-        || (entry.videoItem?.id == id && entry.videoItem?.rawData == data)
+  private func attachmentHoldingBytes(id: UUID, data: Data) -> MediaItem? {
+    if let item = mediaItems.first(where: { $0.id == id && $0.rawData == data }) { return item }
+    if let videoItem, videoItem.id == id, videoItem.rawData == data { return videoItem }
+    for entry in threadEntries {
+      if let item = entry.mediaItems.first(where: { $0.id == id && $0.rawData == data }) { return item }
+      if let videoItem = entry.videoItem, videoItem.id == id, videoItem.rawData == data { return videoItem }
     }
+    return nil
   }
 
   /// Writes a file for each attachment whose current bytes have none, and drops entries for
@@ -1719,6 +1762,10 @@ final class PostComposerViewModel {
       entry.task.cancel()
     }
     pendingDraftImageWriteTasks.removeAll()
+    for entry in draftImageExistenceChecks.values {
+      entry.task.cancel()
+    }
+    draftImageExistenceChecks.removeAll()
     parentRestoreFailed = false
     parentRestorationTask?.cancel()
     parentRestorationTask = nil
@@ -2081,6 +2128,10 @@ final class PostComposerViewModel {
       entry.task.cancel()
     }
     pendingDraftImageWriteTasks.removeAll()
+    for entry in draftImageExistenceChecks.values {
+      entry.task.cancel()
+    }
+    draftImageExistenceChecks.removeAll()
     parentRestorationTask?.cancel()
     circleConfirmationTask?.cancel()
     circleCapabilityWaitTask?.cancel()

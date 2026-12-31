@@ -141,32 +141,38 @@ struct ComposerMediaPerformanceTests {
     #expect(try Data(contentsOf: thirdURL) == edited)
   }
 
-  @Test("Repeated draft saves trust cached draft files without per-save disk stat checks")
-  func repeatedDraftSavesTrustCachedDraftFiles() async throws {
+  @Test("A draft file removed from disk is written again on the next save")
+  func missingDraftFileIsRewritten() async throws {
     let model = await makeViewModel()
     let data = try jpeg(color: .systemGreen, size: CGSize(width: 31, height: 17))
-    var item = imageItem(data)
-    model.mediaItems = [item]
+    model.mediaItems = [imageItem(data)]
     let saved = try #require(model.saveDraftState().mediaItems.first?.rawImageURLString)
     let url = try #require(URL(string: saved))
     try FileManager.default.removeItem(at: url)
 
-    // Live draftImageFiles entries are protected by LiveDraftMediaReferences, so repeated saves
-    // reuse the cached URL without running synchronous fileExists checks or rewriting on MainActor.
     model.postText = "Saved again"
     let resaved = model.saveDraftState().mediaItems.first?.rawImageURLString
 
     #expect(resaved == saved)
-    #expect(!FileManager.default.fileExists(atPath: url.path))
+    #expect(try Data(contentsOf: url) == data)
+  }
 
-    // Replacing the attachment bytes still writes a new file.
-    let updated = try jpeg(color: .systemPurple, size: CGSize(width: 31, height: 17))
-    item.rawData = updated
-    model.mediaItems = [item]
-    let rewritten = try #require(model.saveDraftState().mediaItems.first?.rawImageURLString)
-    let rewrittenURL = try #require(URL(string: rewritten))
-    #expect(rewritten != saved)
-    #expect(try Data(contentsOf: rewrittenURL) == updated)
+  @Test("A draft file removed from disk is written again off the main actor on the next autosave")
+  func missingDraftFileIsRewrittenOnAutosave() async throws {
+    let model = await makeViewModel()
+    let data = try jpeg(color: .systemCyan, size: CGSize(width: 33, height: 19))
+    model.mediaItems = [imageItem(data)]
+    let saved = try #require(model.saveDraftState().mediaItems.first?.rawImageURLString)
+    let url = try #require(URL(string: saved))
+    defer { try? FileManager.default.removeItem(at: url) }
+    try FileManager.default.removeItem(at: url)
+
+    model.postText = "Autosaved again"
+    let resaved = model.saveDraftState(allowSynchronousImageWrite: false).mediaItems.first?.rawImageURLString
+
+    #expect(resaved == saved)
+    try await waitUntil { FileManager.default.fileExists(atPath: url.path) }
+    #expect(try Data(contentsOf: url) == data)
   }
 
   @Test("Thread entries reuse the active post's image file")

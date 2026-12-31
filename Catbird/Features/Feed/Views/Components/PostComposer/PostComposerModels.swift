@@ -276,9 +276,15 @@ struct DraftImageWrite: Sendable, Equatable {
 }
 
 /// The draft file written for one image attachment's bytes.
-struct DraftImageFile {
+struct DraftImageFile: Sendable {
   let data: Data
   let urlString: String
+
+  /// A stat call, so a file removed from disk is written again on the next save.
+  var exists: Bool {
+    guard let url = URL(string: urlString) else { return false }
+    return FileManager.default.fileExists(atPath: url.path)
+  }
 
   /// The file written for `item`'s current bytes, if any.
   static func urlString(
