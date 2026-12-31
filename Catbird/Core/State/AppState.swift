@@ -1777,13 +1777,15 @@ final class AppState {
       return cached
     }
     let crypto = coordinator.circleCrypto()
+    let epochs = RepoAuthorEpochResolver.live(client: client)
     let manager = CircleKeyManager(
       crypto: crypto,
       // I5: the account's one store, shared with every manager made for
       // this DID (including one a closed coordinator still holds).
       store: CircleKeyStoreRegistry.shared.store(accountDID: userDID) { SystemCircleKeychain() },
       transport: GatewayCircleTransport(client: client),
-      ownerDID: accountDID
+      ownerDID: accountDID,
+      memberHead: { try await epochs.currentHead(did: $0) }
     )
     let context = CircleEncryptionContext(
       keyManager: manager,
@@ -1805,15 +1807,28 @@ final class AppState {
   /// Circles this account owns that wait for the owner (`resumeOwnedCircles`).
   private(set) var circleAttention: [SpaceRef: CircleAttention] = [:]
   @ObservationIgnored private var circleResume: Task<Void, Never>?
+  @ObservationIgnored private var circleRefreshThrottle = CircleRefreshThrottle()
+
+  /// `resumeOwnedCircles` while the app stays open: when it returns to the
+  /// foreground and when a Circle feed loads. At most once per
+  /// `CircleRefreshThrottle.interval`, counted from the last run of either.
+  @MainActor
+  func refreshOwnedCirclesIfDue() async {
+    // Before the chat library is up nothing can run, so nothing is counted.
+    guard circleEncryptionContext() != nil, circleRefreshThrottle.isDue(account: userDID, now: Date()) else { return }
+    await resumeOwnedCircles()
+  }
 
   /// Finishes open member and key changes in the encrypted Circles this account
-  /// owns, on launch and after a device or recovery method lost access. A call
+  /// owns and gives members who published new keys their access back, on launch
+  /// and after a device or recovery method lost access. A call
   /// while one runs waits for it and then runs again, so a change made meanwhile
   /// is never missed.
   @MainActor
   func resumeOwnedCircles() async {
     let previous = circleResume
     let account = userDID
+    if circleEncryptionContext() != nil { circleRefreshThrottle.recordRun(account: account, at: Date()) }
     let task = Task { @MainActor [weak self] in
       await previous?.value
       guard let self, self.userDID == account else { return }

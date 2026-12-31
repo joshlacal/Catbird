@@ -19,14 +19,16 @@ enum NativeFeedCellArchetype: String, CaseIterable, Equatable, Sendable {
   case video
   case gallery
   case reply
+    /// An embed drawn by a SwiftUI view.
+    case leaf
 
-  var reuseIdentifier: String {
-    switch self {
-    case .plain: return NativeFeedPostCell.reuseIdentifier
-    case .images, .external, .quote, .video, .gallery, .reply:
-      return "\(NativeFeedPostCell.reuseIdentifier).\(rawValue)"
+    var reuseIdentifier: String {
+      switch self {
+      case .plain: return NativeFeedPostCell.reuseIdentifier
+      case .images, .external, .quote, .video, .gallery, .reply, .leaf:
+        return "\(NativeFeedPostCell.reuseIdentifier).\(rawValue)"
+      }
     }
-  }
 }
 
 // MARK: - Native Feed Row Actions
@@ -89,13 +91,12 @@ struct NativeFeedRowActions {
   let actionBarForRow: ((AppBskyFeedDefs.PostView, String) -> FeedActionBarActions)?
   let optionsMenuForRow: ((AppBskyFeedDefs.PostView, String, Bool) -> [UIMenuElement])?
   let layoutWidthChangedForRow: ((String, CGFloat) -> Void)?
-    /// A tap on "Translate from" under a post: the row's ID, and whether the post is the row's parent.
-    let translateForRow: ((String, Bool) -> Void)?
-    /// A tap on a link card that plays, or asks to, under a post: the row's ID, and whether the post is
-    /// the row's parent.
-    let playExternalForRow: ((String, Bool) -> Void)?
-    /// A GIF from a link could not be played: the row's ID, and whether the post is the row's parent.
-    let linkedGifFailedForRow: ((String, Bool) -> Void)?
+    /// A tap on "Translate from" under a post: the row's ID, and which of its posts.
+    let translateForRow: ((String, FeedRowSection) -> Void)?
+    /// A tap on a link card that plays, or asks to, under a post: the row's ID, and which of its posts.
+    let playExternalForRow: ((String, FeedRowSection) -> Void)?
+    /// A GIF from a link could not be played: the row's ID, and which of its posts.
+    let linkedGifFailedForRow: ((String, FeedRowSection) -> Void)?
   /// Where long-pressed links in the text and link cards get their live preview; `nil` shows
   /// no link menu.
   let linkPreviewBrowser: LinkPreviewBrowsing?
@@ -120,9 +121,9 @@ struct NativeFeedRowActions {
       actionBarForRow: ((AppBskyFeedDefs.PostView, String) -> FeedActionBarActions)? = nil,
       optionsMenuForRow: ((AppBskyFeedDefs.PostView, String, Bool) -> [UIMenuElement])? = nil,
       layoutWidthChangedForRow: ((String, CGFloat) -> Void)? = nil,
-      translateForRow: ((String, Bool) -> Void)? = nil,
-      playExternalForRow: ((String, Bool) -> Void)? = nil,
-      linkedGifFailedForRow: ((String, Bool) -> Void)? = nil,
+      translateForRow: ((String, FeedRowSection) -> Void)? = nil,
+      playExternalForRow: ((String, FeedRowSection) -> Void)? = nil,
+      linkedGifFailedForRow: ((String, FeedRowSection) -> Void)? = nil,
       linkPreviewBrowser: LinkPreviewBrowsing? = nil
     ) {
       self.openPost = openPost
@@ -261,32 +262,59 @@ struct NativeFeedRowCardColors: Equatable, @unchecked Sendable {
   )
 }
 
+  /// What a post shows beyond its text, embed and header line.
+  struct NativeFeedRowSectionExtras: @unchecked Sendable {
+    /// "2 min read", at the end of the header line.
+    var readingTime: NSAttributedString?
+    /// The section's SwiftUI views, apart from its embed.
+    var leaves: [FeedRowLeafSlot: FeedRowLeafContent] = [:]
+    /// Moderation hides the author's picture.
+    var concealsAvatar = false
+    /// The author is live, which puts a ring around the avatar.
+    var isLive = false
+  }
+
 /// Resolved repost banner content for a native row.
 struct NativeFeedRowRepostContent: @unchecked Sendable {
-  let reposterDID: String
+    /// Whose profile a tap opens; `nil` for a line that is no button, such as "Pinned".
+    let reposterDID: String?
+    var symbolName = "arrow.2.squarepath"
   let reposterName: String
   let verification: VerificationBadgeKind?
   let text: String
   let attributedText: NSAttributedString?
   let accessibilityLabel: String
 
-  init(
-    reposterDID: String,
-    reposterName: String,
-    verification: VerificationBadgeKind?,
-    accessibilityLabel: String,
-    text: String? = nil,
-    attributedText: NSAttributedString? = nil
-  ) {
-    self.reposterDID = reposterDID
-    self.reposterName = reposterName
-    self.verification = verification
-    self.text = text ?? String(
-      localized: "Reposted by \(reposterName)",
-      comment: "Repost attribution header — variable is the reposter's display name or handle")
-    self.attributedText = attributedText
-    self.accessibilityLabel = accessibilityLabel
-  }
+    /// The "Pinned" line above a post its author pinned.
+    static func pinned(attributes: [NSAttributedString.Key: Any]) -> Self {
+      let text = String(
+        localized: "Pinned", comment: "Badge above a post indicating it is pinned to the author's profile")
+      return Self(
+        reposterDID: nil, reposterName: "", verification: nil, accessibilityLabel: text, text: text,
+        attributedText: NSAttributedString(string: text, attributes: attributes), symbolName: "pin")
+    }
+
+    init(
+      reposterDID: String?,
+      reposterName: String,
+      verification: VerificationBadgeKind?,
+      accessibilityLabel: String,
+      text: String? = nil,
+      attributedText: NSAttributedString? = nil,
+      symbolName: String = "arrow.2.squarepath"
+    ) {
+      self.symbolName = symbolName
+      self.reposterDID = reposterDID
+      self.reposterName = reposterName
+      self.verification = verification
+      self.text =
+        text
+        ?? String(
+          localized: "Reposted by \(reposterName)",
+          comment: "Repost attribution header — variable is the reposter's display name or handle")
+      self.attributedText = attributedText
+      self.accessibilityLabel = accessibilityLabel
+    }
 }
 
 /// Resolved "In reply to @handle" indicator content for a parent post or reposted reply.
@@ -296,14 +324,28 @@ struct NativeFeedRowReplyIndicatorContent: @unchecked Sendable {
   let attributedText: NSAttributedString
   }
 
-  /// The line under a post written in a language the reader may not read: the language's name, or a
-  /// "Translate from" button.
+  /// What stands under a post written in a language the reader may not read: the language's name, or
+  /// a "Translate from" button and, once it was tapped, the translation's progress.
   struct NativeFeedRowLanguageLineContent: @unchecked Sendable {
     let attributedText: NSAttributedString
     /// Whether the line is the "Translate from" button rather than the plain language name.
     let offersTranslation: Bool
+    /// The base code of the language to translate from.
+    let sourceLanguageCode: String?
+    let globeColor: UIColor
+    /// The translation the post shows in place of its own text.
+    private(set) var translatedText: NSAttributedString?
+    /// The post's own words, above the line while the translation shows.
+    private(set) var originalText: NSAttributedString?
+    /// Why the translation failed, in a box below the line, and the box's colour.
+    private(set) var errorText: NSAttributedString?
+    private(set) var errorFill: UIColor?
+    private(set) var isTranslating = false
 
-    init(text: String, offersTranslation: Bool, typography: FeedRowTypography, color: UIColor) {
+    init(
+      text: String, offersTranslation: Bool, typography: FeedRowTypography, color: UIColor,
+      sourceLanguageCode: String? = nil
+    ) {
       let font = offersTranslation ? typography.translateLabel : typography.languageLabel
       let style =
         offersTranslation ? typography.translateLabelParagraphStyle : typography.languageLabelParagraphStyle
@@ -312,10 +354,76 @@ struct NativeFeedRowReplyIndicatorContent: @unchecked Sendable {
       attributed.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: attributed.length))
       self.attributedText = attributed
       self.offersTranslation = offersTranslation
+      self.sourceLanguageCode = sourceLanguageCode
+      self.globeColor = color
     }
 
+    private init(translating source: Self, status: NSAttributedString, globeColor: UIColor) {
+      attributedText = status
+      offersTranslation = false
+      sourceLanguageCode = source.sourceLanguageCode
+      self.globeColor = globeColor
+    }
+
+    var showsGlobe: Bool { offersTranslation || isTranslating || translatedText != nil }
+    var isButton: Bool { offersTranslation || translatedText != nil }
+
+    var accessibilityLabel: String {
+      translatedText == nil ? attributedText.string : String(localized: "Show original")
+    }
+
+    var accessibilityValue: String? { errorText?.string ?? originalText?.string }
+
     var layoutInput: FeedRowLayoutInput.LanguageLineInput {
-      FeedRowLayoutInput.LanguageLineInput(text: attributedText, showsTranslateIcon: offersTranslation)
+      FeedRowLayoutInput.LanguageLineInput(
+        text: attributedText, showsTranslateIcon: showsGlobe, translatedText: translatedText,
+        originalText: originalText, errorText: errorText)
+    }
+
+    /// This line for a translation of `original` that has come as far as `phase`.
+    func showing(
+      _ phase: FeedPostTranslator.Phase, original: String, typography: FeedRowTypography,
+      colors: NativeFeedRowCoordinator.RowColors
+    ) -> Self {
+      func text(_ string: String, _ font: UIFont, _ color: UIColor, _ style: NSParagraphStyle) -> NSAttributedString {
+        NSAttributedString(
+          string: string,
+          attributes: [
+            .font: font, .kern: typography.kerning, .foregroundColor: color, .paragraphStyle: style
+          ])
+      }
+      let lineStyle = typography.translateLabelParagraphStyle
+      switch phase {
+      case .waiting:
+        return self
+      case .translating:
+        var line = Self(
+          translating: self,
+          status: text(String(localized: "Translating…"), typography.translateLabel, colors.metadata, lineStyle),
+          globeColor: colors.accentLink)
+        line.isTranslating = true
+        return line
+      case .translated(let translation):
+        let name = Post.languageName(
+          for: Locale.Language(identifier: sourceLanguageCode ?? ""), locale: .current)
+        let status = NSMutableAttributedString(
+          attributedString: text(
+            String(localized: "Translated from \(name)") + " · ", typography.translateLabel, colors.metadata, lineStyle
+          ))
+        status.append(
+          text(String(localized: "Show original"), typography.translateLabel, colors.accentLink, lineStyle))
+        var line = Self(translating: self, status: status, globeColor: colors.metadata)
+        line.translatedText = text(translation, typography.body, colors.text, typography.bodyParagraphStyle)
+        line.originalText = text(
+          original, typography.languageLabel, colors.metadata, typography.languageLabelParagraphStyle)
+        return line
+      case .failed(let message):
+        var line = self
+        line.errorText = text(
+          message, typography.caption, colors.danger, typography.languageLabelParagraphStyle)
+        line.errorFill = colors.danger.withAlphaComponent(0.1)
+        return line
+      }
     }
 }
 
@@ -330,6 +438,8 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
   case recordWithExternal(external: ExternalContent, quote: QuoteContent)
   case galleryCarousel(ImagesContent)
   case recordWithGallery(gallery: ImagesContent, quote: QuoteContent)
+    /// An embed drawn by a SwiftUI view, above the post's quote if the row draws one itself.
+    case leaf(FeedRowLeafContent, quote: QuoteContent?)
 
   struct VideoContent: Sendable {
     let postID: String
@@ -345,6 +455,8 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
     let postDate: Date
       /// What the player is told a Tenor, Giphy or Klipy link is; `nil` for the post's own video or GIF.
       var linkedGif: VideoModel.VideoType?
+      /// The page a GIF from a link belongs to.
+      var linkURL: URL?
 
       var playerType: VideoModel.VideoType? {
         if let linkedGif { return linkedGif }
@@ -382,9 +494,9 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
     let descriptionAttributedText: NSAttributedString?
       /// "Play on YouTube", when the link has a player the reader allows. The card then shows a play badge.
       var playAttributedText: NSAttributedString?
-      /// Whether a tap is for the SwiftUI card, which opens the player or asks to load it, rather than
-      /// opening the link.
-      var opensInHostedRow = false
+      /// Whether a tap opens a player in the row, or asks whether to load the site, rather than opening
+      /// the link.
+      var asksToPlay = false
   }
 
   struct QuoteContent: @unchecked Sendable {
@@ -476,7 +588,7 @@ struct NativeFeedRowContent {
   let layout: FeedRowLayout
   let text: NSAttributedString
   /// The name the header shows. The avatar's VoiceOver name comes from `post.author`, as on
-  /// the hosted row.
+    /// the SwiftUI row.
   let displayName: String
   /// "@handle".
   let handle: String
@@ -491,7 +603,7 @@ struct NativeFeedRowContent {
   let verification: VerificationBadgeKind?
   let isAutomated: Bool
   let actionBarState: FeedActionBarState
-  /// The handle, time and options glyph colour: the theme's secondary text colour, as the hosted
+    /// The handle, time and options glyph colour: the theme's secondary text colour, as the SwiftUI
   /// row's header uses (`Color.adaptiveText(style: .secondary)`).
   let metadataColor: UIColor
   /// The post's counts measured ahead of display, which the action bar uses while they are still
@@ -507,6 +619,18 @@ struct NativeFeedRowContent {
   var replyIndicator: NativeFeedRowReplyIndicatorContent?
     /// Optional language name or "Translate from" button below the post text.
     var languageLine: NativeFeedRowLanguageLineContent?
+    /// What the post shows beyond its text, embed and header line.
+    var extras = NativeFeedRowSectionExtras()
+    /// The "Pinned" line above the post.
+    var pinned: NativeFeedRowRepostContent?
+    /// What stands above the parent post, from the top of the row, as in `FeedRowLayout.earlierLayouts`.
+    var earlier: [EarlierContent] = []
+
+    enum EarlierContent {
+      case post(ParentPostContent)
+      case notice(FeedRowLeafContent)
+    }
+
   /// Optional native embed drawn below the post text.
   var embed: NativeFeedRowEmbedContent?
   /// Theme-aware card, border, placeholder, and badge colors.
@@ -515,6 +639,8 @@ struct NativeFeedRowContent {
   var largerAltTextBadges: Bool
   /// Follows the "Autoplay Videos" preference for native video embeds.
   var autoplayVideos: Bool
+    /// Whether the reader's Smart Filters are still looking at the post.
+    var isSmartFilterPending: Bool
 
   /// Resolved content for the parent post shown above the main post in a 2-post reply context row.
   struct ParentPostContent {
@@ -536,6 +662,7 @@ struct NativeFeedRowContent {
     let avatarURL: URL?
     let embed: NativeFeedRowEmbedContent?
     let presentation: Presentation?
+      var extras = NativeFeedRowSectionExtras()
 
       init(
         postBox: NativeFeedRowPostBox,
@@ -675,6 +802,7 @@ struct NativeFeedRowContent {
       cardColors: NativeFeedRowCardColors = .fallback,
       largerAltTextBadges: Bool = false,
       autoplayVideos: Bool = true,
+      isSmartFilterPending: Bool = false,
       parentPost: ParentPostContent? = nil,
       presentation: Presentation? = nil
     ) {
@@ -701,6 +829,7 @@ struct NativeFeedRowContent {
     self.cardColors = cardColors
     self.largerAltTextBadges = largerAltTextBadges
     self.autoplayVideos = autoplayVideos
+      self.isSmartFilterPending = isSmartFilterPending
     self.parentPost = parentPost
     self.presentation = presentation
   }
@@ -730,6 +859,7 @@ struct NativeFeedRowContent {
       cardColors: NativeFeedRowCardColors = .fallback,
       largerAltTextBadges: Bool = false,
       autoplayVideos: Bool = true,
+      isSmartFilterPending: Bool = false,
       parentPost: ParentPostContent? = nil,
       presentation: Presentation? = nil
     ) {
@@ -755,6 +885,7 @@ struct NativeFeedRowContent {
       cardColors: cardColors,
       largerAltTextBadges: largerAltTextBadges,
       autoplayVideos: autoplayVideos,
+        isSmartFilterPending: isSmartFilterPending,
       parentPost: parentPost,
       presentation: presentation)
   }

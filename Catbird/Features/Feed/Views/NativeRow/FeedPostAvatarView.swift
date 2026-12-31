@@ -34,6 +34,26 @@
     private var deferredAccessibilityName: String?
     private var cachedAccessibilityLabel: String?
     var onTap: (() -> Void)?
+    /// The ring around a live author's avatar.
+    private var liveRing: CAShapeLayer?
+
+    /// Whether the author is live, which puts a red ring inside the avatar's edge.
+    var showsLiveRing = false {
+      didSet {
+        guard showsLiveRing != oldValue else { return }
+        if showsLiveRing, liveRing == nil {
+          let ring = CAShapeLayer()
+          ring.fillColor = nil
+          ring.strokeColor = UIColor(CatbirdSRGBColor.semanticDangerColor).cgColor
+          ring.lineWidth = Space.hairline
+          ring.zPosition = 1
+          layer.addSublayer(ring)
+          liveRing = ring
+          layoutLiveRing()
+        }
+        liveRing?.isHidden = !showsLiveRing
+      }
+    }
 
     override var accessibilityLabel: String? {
       get {
@@ -117,6 +137,7 @@
       if let initialLabel {
         initialLabel.frame = bounds
       }
+      layoutLiveRing()
     }
 
     // MARK: - Loading
@@ -176,6 +197,21 @@
       }
     }
 
+    /// Shows the neutral avatar that stands in for one moderation hides, as `ModeratedAvatarPlaceholder`
+    /// does. Nothing is requested.
+    func showConcealed(disc: UIColor, accessibilityLabel label: String) {
+      task?.cancel()
+      task = nil
+      currentRequestToken &+= 1
+      deferredAccessibilityName = nil
+      cachedAccessibilityLabel = label
+      identity = nil
+      showFallback()
+      imageView.backgroundColor = disc
+      placeholderGlyph?.image = UIImage(systemName: "person.crop.circle.fill")
+      placeholderGlyph?.tintColor = .tertiaryLabel
+    }
+
     /// Applies an image only if it belongs to the post this view currently shows.
     func deliver(_ image: UIImage, forToken token: Int) {
       guard token == currentRequestToken else { return }
@@ -198,6 +234,8 @@
         if imageView.backgroundColor !== UIColor.clear { imageView.backgroundColor = .clear }
         if let initialLabel, !initialLabel.isHidden { initialLabel.isHidden = true }
         let glyph = ensurePlaceholderGlyph()
+        glyph.image = UIImage(systemName: "person.crop.circle")
+        glyph.tintColor = .systemGray
         if glyph.frame != bounds { glyph.frame = bounds }
         if glyph.isHidden { glyph.isHidden = false }
         return
@@ -241,6 +279,7 @@
       }
       currentRequestToken &+= 1
       onTap = nil
+      showsLiveRing = false
       deferredAccessibilityName = nil
       cachedAccessibilityLabel = nil
     }
@@ -269,6 +308,15 @@
       guard let onTap else { return false }
       onTap()
       return true
+    }
+  }
+
+  extension FeedPostAvatarView {
+    private func layoutLiveRing() {
+      guard let liveRing else { return }
+      liveRing.frame = bounds
+      let inset = liveRing.lineWidth / 2
+      liveRing.path = UIBezierPath(ovalIn: bounds.insetBy(dx: inset, dy: inset)).cgPath
     }
   }
 #endif

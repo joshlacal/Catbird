@@ -36,14 +36,14 @@
           ThreadManager.prefetchThread(uri: uri, appState: self.stateManager.appState)
         }
       )
-      let recognizer = FeedTouchPrefetchGestureRecognizer(controller: controller) { [weak self] location, _, event in
-        self?.resolveTouchPrefetchURI(at: location, event: event)
+      let recognizer = FeedTouchPrefetchGestureRecognizer(controller: controller) { [weak self] location, _, _ in
+        self?.resolveTouchPrefetchURI(at: location)
       }
       velocity.touchPrefetchController = controller
       collectionView.addGestureRecognizer(recognizer)
     }
 
-    private func resolveTouchPrefetchURI(at location: CGPoint, event: UIEvent) -> ATProtocolURI? {
+    private func resolveTouchPrefetchURI(at location: CGPoint) -> ATProtocolURI? {
       guard let collectionView,
         !collectionView.isDragging,
         !collectionView.isDecelerating,
@@ -56,19 +56,6 @@
       if let nativeCell = cell as? NativeFeedPostCell {
         let localPoint = collectionView.convert(location, to: nativeCell.contentView)
         return nativeCell.tapTargetPost(at: localPoint)?.uri
-      }
-
-      if let hostedCell = cell as? FeedPostCollectionViewCell,
-        let postID = hostedCell.postID,
-        let cachedPost = postsByID[postID]
-      {
-        let localPoint = collectionView.convert(location, to: hostedCell.contentView)
-        let hitView = hostedCell.contentView.hitTest(localPoint, with: event)
-        let isExcluded = FeedTouchPrefetchHitFilter.isExcludedInteractiveSubcontrol(
-          hitView: hitView,
-          within: hostedCell.contentView
-        )
-        return isExcluded ? nil : cachedPost.uri
       }
 
       return nil

@@ -118,6 +118,7 @@ struct CircleFeedContainerView<Content: View, Toolbar: ToolbarContent>: View {
   @Environment(AppState.self) private var appState
   @Environment(AppStateManager.self) private var appStateManager
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
+  @Environment(\.scenePhase) private var scenePhase
 
   @State private var model: CircleFeedModel?
   @State private var errorMessage: String?
@@ -176,6 +177,11 @@ struct CircleFeedContainerView<Content: View, Toolbar: ToolbarContent>: View {
       guard reloadTrigger > 0, let model = validModel else { return }
       await loadFeed(model: model)
     }
+    .onChange(of: scenePhase) { _, phase in
+      // The owner's device may have given access back meanwhile.
+      guard phase == .active, let model = activeModel, model.isWaitingForAccess else { return }
+      Task { await loadFeed(model: model) }
+    }
   }
 
   // MARK: - Account Lifecycle & Loading
@@ -219,6 +225,8 @@ struct CircleFeedContainerView<Content: View, Toolbar: ToolbarContent>: View {
   @MainActor
   private func loadFeed(model: CircleFeedModel) async {
     errorMessage = nil
+    let appState = appState
+    Task { await appState.refreshOwnedCirclesIfDue() }
     do {
       try await model.load()
       // `load` also returns without reading when another load is running or the
