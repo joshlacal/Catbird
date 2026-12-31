@@ -2,6 +2,21 @@ import Foundation
 import Petrel
 
 extension StarterPackOnboardingManager {
+  func activateLanding(flowID: UUID) {
+    guard joinAccountDID == nil else { return }
+    if let pendingContext, pendingContext.flowID != flowID {
+      self.pendingContext = nil
+    }
+    setActiveFlowID(flowID)
+  }
+
+  /// A sheet can finish dismissing after a different window has begun a join.
+  func dismissLanding(flowID: UUID) {
+    guard joinAccountDID == nil else { return }
+    if activeFlowID == flowID { setActiveFlowID(nil) }
+    if pendingContext?.flowID == flowID { pendingContext = nil }
+  }
+
   /// A stored pack describes the request. The authenticated window supplies
   /// its authority. A fresh window must never pick up another window's pack.
   func pendingJoin(
