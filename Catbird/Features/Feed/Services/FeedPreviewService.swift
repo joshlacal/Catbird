@@ -40,16 +40,17 @@ actor FeedPreviewService: FeedDiscoveryPreviewProviding {
     }
     let generation = cacheGeneration
     let cacheKey = feedURI.uriString()
+    let trendID = ClusterTrendItem.parseTrendFeedURI(cacheKey)
     let now = Date()
     previewCache = previewCache.filter { now.timeIntervalSince($0.value.fetchedAt) < cacheExpiration }
-    if var cached = previewCache[cacheKey] {
+    if trendID == nil, var cached = previewCache[cacheKey] {
       cached.lastAccessedAt = now
       previewCache[cacheKey] = cached
       return cached.posts
     }
 
     let posts: [AppBskyFeedDefs.FeedViewPost]
-    if let trendId = ClusterTrendItem.parseTrendFeedURI(cacheKey) {
+    if let trendId = trendID {
       let result = try await LiveCatbirdIntelligenceService.fetchClusterTrendFeedPosts(
         client: client,
         trendId: trendId,
@@ -62,7 +63,8 @@ actor FeedPreviewService: FeedDiscoveryPreviewProviding {
             appState.atProtoClient.map({ ObjectIdentifier($0) }) == session.clientIdentity else {
         throw CancellationError()
       }
-      posts = Array(result.posts.prefix(5))
+      // A trend keeps its address even when its visible evidence changes.
+      return Array(result.posts.prefix(5))
     } else {
       let parameters = AppBskyFeedGetFeed.Parameters(feed: feedURI, limit: 5)
       let (status, output) = try await client.app.bsky.feed.getFeed(input: parameters)

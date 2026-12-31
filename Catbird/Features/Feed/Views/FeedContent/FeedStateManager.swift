@@ -207,7 +207,10 @@ final class FeedStateManager: StateInvalidationSubscriber {
         "\(appState.userDID)-\(feedType.identifier)"
     }
 
+  private let trendCacheKey: String?
+
     var cacheKey: String {
+    if let trendCacheKey { return trendCacheKey }
         let account = appState.userDID ?? "unknown-account"
         return "\(account)-\(feedType.identifier)"
     }
@@ -261,6 +264,8 @@ final class FeedStateManager: StateInvalidationSubscriber {
         self.appState = appState
         self.feedModel = feedModel
         self.feedType = feedType
+    self.trendCacheKey =
+      feedType.isClusterTrend ? "\(appState.userDID)-\(UUID())-\(feedType.identifier)" : nil
         self.isAppInBackground = initialScenePhase == .background
         self.reconnectRetryState = FeedReconnectRetryState(
             restorationGeneration: appState.networkMonitor.restorationGeneration)
@@ -448,7 +453,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
         }
 
         // Create new ViewModel
-        let viewModel = FeedPostViewModel(post: post, appState: appState)
+    let viewModel = FeedPostViewModel(post: post)
         viewModelCache[post.id] = viewModel
 
         logger.debug("Created new FeedPostViewModel for post: \(post.id)")
@@ -466,11 +471,6 @@ final class FeedStateManager: StateInvalidationSubscriber {
             removedCount += 1
         }
 
-        // Retained rows keep their decoded and presentation caches. Their
-        // content signature invalidates only the rows whose data actually changed.
-        for viewModel in viewModelCache.values {
-            viewModel.invalidateRelativeTime()
-        }
         if removedCount > 0 {
             logger.debug("Cleaned up \(removedCount) ViewModels")
         }
@@ -564,6 +564,12 @@ final class FeedStateManager: StateInvalidationSubscriber {
     @MainActor
     func loadInitialData() async {
         guard !isLoadingInitialData else { return }
+    // Returning from a detail view should not reset an empty page's next cursor.
+    if posts.isEmpty, feedModel.lastFeedType == feedType, feedModel.hasLoadedInitialResponse,
+      feedModel.pageAction != nil, feedLoadError == nil
+    {
+      return
+    }
         switch loadingState {
         case .idle, .error:
             break
@@ -583,7 +589,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
         if !posts.isEmpty && !isUserInitiatedAction {
       // A replacement controller may attach while its scene is already suspended.
       guard !isAppInBackground else { return }
-            if feedModel.lastRefreshTime != Date.distantPast {
+      if !feedType.isClusterTrend, feedModel.lastRefreshTime != Date.distantPast {
                 let shouldRefresh = await PersistentFeedStateManager.shared.shouldRefreshFeed(
                     feedIdentifier: feedCacheIdentifier,
                     lastUserRefresh: nil,
@@ -881,64 +887,37 @@ final class FeedStateManager: StateInvalidationSubscriber {
         try? await refreshTask?.value
     }
     
-    /// Loads more posts for infinite scroll (user-initiated)
-    @MainActor
-    func loadMore() async {
-        // A reconnect owns the first-page request until its account task completes.
-        guard reconnectRetryTask == nil,
-              !isLoadingInitialData,
-              loadingState != .loadingMore,
-              !hasReachedEnd,
-              !isAppInBackground else {
-            logger.debug("loadMore skipped - state: \(String(describing: self.loadingState)), hasReachedEnd: \(self.hasReachedEnd)")
-            return
-        }
-        
-        // Mark this as a user-initiated action
-        markUserAction()
-        
-        // Cancel any existing load more task
-        loadMoreTask?.cancel()
-        
-        loadMoreTask = Task {
-            guard !Task.isCancelled && !isAppInBackground else { return }
-            
-            loadingState = .loadingMore
-            paginationError = nil
-            
-            let previousCount = posts.count
-            
-            await feedModel.loadMore()
-            
-            guard !Task.isCancelled && !isAppInBackground else { return }
+  /// Load a single page from the current feed, either automatically or on tap.
+  func loadMore() async {
+    guard !Task.isCancelled, !isCleanedUp, !appState.isAccountSwitchSuspended,
+      reconnectRetryTask == nil, !isLoadingInitialData, loadingState != .loadingMore,
+      !hasReachedEnd, !isAppInBackground
+    else { return }
+    if feedModel.usesCommunityPagination && (isLoading || feedModel.isBackgroundRefreshing) { return }
 
-            if let error = feedModel.loadMoreError {
-                logger.error("Loading more posts failed: \(error.localizedDescription)")
-                paginationError = error
-            }
-
-            await updatePostsFromModel(immediate: true)
-            guard !Task.isCancelled && !isAppInBackground else { return }
-            
-            // Check if we've reached the end
-            // Only set hasReachedEnd if feedModel says there's no more data
-            if !feedModel.hasMore {
-                hasReachedEnd = true
-                logger.debug("Reached end of feed - no more cursor")
-            } else if posts.count == previousCount {
-                // Posts were filtered out, but there might be more
-                logger.debug("No new posts after filtering, but more data available")
-            }
-            
-            logger.debug("Loaded more posts successfully - total posts: \(self.posts.count)")
-            
-            // Always reset state to idle
-            loadingState = .idle
-        }
-        
-        try? await loadMoreTask?.value
+    markUserAction()
+    loadMoreTask?.cancel()
+    // Reserve the request before yielding so two simultaneous taps cannot race.
+    loadingState = .loadingMore
+    paginationError = nil
+    loadMoreTask = Task {
+      defer {
+        if !Task.isCancelled, loadingState == .loadingMore { loadingState = .idle }
+      }
+      guard !Task.isCancelled, !isAppInBackground, !appState.isAccountSwitchSuspended else { return }
+      await feedModel.loadMore()
+      guard !Task.isCancelled, !isAppInBackground, !appState.isAccountSwitchSuspended else { return }
+      if let error = feedModel.loadMoreError {
+        logger.error("Loading more posts failed: \(error.localizedDescription)")
+        paginationError = error
+      }
+      await updatePostsFromModel(immediate: true)
+      guard !Task.isCancelled, !isAppInBackground, !appState.isAccountSwitchSuspended else { return }
+      hasReachedEnd = !feedModel.hasMore
     }
-    
+    try? await loadMoreTask?.value
+  }
+
     /// Retries the last failed operation
     @MainActor
     func retry() async {
@@ -1080,7 +1059,6 @@ final class FeedStateManager: StateInvalidationSubscriber {
     private var trendingTrendsVersion: UInt64?
     private var trendingTrendsFetchedAt: Date?
     private var trendingClusterTrendsVersion: UInt64?
-    private var trendingClusterTrendsFetchedAt: Date?
     private var trendingVideosVersion: UInt64?
     private var trendingVideosFetchedAt: Date?
     private var trendingStoreInvalidationVersion: UInt64?
@@ -1107,11 +1085,13 @@ final class FeedStateManager: StateInvalidationSubscriber {
     /// How long a loaded trending set stays on screen before a reappear refetches it.
     static let trendingMaxAge: TimeInterval = 15 * 60
 
-    /// The trending set for `requestID`, or empty when what's held belongs to a
-    /// different account, feed, or trending settings.
-    func trendingContent(for requestID: String) -> TrendingFeedContent {
-        trendingRequestID == requestID ? trendingContent : TrendingFeedContent()
-    }
+  /// Filter withdrawn cards at read time, even before an expiry notification is delivered.
+  func trendingContent(for requestID: String) -> TrendingFeedContent {
+    guard trendingRequestID == requestID, !appState.isAccountSwitchSuspended else { return TrendingFeedContent() }
+    var current = trendingContent
+    if !current.clusterTrends.isEmpty, !usesCurrentCommunityTrends { current.clusterTrends = [] }
+    return current
+  }
 
   /// `force` (pull to refresh) fetches new lists even when Search or an earlier load fetched some within
   /// `TrendingTopicListCache.freshAge`. A pull whose load was cancelled still forces the next appear.
@@ -1153,18 +1133,15 @@ final class FeedStateManager: StateInvalidationSubscriber {
     await joinOrStartSharedTrendingLoad(request)
   }
 
-  /// Inputs for one trending fetch. The `seeded*` values carry the set already on screen so an
-  /// offline refresh can keep showing it.
+  /// Only Global and videos may keep an older seed offline.
   private struct TrendingLoadRequest: Sendable {
     let requestID: String
+    let viewerDID: String
     let displayScale: CGFloat
     let force: Bool
     let seededTrends: [AppBskyUnspeccedDefs.TrendView]
     let seededTrendsVersion: UInt64?
     let seededTrendsFetchedAt: Date?
-    let seededClusterTrends: [ClusterTrendItem]
-    let seededClusterTrendsVersion: UInt64?
-    let seededClusterTrendsFetchedAt: Date?
     let seededVideos: [AppBskyFeedDefs.FeedViewPost]
     let seededVideosVersion: UInt64?
     let seededVideosFetchedAt: Date?
@@ -1179,14 +1156,12 @@ final class FeedStateManager: StateInvalidationSubscriber {
     let seeded = !force && trendingRequestID == requestID
     return TrendingLoadRequest(
       requestID: requestID,
+      viewerDID: appState.userDID,
       displayScale: displayScale,
       force: force,
       seededTrends: seeded ? trendingContent.trends : [],
       seededTrendsVersion: seeded ? trendingTrendsVersion : nil,
       seededTrendsFetchedAt: seeded ? trendingTrendsFetchedAt : nil,
-      seededClusterTrends: seeded ? trendingContent.clusterTrends : [],
-      seededClusterTrendsVersion: seeded ? trendingClusterTrendsVersion : nil,
-      seededClusterTrendsFetchedAt: seeded ? trendingClusterTrendsFetchedAt : nil,
       seededVideos: seeded ? trendingContent.videos : [],
       seededVideosVersion: seeded ? trendingVideosVersion : nil,
       seededVideosFetchedAt: seeded ? trendingVideosFetchedAt : nil,
@@ -1253,9 +1228,9 @@ final class FeedStateManager: StateInvalidationSubscriber {
     let outcome = await TrendingFeedContent.loadOutcome(
       appState: appState, displayScale: request.displayScale, force: request.force
     )
-    guard !Task.isCancelled else { return }
+    guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == request.viewerDID else { return }
 
-    let viewerDID = appState.userDID
+    let viewerDID = request.viewerDID
     let store = appState.trendingTopicMediaStore
     guard store.lists.hardInvalidationVersion == request.startHardInvalidation else {
       // A mute, block, or labeler change landed while this request was in flight: drop the pre-mute result.
@@ -1265,7 +1240,6 @@ final class FeedStateManager: StateInvalidationSubscriber {
       trendingTrendsVersion = nil
       trendingTrendsFetchedAt = nil
       trendingClusterTrendsVersion = nil
-      trendingClusterTrendsFetchedAt = nil
       trendingVideosVersion = nil
       trendingVideosFetchedAt = nil
       trendingStoreInvalidationVersion = nil
@@ -1302,26 +1276,9 @@ final class FeedStateManager: StateInvalidationSubscriber {
       trendsSucceeded = false
     }
 
-    var clusterTrendsVersion: UInt64?
-    var clusterTrendsFetchedAt: Date?
-    if appState.appSettings.showTrendingTopics {
-      if let cachedClusterTrends {
-        let mutedWords = (try? appState.preferencesManager.getLocalPreferences())?.mutedWords ?? []
-        let prepared = ClusterTrendFilter.prepare(cachedClusterTrends.trends, mutedWords: mutedWords)
-        resolved.clusterTrends = prepared
-        clusterTrendsVersion = cachedClusterTrends.version
-        clusterTrendsFetchedAt = cachedClusterTrends.fetchedAt
-        if !prepared.isEmpty {
-          store.registerClusterTrends(prepared)
-        }
-      } else if !request.force, !request.seededClusterTrends.isEmpty {
-        resolved.clusterTrends = request.seededClusterTrends
-        clusterTrendsVersion = request.seededClusterTrendsVersion
-        clusterTrendsFetchedAt = request.seededClusterTrendsFetchedAt
-      }
-    } else {
-      resolved.clusterTrends = []
-    }
+    // Community rows are provisional. Re-read after the await, including authoritative empty responses.
+    resolved.clusterTrends = TrendingFeedContent.seedCachedClusterTrends(appState: appState)
+    let clusterTrendsVersion = cachedClusterTrends?.version
 
     var videosVersion: UInt64?
     var videosFetchedAt: Date?
@@ -1346,12 +1303,11 @@ final class FeedStateManager: StateInvalidationSubscriber {
       videosSucceeded = false
     }
 
-    trendingContent = resolved
     trendingRequestID = request.requestID
+    trendingClusterTrendsVersion = clusterTrendsVersion
+    trendingContent = resolved
     trendingTrendsVersion = trendsVersion
     trendingTrendsFetchedAt = trendsFetchedAt
-    trendingClusterTrendsVersion = clusterTrendsVersion
-    trendingClusterTrendsFetchedAt = clusterTrendsFetchedAt
     trendingVideosVersion = videosVersion
     trendingVideosFetchedAt = videosFetchedAt
     trendingStoreInvalidationVersion = store.lists.invalidationVersion
@@ -1361,17 +1317,25 @@ final class FeedStateManager: StateInvalidationSubscriber {
     prefetchActiveTimelinePreviews(for: resolved, displayScale: request.displayScale)
   }
 
-    private func handleSharedTrendingCacheUpdate(for accountDID: String) {
-        guard !isCleanedUp,
-              !appState.isAccountSwitchSuspended,
-              accountDID == appState.userDID,
-              !trendingInvalidated,
-              activeTrendingLoads == 0,
-              let requestID = trendingRequestID else {
-            return
-        }
-        adoptCachedTrending(for: requestID, displayScale: lastTrendingDisplayScale, now: Date())
+  private var usesCurrentCommunityTrends: Bool {
+    let store = appState.trendingTopicMediaStore
+    return store.cachedClusterTrends(for: appState.userDID)?.version == trendingClusterTrendsVersion
+  }
+
+  private func handleSharedTrendingCacheUpdate(for accountDID: String) {
+    guard !isCleanedUp, !appState.isAccountSwitchSuspended, accountDID == appState.userDID,
+      let requestID = trendingRequestID
+    else { return }
+    guard !trendingInvalidated, activeTrendingLoads == 0 else {
+      // Never keep a withdrawn card visible while an unrelated request is in flight.
+      if !trendingContent.clusterTrends.isEmpty, !usesCurrentCommunityTrends {
+        trendingContent.clusterTrends = []
+        trendingClusterTrendsVersion = nil
+      }
+      return
     }
+    adoptCachedTrending(for: requestID, displayScale: lastTrendingDisplayScale, now: Date())
+  }
 
     private func adoptCachedTrending(for requestID: String, displayScale: CGFloat?, now: Date) {
         guard !appState.isAccountSwitchSuspended else { return }
@@ -1391,7 +1355,6 @@ final class FeedStateManager: StateInvalidationSubscriber {
         var trendsVersion = (isSameRequest && !wasHardInvalidated) ? trendingTrendsVersion : nil
         var trendsFetchedAt = (isSameRequest && !wasHardInvalidated) ? trendingTrendsFetchedAt : nil
         var clusterTrendsVersion = (isSameRequest && !wasHardInvalidated) ? trendingClusterTrendsVersion : nil
-        var clusterTrendsFetchedAt = (isSameRequest && !wasHardInvalidated) ? trendingClusterTrendsFetchedAt : nil
         var videosVersion = (isSameRequest && !wasHardInvalidated) ? trendingVideosVersion : nil
         var videosFetchedAt = (isSameRequest && !wasHardInvalidated) ? trendingVideosFetchedAt : nil
         var trendsAreFresh = false
@@ -1412,23 +1375,12 @@ final class FeedStateManager: StateInvalidationSubscriber {
                 }
                 trendsAreFresh = cached.isFresh
             }
-            if let cachedCluster = appState.trendingTopicMediaStore.cachedClusterTrends(for: viewerDID) {
-                let wouldDowngrade = !cachedCluster.isFresh
-                    && (clusterTrendsFetchedAt.map { cachedCluster.fetchedAt < $0 } ?? false)
-                let isNewer = (clusterTrendsVersion != cachedCluster.version)
-                    || (clusterTrendsFetchedAt.map { cachedCluster.fetchedAt > $0 } ?? false)
-                if !wouldDowngrade && isNewer {
-                    let mutedWords = (try? appState.preferencesManager.getLocalPreferences())?.mutedWords ?? []
-                    let prepared = ClusterTrendFilter.prepare(cachedCluster.trends, mutedWords: mutedWords)
-                    updated.clusterTrends = prepared
-                    clusterTrendsVersion = cachedCluster.version
-                    clusterTrendsFetchedAt = cachedCluster.fetchedAt
-                    if !prepared.isEmpty {
-                        appState.trendingTopicMediaStore.registerClusterTrends(prepared)
-                    }
-                    changed = true
-                }
-            }
+      let currentVersion = appState.trendingTopicMediaStore.cachedClusterTrends(for: viewerDID)?.version
+      if clusterTrendsVersion != currentVersion {
+        updated.clusterTrends = TrendingFeedContent.seedCachedClusterTrends(appState: appState)
+        clusterTrendsVersion = currentVersion
+        changed = true
+      }
         } else {
             if !updated.trends.isEmpty || !updated.clusterTrends.isEmpty { changed = true }
             updated.trends = []
@@ -1436,7 +1388,6 @@ final class FeedStateManager: StateInvalidationSubscriber {
             trendsVersion = nil
             trendsFetchedAt = nil
             clusterTrendsVersion = nil
-            clusterTrendsFetchedAt = nil
             trendsAreFresh = true
         }
 
@@ -1464,14 +1415,14 @@ final class FeedStateManager: StateInvalidationSubscriber {
 
         guard changed || !isSameRequest || wasInvalidated else { return }
 
-        if trendingContent != updated {
-            trendingContent = updated
-        }
-        trendingRequestID = requestID
+    // Content change notifications can synchronously read both the request and the cache version.
+    trendingRequestID = requestID
+    trendingClusterTrendsVersion = clusterTrendsVersion
+    if trendingContent != updated {
+      trendingContent = updated
+    }
         trendingTrendsVersion = trendsVersion
         trendingTrendsFetchedAt = trendsFetchedAt
-        trendingClusterTrendsVersion = clusterTrendsVersion
-        trendingClusterTrendsFetchedAt = clusterTrendsFetchedAt
         trendingVideosVersion = videosVersion
         trendingVideosFetchedAt = videosFetchedAt
 
@@ -1523,7 +1474,6 @@ final class FeedStateManager: StateInvalidationSubscriber {
         trendingTrendsVersion = nil
         trendingTrendsFetchedAt = nil
         trendingClusterTrendsVersion = nil
-        trendingClusterTrendsFetchedAt = nil
         trendingVideosVersion = nil
         trendingVideosFetchedAt = nil
         trendingStoreInvalidationVersion = nil
@@ -1688,6 +1638,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
     /// Restores persisted posts without triggering network requests
     @MainActor
     func restorePersistedPosts(_ posts: [CachedFeedViewPost], cursor: String?) async {
+    guard !feedType.isClusterTrend else { return }
         guard self.posts.isEmpty else {
             logger.debug("Posts already loaded, skipping restoration")
             return
@@ -2437,6 +2388,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
 
         // Update the feed type
         self.feedType = newFetchType
+    paginationError = nil
     followingLastCheck = nil
         resetTrendingState()
         startHeadPeekMonitoring()
@@ -2502,6 +2454,8 @@ extension FeedStateManager {
       logger.debug("Feed list changed, but skipping automatic refresh")
 
     case .accountSwitched:
+      loadMoreTask?.cancel()
+      paginationError = nil
       cancelReconnectRetry()
       resetTrendingState()
       // Account switches are critical - always clear and reload

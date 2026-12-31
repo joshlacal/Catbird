@@ -366,6 +366,8 @@ final class NativeFeedRowCoordinator {
   private var appState: AppState
   private var sceneContext: SceneNavigationContext
   private var feedInteractionTarget: FeedInteractionTarget?
+    /// A preference belongs to an exposure in the current feed, never to an expanded parent.
+    var preferenceForRow: (@MainActor (String) -> FeedRowPreference?)?
 
   let layoutStore: FeedRowLayoutStore
   private let presentationModel = NativeRowPresentationModel()
@@ -1431,20 +1433,29 @@ final class NativeFeedRowCoordinator {
     appState.toastManager.show(ToastItem(message: message, icon: "exclamationmark.triangle.fill"))
   }
 
-  /// The options menu for `post`. Opening it makes the post's models the ones the presentation
-  /// host presents for, so the menu's sheets and alerts belong to this post.
-  private func optionsMenu(
-    for post: AppBskyFeedDefs.PostView, postID: String, isParentPost: Bool = false
-  ) -> [UIMenuElement] {
-    let models = postModels(for: post, postID: postID, isParentPost: isParentPost)
-    presentationModel.activate(models)
-    let context = PostOptionsMenuContext(
-      postState: models.postState, contextMenuViewModel: models.contextMenuViewModel,
-      viewModel: models.postViewModel, appState: appState, feedInteractionTarget: feedInteractionTarget,
+    /// The options menu for `post`. Opening it makes the post's models the ones the presentation
+    /// host presents for, so the menu's sheets and alerts belong to this post.
+    private func optionsMenu(
+      for post: AppBskyFeedDefs.PostView, postID: String, isParentPost: Bool = false
+    ) -> [UIMenuElement] {
+      let models = postModels(for: post, postID: postID, isParentPost: isParentPost)
+      presentationModel.activate(models)
+      let preference = isParentPost ? nil : preferenceForMenu(post, postID: postID)
+      let context = PostOptionsMenuContext(
+        postState: models.postState, contextMenuViewModel: models.contextMenuViewModel,
+        viewModel: models.postViewModel, appState: appState, feedPreference: preference,
         visibilityContext: .public,
         sceneContext: sceneContext)
-    return PostOptionsMenuBuilder.elements(post: models.postState.currentPost, context: context)
-  }
+      return PostOptionsMenuBuilder.elements(post: models.postState.currentPost, context: context)
+    }
+
+    private func preferenceForMenu(_ post: AppBskyFeedDefs.PostView, postID: String) -> FeedRowPreference? {
+      guard isValidShareOrigin, !appState.isAccountSwitchSuspended, feedInteractionTarget != nil,
+        let current = try? posts[postID]?.feedViewPost, current.post.uri == post.uri, current.post.cid == post.cid,
+        let preference = preferenceForRow?(postID), preference.matches(post, in: appState)
+      else { return nil }
+      return preference
+    }
 
   private func liveDisplayedPost(
     for source: AppBskyFeedDefs.PostView, uri: String
