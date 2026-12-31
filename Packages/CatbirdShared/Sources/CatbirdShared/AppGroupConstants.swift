@@ -23,6 +23,7 @@ public enum AppGroupConstants: Sendable {
     public static let knownAccountDIDs = "knownAccountDIDs"
     public static let notificationWidgetData = "notificationWidgetData"
     public static let incomingSharedDraft = "incoming_shared_draft"
+    public static let incomingSharedDraftQueue = "incoming_shared_draft_queue"
     public static let feedWidgetData = "feedWidgetData"
     public static let feedWidgetTimelineConfig = "widgetData_timeline"
     public static let pinnedFeedsPrefix = "pinnedFeeds"

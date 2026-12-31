@@ -146,7 +146,7 @@ public final class ShareDraftStagingCoordinator {
     }
 
     let payloadData: Data
-    switch encodePayload(request: request, imageURLs: stagedImages, videoURLs: stagedVideos) {
+    switch encodeUpdatedQueue(request: request, imageURLs: stagedImages, videoURLs: stagedVideos) {
     case .success(let data):
       payloadData = data
     case .failure(let error):
@@ -154,7 +154,7 @@ public final class ShareDraftStagingCoordinator {
       return .failure(error)
     }
 
-    defaults.set(payloadData, forKey: AppGroupConstants.UserDefaultsKeys.incomingSharedDraft)
+    defaults.set(payloadData, forKey: AppGroupConstants.UserDefaultsKeys.incomingSharedDraftQueue)
     defaults.synchronize()
 
     let committedURLs = Set(stagedImages + stagedVideos)
@@ -244,7 +244,7 @@ extension ShareDraftStagingCoordinator {
     return unique
   }
 
-  private func encodePayload(
+  private func encodeUpdatedQueue(
     request: ShareDraftStagingRequest,
     imageURLs: [URL],
     videoURLs: [URL]
@@ -257,7 +257,13 @@ extension ShareDraftStagingCoordinator {
       images: nil,
       videoURLs: videoURLs.map(\.absoluteString)
     )
-    guard let data = SharedIPCSerialization.encode(payload, context: "ShareDraftStagingCoordinator.encodePayload")
+    var entries = PendingSharedDraftQueue.loadEntries(from: defaults)
+    entries.append(PendingSharedDraftEntry(payload: payload))
+    guard
+      let data = SharedIPCSerialization.encode(
+        entries,
+        context: "ShareDraftStagingCoordinator.encodeUpdatedQueue"
+      )
     else {
       return .failure(.encodingFailed)
     }
@@ -300,16 +306,6 @@ extension ShareDraftStagingCoordinator {
   }
 
   private func committedPayloadFilePaths() -> Set<String> {
-    guard let data = defaults.data(forKey: AppGroupConstants.UserDefaultsKeys.incomingSharedDraft),
-      let payload = SharedIPCSerialization.decode(
-        SharedIncomingPayload.self,
-        from: data,
-        context: "ShareDraftStagingCoordinator.committedPayloadFilePaths"
-      )
-    else {
-      return []
-    }
-    let urls = (payload.imageURLs + payload.videoURLs).compactMap(URL.init(string:)).filter(\.isFileURL)
-    return Set(urls.map { $0.standardizedFileURL.path })
+    PendingSharedDraftQueue.allReferencedFilePaths(in: defaults)
   }
 }

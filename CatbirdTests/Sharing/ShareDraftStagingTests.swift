@@ -7,7 +7,7 @@ import Testing
 struct ShareDraftStagingTests {
   private let accountA = "did:plc:staging-account-a"
   private let accountB = "did:plc:staging-account-b"
-  private let payloadKey = AppGroupConstants.UserDefaultsKeys.incomingSharedDraft
+  private let queueKey = AppGroupConstants.UserDefaultsKeys.incomingSharedDraftQueue
 
   @Test func normalStagingKeepsAllImagesAndVideoReadableAfterCleanup() throws {
     let fixture = try makeFixture()
@@ -32,11 +32,8 @@ struct ShareDraftStagingTests {
     coordinator.trackTemporaryFiles([imageOne, imageTwo, video, unselected])
 
     let request = ShareDraftStagingRequest(
-      accountDID: accountA,
-      text: "Two photos and a video",
-      urls: [],
-      imageURLs: [imageOne, imageTwo],
-      videoURLs: [video]
+      accountDID: accountA, text: "Two photos and a video",
+      urls: [], imageURLs: [imageOne, imageTwo], videoURLs: [video]
     )
     let result = coordinator.stageAndCommit(request)
     guard case .success = result else {
@@ -62,16 +59,9 @@ struct ShareDraftStagingTests {
     defer { fixture.cleanup() }
 
     let (previousData, previousFile) = try seedPreviousHandoff(
-      accountDID: accountA,
-      fileName: "photo-1.jpg",
-      in: fixture
+      accountDID: accountA, fileName: "photo-1.jpg", in: fixture
     )
-
-    let coordinator = ShareDraftStagingCoordinator(
-      defaults: fixture.defaults,
-      containerURL: fixture.containerURL,
-      fileManager: fixture.fileManager
-    )
+    let coordinator = makeCoordinator(in: fixture)
     let sessionDir = try #require(coordinator.makeSessionStagingDirectory(for: accountA))
 
     let imageOneBytes = Data("first-image-payload".utf8)
@@ -83,25 +73,22 @@ struct ShareDraftStagingTests {
     fixture.fileManager.failCopyForSourceFileNames = ["photo-2.jpg"]
 
     let request = ShareDraftStagingRequest(
-      accountDID: accountA,
-      text: "Two photos",
-      urls: [],
-      imageURLs: [imageOne, imageTwo],
-      videoURLs: []
+      accountDID: accountA, text: "Two photos",
+      urls: [], imageURLs: [imageOne, imageTwo], videoURLs: []
     )
     let failed = coordinator.stageAndCommit(request)
     #expect(failed == .failure(.fileStagingFailed))
     #expect(!coordinator.hasCommitted)
 
     // Previous handoff and its referenced file must stay intact.
-    #expect(fixture.defaults.data(forKey: payloadKey) == previousData)
+    #expect(fixture.defaults.data(forKey: queueKey) == previousData)
     #expect(try Data(contentsOf: previousFile) == Data("previous-handoff-bytes".utf8))
 
     // Original session files must still exist for retry.
     #expect(try Data(contentsOf: imageOne) == imageOneBytes)
     #expect(try Data(contentsOf: imageTwo) == imageTwoBytes)
 
-    // Retry after transient copy failure resolves.
+    // Retry after transient copy failure resolves and appends without replacing previous handoff.
     fixture.fileManager.failCopyForSourceFileNames = []
     let retried = coordinator.stageAndCommit(request)
     guard case .success = retried else {
@@ -109,7 +96,10 @@ struct ShareDraftStagingTests {
       return
     }
 
-    let payload = try decodeCommittedPayload(from: fixture.defaults)
+    let entries = PendingSharedDraftQueue.loadEntries(from: fixture.defaults)
+    #expect(entries.count == 2)
+    #expect(try Data(contentsOf: previousFile) == Data("previous-handoff-bytes".utf8))
+    let payload = try #require(entries.last?.payload)
     #expect(payload.accountDID == accountA)
     try expectReadableFiles(payload.imageURLs, expectedContents: [imageOneBytes, imageTwoBytes])
     #expect(!FileManager.default.fileExists(atPath: sessionDir.path))
@@ -120,16 +110,9 @@ struct ShareDraftStagingTests {
     defer { fixture.cleanup() }
 
     let (previousData, previousFile) = try seedPreviousHandoff(
-      accountDID: accountA,
-      fileName: "existing-a.jpg",
-      in: fixture
+      accountDID: accountA, fileName: "existing-a.jpg", in: fixture
     )
-
-    let coordinator = ShareDraftStagingCoordinator(
-      defaults: fixture.defaults,
-      containerURL: fixture.containerURL,
-      fileManager: fixture.fileManager
-    )
+    let coordinator = makeCoordinator(in: fixture)
     let sessionDir = try #require(coordinator.makeSessionStagingDirectory(for: accountA))
 
     let imageOneBytes = Data("switch-image-1".utf8)
@@ -140,30 +123,30 @@ struct ShareDraftStagingTests {
     let video = try writeFile("switch.mov", data: videoBytes, in: sessionDir)
     coordinator.trackTemporaryFiles([imageOne, imageTwo, video])
 
-    // Force a partial copy failure when switching to account B.
     fixture.fileManager.failCopyForSourceFileNames = ["switch-2.jpg"]
     let switchedRequest = ShareDraftStagingRequest(
-      accountDID: accountB,
-      text: "Switching to account B",
-      urls: [],
-      imageURLs: [imageOne, imageTwo],
-      videoURLs: [video]
+      accountDID: accountB, text: "Switching to account B",
+      urls: [], imageURLs: [imageOne, imageTwo], videoURLs: [video]
     )
     #expect(coordinator.stageAndCommit(switchedRequest) == .failure(.fileStagingFailed))
-    #expect(fixture.defaults.data(forKey: payloadKey) == previousData)
+    #expect(fixture.defaults.data(forKey: queueKey) == previousData)
     #expect(try Data(contentsOf: previousFile) == Data("previous-handoff-bytes".utf8))
     #expect(try Data(contentsOf: imageOne) == imageOneBytes)
     #expect(try Data(contentsOf: imageTwo) == imageTwoBytes)
     #expect(try Data(contentsOf: video) == videoBytes)
 
-    // Retry for account B succeeds and relocates every attachment into account B's Incoming directory.
     fixture.fileManager.failCopyForSourceFileNames = []
     guard case .success = coordinator.stageAndCommit(switchedRequest) else {
       Issue.record("Expected switched-account retry to succeed")
       return
     }
 
-    let payload = try decodeCommittedPayload(from: fixture.defaults)
+    let entries = PendingSharedDraftQueue.loadEntries(from: fixture.defaults)
+    #expect(entries.count == 2)
+    #expect(entries.first?.payload.accountDID == accountA)
+    #expect(try Data(contentsOf: previousFile) == Data("previous-handoff-bytes".utf8))
+
+    let payload = try #require(entries.last?.payload)
     #expect(payload.accountDID == accountB)
     let expectedDirName = try #require(ShareComposerHelpers.sanitizedAccountDirectoryName(for: accountB))
     for urlString in payload.imageURLs + payload.videoURLs {
@@ -180,16 +163,9 @@ struct ShareDraftStagingTests {
     defer { fixture.cleanup() }
 
     let (previousData, previousFile) = try seedPreviousHandoff(
-      accountDID: accountA,
-      fileName: "prior.jpg",
-      in: fixture
+      accountDID: accountA, fileName: "prior.jpg", in: fixture
     )
-
-    let coordinator = ShareDraftStagingCoordinator(
-      defaults: fixture.defaults,
-      containerURL: fixture.containerURL,
-      fileManager: fixture.fileManager
-    )
+    let coordinator = makeCoordinator(in: fixture)
     let sessionDir = try #require(coordinator.makeSessionStagingDirectory(for: accountA))
 
     let imageOneBytes = Data("oversize-image-1".utf8)
@@ -200,17 +176,14 @@ struct ShareDraftStagingTests {
 
     let oversizeText = String(repeating: "a", count: ShareComposerLimits.maxPayloadBytes + 1_024)
     let oversizeRequest = ShareDraftStagingRequest(
-      accountDID: accountA,
-      text: oversizeText,
-      urls: [],
-      imageURLs: [imageOne, imageTwo],
-      videoURLs: []
+      accountDID: accountA, text: oversizeText,
+      urls: [], imageURLs: [imageOne, imageTwo], videoURLs: []
     )
     #expect(coordinator.stageAndCommit(oversizeRequest) == .failure(.payloadTooLarge))
     #expect(!coordinator.hasCommitted)
 
     // Previous handoff and both session originals must remain intact; destination copies must be rolled back.
-    #expect(fixture.defaults.data(forKey: payloadKey) == previousData)
+    #expect(fixture.defaults.data(forKey: queueKey) == previousData)
     #expect(try Data(contentsOf: previousFile) == Data("previous-handoff-bytes".utf8))
     #expect(try Data(contentsOf: imageOne) == imageOneBytes)
     #expect(try Data(contentsOf: imageTwo) == imageTwoBytes)
@@ -221,11 +194,8 @@ struct ShareDraftStagingTests {
 
     // Retry with a normal-sized caption succeeds and keeps both images readable after cleanup.
     let retryRequest = ShareDraftStagingRequest(
-      accountDID: accountA,
-      text: "Trimmed caption",
-      urls: [],
-      imageURLs: [imageOne, imageTwo],
-      videoURLs: []
+      accountDID: accountA, text: "Trimmed caption",
+      urls: [], imageURLs: [imageOne, imageTwo], videoURLs: []
     )
     guard case .success = coordinator.stageAndCommit(retryRequest) else {
       Issue.record("Expected retry after trimming oversize payload to succeed")
@@ -243,16 +213,9 @@ struct ShareDraftStagingTests {
     defer { fixture.cleanup() }
 
     let (previousData, previousFile) = try seedPreviousHandoff(
-      accountDID: accountA,
-      fileName: "committed.jpg",
-      in: fixture
+      accountDID: accountA, fileName: "committed.jpg", in: fixture
     )
-
-    let coordinator = ShareDraftStagingCoordinator(
-      defaults: fixture.defaults,
-      containerURL: fixture.containerURL,
-      fileManager: fixture.fileManager
-    )
+    let coordinator = makeCoordinator(in: fixture)
     let sessionDir = try #require(coordinator.makeSessionStagingDirectory(for: accountA))
     let tempFile = try writeFile("temp.jpg", data: Data("temp".utf8), in: sessionDir)
     coordinator.trackTemporaryFiles([tempFile])
@@ -261,8 +224,55 @@ struct ShareDraftStagingTests {
 
     #expect(!FileManager.default.fileExists(atPath: tempFile.path))
     #expect(!FileManager.default.fileExists(atPath: sessionDir.path))
-    #expect(fixture.defaults.data(forKey: payloadKey) == previousData)
+    #expect(fixture.defaults.data(forKey: queueKey) == previousData)
     #expect(try Data(contentsOf: previousFile) == Data("previous-handoff-bytes".utf8))
+  }
+}
+
+// MARK: - Queue & Over-Limit Staging Tests
+
+extension ShareDraftStagingTests {
+  @Test func twoSavesInARowBeforeAppOpensKeepBothEntriesAndMediaReadable() throws {
+    let fixture = try makeFixture()
+    defer { fixture.cleanup() }
+
+    let firstBytes = Data("first-save-image".utf8)
+    let secondBytes = Data("second-save-image".utf8)
+    let firstSession = try stageSinglePhoto(
+      accountDID: accountA, text: "First saved share", data: firstBytes, in: fixture
+    )
+    let secondSession = try stageSinglePhoto(
+      accountDID: accountA, text: "Second saved share", data: secondBytes, in: fixture
+    )
+
+    let entries = PendingSharedDraftQueue.loadEntries(from: fixture.defaults)
+    #expect(entries.count == 2)
+    #expect(entries[0].payload.text == "First saved share")
+    #expect(entries[1].payload.text == "Second saved share")
+    try expectReadableFiles(entries[0].payload.imageURLs, expectedContents: [firstBytes])
+    try expectReadableFiles(entries[1].payload.imageURLs, expectedContents: [secondBytes])
+    #expect(!FileManager.default.fileExists(atPath: firstSession.path))
+    #expect(!FileManager.default.fileExists(atPath: secondSession.path))
+  }
+
+  @Test func overLimitTextStagesIntoPendingQueueUnchanged() throws {
+    let fixture = try makeFixture()
+    defer { fixture.cleanup() }
+
+    let coordinator = makeCoordinator(in: fixture)
+    let overLimitText = String(repeating: "Long post content! ", count: 25)
+    #expect(ShareComposerHelpers.remainingGraphemes(for: overLimitText) < 0)
+
+    let request = ShareDraftStagingRequest(
+      accountDID: accountA, text: overLimitText, urls: [], imageURLs: [], videoURLs: []
+    )
+    guard case .success = coordinator.stageAndCommit(request) else {
+      Issue.record("Expected over-limit text staging to succeed")
+      return
+    }
+
+    let payload = try decodeCommittedPayload(from: fixture.defaults)
+    #expect(payload.text == overLimitText)
   }
 }
 
@@ -290,6 +300,30 @@ extension ShareDraftStagingTests {
       }
       try super.copyItem(at: srcURL, to: dstURL)
     }
+  }
+
+  private func makeCoordinator(in fixture: StagingFixture) -> ShareDraftStagingCoordinator {
+    ShareDraftStagingCoordinator(
+      defaults: fixture.defaults,
+      containerURL: fixture.containerURL,
+      fileManager: fixture.fileManager
+    )
+  }
+
+  private func stageSinglePhoto(
+    accountDID: String, text: String, data: Data, in fixture: StagingFixture
+  ) throws -> URL {
+    let coordinator = makeCoordinator(in: fixture)
+    let sessionDir = try #require(coordinator.makeSessionStagingDirectory(for: accountDID))
+    let imageURL = try writeFile("photo.jpg", data: data, in: sessionDir)
+    coordinator.trackTemporaryFiles([imageURL])
+    let request = ShareDraftStagingRequest(
+      accountDID: accountDID, text: text, urls: [], imageURLs: [imageURL], videoURLs: []
+    )
+    if case .failure(let error) = coordinator.stageAndCommit(request) {
+      throw error
+    }
+    return sessionDir
   }
 
   private func makeFixture() throws -> StagingFixture {
@@ -338,20 +372,17 @@ extension ShareDraftStagingTests {
       images: nil,
       videoURLs: []
     )
-    let encoded = try #require(SharedIPCSerialization.encode(previousPayload, context: "ShareDraftStagingTests"))
-    fixture.defaults.set(encoded, forKey: payloadKey)
+    let previousEntry = PendingSharedDraftEntry(payload: previousPayload)
+    let encoded = try #require(
+      SharedIPCSerialization.encode([previousEntry], context: "ShareDraftStagingTests")
+    )
+    fixture.defaults.set(encoded, forKey: queueKey)
     return (encoded, fileURL)
   }
 
   private func decodeCommittedPayload(from defaults: UserDefaults) throws -> SharedIncomingPayload {
-    let data = try #require(defaults.data(forKey: payloadKey))
-    return try #require(
-      SharedIPCSerialization.decode(
-        SharedIncomingPayload.self,
-        from: data,
-        context: "ShareDraftStagingTests.decodeCommittedPayload"
-      )
-    )
+    let entries = PendingSharedDraftQueue.loadEntries(from: defaults)
+    return try #require(entries.last?.payload)
   }
 
   private func expectReadableFiles(_ urlStrings: [String], expectedContents: [Data]) throws {

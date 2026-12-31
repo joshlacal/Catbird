@@ -154,4 +154,55 @@ struct ShareComposerSupportTests {
     )
     #expect(legacyTarget == nil)
   }
+
+  @Test func overLimitTextRemainsSubmittableWithNegativeCounterWarning() {
+    let overLimitText = String(repeating: "a", count: ShareComposerLimits.maxGraphemes + 150)
+    #expect(ShareComposerHelpers.remainingGraphemes(for: overLimitText) == -150)
+    #expect(
+      ShareComposerHelpers.canSubmitContent(
+        text: overLimitText,
+        urls: [],
+        hasPhotos: false,
+        hasVideo: false
+      )
+    )
+    #expect(
+      !ShareComposerHelpers.canSubmitContent(
+        text: "   \n  ",
+        urls: [],
+        hasPhotos: false,
+        hasVideo: false
+      )
+    )
+  }
+
+  @Test func pendingShareAccountSwitchTargetSupportsQueuedEntriesAcrossAccounts() throws {
+    let suiteName = "test.share.queue-account-switch.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    defaults.set([accountA, accountB], forKey: IncomingSharedDraftHandler.knownAccountDIDsKey)
+
+    let entryA = PendingSharedDraftEntry(
+      payload: SharedIncomingPayload(accountDID: accountA, text: "Saved for A")
+    )
+    let entryB = PendingSharedDraftEntry(
+      payload: SharedIncomingPayload(accountDID: accountB, text: "Saved for B")
+    )
+    #expect(PendingSharedDraftQueue.saveEntries([entryA, entryB], to: defaults))
+
+    let switchToB = IncomingSharedDraftHandler.pendingShareAccountSwitchTarget(
+      requestedAccountDID: accountB,
+      activeAccountDID: accountA,
+      defaults: defaults
+    )
+    #expect(switchToB == accountB)
+
+    let stayOnA = IncomingSharedDraftHandler.pendingShareAccountSwitchTarget(
+      requestedAccountDID: accountA,
+      activeAccountDID: accountA,
+      defaults: defaults
+    )
+    #expect(stayOnA == nil)
+  }
 }

@@ -106,11 +106,15 @@ final class ShareComposerViewModel {
   }
 
   var canSubmit: Bool {
-    guard phase == .ready, selectedAccountDID != nil, !isOverCharacterLimit else {
+    guard phase == .ready, selectedAccountDID != nil else {
       return false
     }
-    let hasText = !postText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    return hasText || !sharedURLs.isEmpty || showsPhotos || showsVideo
+    return ShareComposerHelpers.canSubmitContent(
+      text: postText,
+      urls: sharedURLs,
+      hasPhotos: showsPhotos,
+      hasVideo: showsVideo
+    )
   }
 
   func load(from inputItems: [NSExtensionItem]) async {

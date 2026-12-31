@@ -17,26 +17,29 @@ extension IncomingSharedDraftHandler {
     activeAccountDID: String,
     defaults: UserDefaults? = AppGroupConstants.sharedDefaults
   ) -> String? {
-    guard let defaults,
-      let data = defaults.data(forKey: payloadKey),
-      let decoded = decodePayload(data),
-      let ownerDID = decoded.ownerDID
-    else {
+    guard let defaults else {
+      return nil
+    }
+
+    let ownerDIDs = pendingOwnerDIDs(in: defaults)
+    guard let latestOwnerDID = ownerDIDs.last else {
       return nil
     }
 
     let knownAccountDIDs = Set(defaults.stringArray(forKey: knownAccountDIDsKey) ?? [])
-    guard knownAccountDIDs.contains(ownerDID), ownerDID != activeAccountDID else {
-      return nil
-    }
 
     if let requested = ShareComposerHelpers.normalizedAccountDID(requestedAccountDID),
-      requested != ownerDID
+      ownerDIDs.contains(requested)
     {
-      // Staged payload ownership is authoritative; never switch to an account that does not own the payload.
-      return ownerDID
+      guard knownAccountDIDs.contains(requested), requested != activeAccountDID else {
+        return nil
+      }
+      return requested
     }
 
-    return ownerDID
+    guard knownAccountDIDs.contains(latestOwnerDID), latestOwnerDID != activeAccountDID else {
+      return nil
+    }
+    return latestOwnerDID
   }
 }

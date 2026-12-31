@@ -152,6 +152,19 @@ public enum ShareComposerHelpers: Sendable {
     ShareComposerLimits.maxGraphemes - text.count
   }
 
+  /// Returns `true` when the share composer has non-empty text, links, or media to stage.
+  /// Text exceeding `ShareComposerLimits.maxGraphemes` remains submittable so the full
+  /// composer can trim it or split it into a thread.
+  public static func canSubmitContent(
+    text: String,
+    urls: [URL],
+    hasPhotos: Bool,
+    hasVideo: Bool
+  ) -> Bool {
+    let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    return hasText || !urls.isEmpty || hasPhotos || hasVideo
+  }
+
   /// Returns an inline feedback message explaining omitted attachments or mixed-media conflicts.
   public static func warningBannerMessage(
     droppedExcessImageCount: Int,
