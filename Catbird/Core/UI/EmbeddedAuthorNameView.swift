@@ -49,19 +49,19 @@ struct EmbeddedAuthorNameView: View {
         return name
       }
     }()
-    HStack(spacing: 4) {
+    HStack(spacing: Space.xs) {
       Text(name)
         .lineLimit(1)
         .truncationMode(.tail)
       if let kind {
         VerificationBadgeView(kind: kind)
-          .font(.caption)
+          .appFont(AppTextRole.caption)
           .fixedSize()
           .layoutPriority(1)
       }
       if isAutomated {
         AutomationBadgeView()
-          .font(.caption)
+          .appFont(AppTextRole.caption)
           .fixedSize()
           .layoutPriority(1)
       }

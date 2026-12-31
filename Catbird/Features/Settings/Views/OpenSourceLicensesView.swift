@@ -31,7 +31,7 @@ private struct LicenseRow: View {
   let package: OpenSourceLicense
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 4) {
+    VStack(alignment: .leading, spacing: Space.xs) {
       HStack {
         Text(package.name)
           .appHeadline()
@@ -55,7 +55,7 @@ private struct LicenseRow: View {
         }
       }
     }
-    .padding(.vertical, 2)
+    .padding(.vertical, Space.hairline)
     .accessibilityElement(children: .combine)
   }
 }

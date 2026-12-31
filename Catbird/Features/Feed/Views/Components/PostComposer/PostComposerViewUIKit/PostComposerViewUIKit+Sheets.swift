@@ -142,10 +142,16 @@ extension PostComposerViewUIKit {
     
     let otherSheetsContent = audioSheetContent
       .sheet(isPresented: $showingLanguagePicker) {
-        LanguagePickerSheet(selectedLanguages: Binding(
-          get: { vm.selectedLanguages },
-          set: { vm.selectedLanguages = $0 }
-        ))
+        LanguagePickerSheet(
+          selectedLanguages: Binding(
+            get: { vm.selectedLanguages },
+            set: { vm.selectedLanguages = $0 }
+          ),
+          accountDID: vm.appState.userDID,
+          onSaveDefaultLanguage: { _ in
+            vm.saveDefaultLanguagePreference()
+          }
+        )
       }
       .sheet(isPresented: $showingGifPicker) {
         GifPickerView { gif in
@@ -263,6 +269,7 @@ extension PostComposerViewUIKit {
             image: videoItem.image ?? Image(systemName: "video.fill"),
             imageId: videoItem.id,
             imageData: videoItem.rawData,
+            maxLength: vm.maxAltTextLength,
             onSave: vm.updateAltText
           )
         } else if let index = vm.mediaItems.firstIndex(where: { $0.id == vm.currentEditingMediaId }) {
@@ -271,6 +278,7 @@ extension PostComposerViewUIKit {
             image: vm.mediaItems[index].image ?? Image(systemName: "photo"),
             imageId: vm.mediaItems[index].id,
             imageData: vm.mediaItems[index].rawData,
+            maxLength: vm.maxAltTextLength,
             onSave: vm.updateAltText
           )
         }

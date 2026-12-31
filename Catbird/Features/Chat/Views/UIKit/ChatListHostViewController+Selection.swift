@@ -52,6 +52,7 @@
     func selectConversation(_ convoId: String, animated: Bool = true) {
       self.pendingDraftHandoff = nil
       self.sceneContext.navigationManager.clearPath(for: AppNavigationManager.chatTabIndex)
+      self.session.clearManualUnread(conversationID: convoId, appState: self.appState)
       self.session.selectedConvoId = convoId
 
       let isMLS = self.session.isMLSConversation(convoId)

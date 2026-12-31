@@ -27,6 +27,8 @@
 		21A0C1AA300D000300000009 /* CatbirdShared in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D00030000000A /* CatbirdShared */; };
 		21A0C1AA300D00030000000B /* CatbirdShared in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D00030000000C /* CatbirdShared */; };
 		21A0C1AA300D00030000000D /* CatbirdShared in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D00030000000E /* CatbirdShared */; };
+		21A0C1AA300D00030000000F /* CatbirdSharedUI in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000300000010 /* CatbirdSharedUI */; };
+		21A0C1AA300D000300000011 /* CatbirdSharedUI in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000300000012 /* CatbirdSharedUI */; };
 		21A0C1AA300D000400000001 /* CatbirdDependencies in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000400000002 /* CatbirdDependencies */; };
 		219E58032EBC27F500C8D6F2 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 219E58022EBC27F500C8D6F2 /* Security.framework */; };
 		219E58052EBC27FF00C8D6F2 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 219E58042EBC27FF00C8D6F2 /* Foundation.framework */; };
@@ -344,6 +346,7 @@
 				21196F5A2DC25F5B00662CC3 /* SwiftUI.framework in Frameworks */,
 				21196F592DC25F5B00662CC3 /* WidgetKit.framework in Frameworks */,
 				21A0C1AA300D000300000009 /* CatbirdShared in Frameworks */,
+				21A0C1AA300D000300000011 /* CatbirdSharedUI in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -408,6 +411,7 @@
 				21DDE5EF2DF4EDAF009E9825 /* WidgetKit.framework in Frameworks */,
 				21A0C1AA300D000300000005 /* CatbirdShared in Frameworks */,
 				21A0C1AA300D000300000007 /* CatbirdSharedIntents in Frameworks */,
+				21A0C1AA300D00030000000F /* CatbirdSharedUI in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -470,6 +474,7 @@
 			name = CatbirdNotificationWidgetExtension;
 			packageProductDependencies = (
 				21A0C1AA300D00030000000A /* CatbirdShared */,
+				21A0C1AA300D000300000012 /* CatbirdSharedUI */,
 			);
 			productName = CatbirdNotificationWidgetExtension;
 			productReference = 21EBFE0A2EB53D9300E707B6 /* CatbirdNotificationWidgetExtension.appex */;
@@ -629,6 +634,7 @@
 			packageProductDependencies = (
 				21A0C1AA300D000300000006 /* CatbirdShared */,
 				21A0C1AA300D000300000008 /* CatbirdSharedIntents */,
+				21A0C1AA300D000300000010 /* CatbirdSharedUI */,
 			);
 			productName = CatbirdFeedWidgetExtension;
 			productReference = 21EBFE0B2EB53D9300E707B6 /* CatbirdFeedWidgetExtension.appex */;
@@ -1460,6 +1466,7 @@
 					DrawnImage.swift,
 					JoinedConversationFixture.swift,
 					TestRequirements.swift,
+					LaneBDockedThreadPillTests.swift,
 					MacOSAppLockRelockTests.swift,
 					MacOSFeedTests.swift,
 					MacOSMLSMembershipSheetsTests.swift,
@@ -1493,6 +1500,7 @@
 					DrawnImage.swift,
 					JoinedConversationFixture.swift,
 					TestRequirements.swift,
+					LaneBDockedThreadPillTests.swift,
 					MacOSAppLockRelockTests.swift,
 					MacOSFeedTests.swift,
 					MacOSMLSMembershipSheetsTests.swift,
@@ -1882,6 +1890,14 @@
 		21A0C1AA300D00030000000E /* CatbirdShared */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = CatbirdShared;
+		};
+		21A0C1AA300D000300000010 /* CatbirdSharedUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CatbirdSharedUI;
+		};
+		21A0C1AA300D000300000012 /* CatbirdSharedUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CatbirdSharedUI;
 		};
 		21A0C1AA300D000400000002 /* CatbirdDependencies */ = {
 			isa = XCSwiftPackageProductDependency;
