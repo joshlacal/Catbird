@@ -104,6 +104,7 @@
         },
         onChange: { [weak self] _ in
           self?.refreshAllUIState()
+          self?.consumePendingMessageJumpIfNeeded()
         }
       )
 

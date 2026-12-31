@@ -135,21 +135,11 @@
       else {
         return
       }
-      if !dataSource.messages.contains(where: { $0.id == messageID }), dataSource.hasMoreMessages {
-        for _ in 0..<6 {
-          let loaded = await dataSource.loadOlderMessagesPageForSearch()
-          guard
-            !sceneContext.isInvalidated,
-            sceneContext.sceneID == expectedSceneID,
-            appState.userDID == expectedAccountDID,
-            convoId == expectedConvoID
-          else {
-            return
-          }
-          if dataSource.messages.contains(where: { $0.id == messageID }) || !loaded {
-            break
-          }
-        }
+      _ = await dataSource.ensureMessageLoadedForJump(id: messageID, maxPages: 6) {
+        !sceneContext.isInvalidated
+          && sceneContext.sceneID == expectedSceneID
+          && appState.userDID == expectedAccountDID
+          && convoId == expectedConvoID
       }
       guard
         !sceneContext.isInvalidated,
@@ -175,21 +165,19 @@
     }
 
     func consumePendingMessageJumpIfNeeded() {
-      guard !sceneContext.isInvalidated else { return }
-      let scope = ChatMessageJumpScope(
-        sceneID: sceneContext.sceneID,
-        accountDID: appState.userDID,
-        transport: .bluesky,
-        conversationID: convoId
-      )
-      guard let target = ChatMessageJumpTargetStore.shared.consumePendingJump(for: scope) else {
+      guard
+        let target = controller.consumePendingMessageJumpIfNeeded(
+          sceneContext: sceneContext,
+          currentUserDID: appState.userDID
+        )
+      else {
         return
       }
       Task { @MainActor in
         await jumpToMessage(
           id: target.messageID,
           highlightQuery: target.highlightQuery,
-          scope: scope
+          scope: target.scope
         )
       }
     }

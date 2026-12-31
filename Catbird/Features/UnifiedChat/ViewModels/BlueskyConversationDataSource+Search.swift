@@ -46,4 +46,30 @@ extension BlueskyConversationDataSource {
     await loadMoreMessages()
     return messages.contains { !previousIDs.contains($0.id) }
   }
+
+  /// Ensures `targetMessageID` is present in loaded messages by paging older history
+  /// up to `maxPages` times, re-checking `shouldContinue()` after each async wait.
+  @discardableResult
+  func ensureMessageLoadedForJump(
+    id targetMessageID: String,
+    maxPages: Int = 6,
+    shouldContinue: () -> Bool = { true }
+  ) async -> Bool {
+    guard shouldContinue() else { return false }
+    if message(for: targetMessageID) != nil {
+      return true
+    }
+    guard hasMoreMessages else { return false }
+    for _ in 0..<maxPages {
+      let loaded = await loadOlderMessagesPageForSearch()
+      guard shouldContinue() else { return false }
+      if message(for: targetMessageID) != nil {
+        return true
+      }
+      if !loaded {
+        break
+      }
+    }
+    return shouldContinue() && message(for: targetMessageID) != nil
+  }
 }

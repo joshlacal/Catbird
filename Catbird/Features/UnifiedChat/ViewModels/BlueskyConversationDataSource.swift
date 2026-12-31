@@ -13,7 +13,7 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
 
   private let chatManager: ChatManager
   private let convoID: String
-  private let currentUserDID: String
+  let currentUserDID: String
   private weak var appState: AppState?
   private let pendingSendStore: ChatPendingSendStore?
 

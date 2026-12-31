@@ -4,6 +4,11 @@ import Foundation
 extension MLSConversationDataSource {
   private static let maxBackfillPagesForJump = 40
 
+  /// True once the first transcript page has finished loading and `hasMoreMessages` is known.
+  var hasCompletedInitialLoad: Bool {
+    hasReceivedInitialMessages
+  }
+
   /// Searches decrypted MLS message history for this conversation via the local FTS5 index.
   func searchMessages(
     query: String,

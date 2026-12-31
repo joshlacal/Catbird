@@ -364,6 +364,7 @@
         guard !Task.isCancelled else { return }
         self.setupTranscriptUIIfNeeded()
         self.refreshAllUIState()
+        self.consumePendingMessageJumpIfNeeded()
       }
     }
 

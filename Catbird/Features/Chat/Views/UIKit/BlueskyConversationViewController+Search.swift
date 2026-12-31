@@ -45,17 +45,53 @@
     }
 
     func consumePendingMessageJumpIfNeeded() {
-      guard !self.sceneContext.isInvalidated else { return }
-      let scope = ChatMessageJumpScope(
-        sceneID: self.sceneContext.sceneID,
-        accountDID: self.appState.userDID,
-        transport: .bluesky,
-        conversationID: self.convoId
-      )
-      guard let jump = ChatMessageJumpTargetStore.shared.consumePendingJump(for: scope) else {
+      guard self.collectionViewController != nil else { return }
+      guard
+        let jump = self.controller.consumePendingMessageJumpIfNeeded(
+          sceneContext: self.sceneContext,
+          currentUserDID: self.appState.userDID
+        )
+      else {
         return
       }
-      self.collectionViewController?.scrollToMessageWithSearchHighlight(id: jump.messageID)
+      self.jumpToMessage(id: jump.messageID, scope: jump.scope)
+    }
+
+    func jumpToMessage(
+      id messageID: String,
+      scope: ChatMessageJumpScope? = nil
+    ) {
+      let expectedSceneID = scope?.sceneID ?? self.sceneContext.sceneID
+      let expectedAccountDID = scope?.accountDID ?? self.appState.userDID
+      let expectedConvoID = scope?.conversationID ?? self.convoId
+      Task { @MainActor [weak self] in
+        guard
+          let self,
+          !self.sceneContext.isInvalidated,
+          self.sceneContext.sceneID == expectedSceneID,
+          self.appState.userDID == expectedAccountDID,
+          self.convoId == expectedConvoID,
+          let dataSource = self.controller.dataSource
+        else {
+          return
+        }
+        let isStillValid = { [weak self] () -> Bool in
+          guard let self else { return false }
+          return !self.sceneContext.isInvalidated
+            && self.sceneContext.sceneID == expectedSceneID
+            && self.appState.userDID == expectedAccountDID
+            && self.convoId == expectedConvoID
+        }
+        _ = await dataSource.ensureMessageLoadedForJump(
+          id: messageID,
+          maxPages: 6,
+          shouldContinue: isStillValid
+        )
+        guard isStillValid() else {
+          return
+        }
+        self.collectionViewController?.scrollToMessageWithSearchHighlight(id: messageID)
+      }
     }
 
     private func runBlueskyLoadedSearch(query: String, preservingMessageID: String? = nil) {

@@ -285,6 +285,7 @@
         await self.controller.loadInitialMessages(appState: self.appState)
         guard !Task.isCancelled else { return }
         self.refreshAllUIState()
+        self.consumePendingMessageJumpIfNeeded()
       }
     }
 

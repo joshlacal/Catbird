@@ -49,17 +49,16 @@
     }
 
     func consumePendingMessageJumpIfNeeded() {
-      guard !self.sceneContext.isInvalidated else { return }
-      let scope = ChatMessageJumpScope(
-        sceneID: self.sceneContext.sceneID,
-        accountDID: self.appState.userDID,
-        transport: .mls,
-        conversationID: self.conversationId
-      )
-      guard let jump = ChatMessageJumpTargetStore.shared.consumePendingJump(for: scope) else {
+      guard self.collectionViewController != nil else { return }
+      guard
+        let jump = self.controller.consumePendingMessageJumpIfNeeded(
+          sceneContext: self.sceneContext,
+          currentUserDID: self.appState.userDID
+        )
+      else {
         return
       }
-      self.jumpToMessage(id: jump.messageID, seq: jump.seq, scope: scope)
+      self.jumpToMessage(id: jump.messageID, seq: jump.seq, scope: jump.scope)
     }
 
     func jumpToMessage(

@@ -196,6 +196,7 @@
             source.messages.count,
             source.isLoading,
             source.transcriptLoadState,
+            source.hasCompletedInitialLoad,
             source.actionStatus,
             source.isPendingRequest,
             source.hasResolvedConsent,
@@ -210,6 +211,7 @@
         },
         onChange: { [weak self] _ in
           self?.refreshAllUIState()
+          self?.consumePendingMessageJumpIfNeeded()
         }
       )
     }

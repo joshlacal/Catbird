@@ -128,14 +128,12 @@
     }
 
     func consumePendingMessageJumpIfNeeded() {
-      guard !sceneContext.isInvalidated else { return }
-      let scope = ChatMessageJumpScope(
-        sceneID: sceneContext.sceneID,
-        accountDID: appState.userDID,
-        transport: .mls,
-        conversationID: conversationId
-      )
-      guard let target = ChatMessageJumpTargetStore.shared.consumePendingJump(for: scope) else {
+      guard
+        let target = controller.consumePendingMessageJumpIfNeeded(
+          sceneContext: sceneContext,
+          currentUserDID: appState.userDID
+        )
+      else {
         return
       }
       Task { @MainActor in
@@ -143,9 +141,26 @@
           id: target.messageID,
           seq: target.seq,
           highlightQuery: target.highlightQuery,
-          scope: scope
+          scope: target.scope
         )
       }
+    }
+  }
+
+  struct MacOSMLSJumpObserverModifier: ViewModifier {
+    let controller: MLSConversationDetailController
+    let onTrigger: () -> Void
+
+    func body(content: Content) -> some View {
+      content
+        .onChange(of: ChatMessageJumpTargetStore.shared.revision) { _, _ in
+          onTrigger()
+        }
+        .onChange(of: controller.dataSource?.hasCompletedInitialLoad) { _, isLoaded in
+          if isLoaded == true {
+            onTrigger()
+          }
+        }
     }
   }
 #endif

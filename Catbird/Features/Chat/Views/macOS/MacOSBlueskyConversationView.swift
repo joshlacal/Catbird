@@ -173,6 +173,11 @@
       .onChange(of: ChatMessageJumpTargetStore.shared.revision) { _, _ in
         consumePendingMessageJumpIfNeeded()
       }
+      .onChange(of: controller.dataSource?.messageLoadState) { _, state in
+        if state == .loaded {
+          consumePendingMessageJumpIfNeeded()
+        }
+      }
       .onChange(of: PendingChatShareStore.shared.revision) { _, _ in
         controller.consumePendingShareIfNeeded(
           sceneContext: sceneContext,

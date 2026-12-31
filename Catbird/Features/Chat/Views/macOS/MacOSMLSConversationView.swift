@@ -221,9 +221,7 @@
           consumePendingInspectorRequest()
           consumePendingMessageJumpIfNeeded()
         }
-        .onChange(of: ChatMessageJumpTargetStore.shared.revision) { _, _ in
-          consumePendingMessageJumpIfNeeded()
-        }
+        .modifier(MacOSMLSJumpObserverModifier(controller: controller) { consumePendingMessageJumpIfNeeded() })
         .onChange(of: PendingChatShareStore.shared.revision) { _, _ in
           controller.consumePendingShareIfNeeded(
             sceneContext: sceneContext,
