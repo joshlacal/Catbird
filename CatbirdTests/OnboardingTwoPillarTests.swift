@@ -6,7 +6,7 @@ import Testing
 
 @testable import Catbird
 
-@Suite("Two-Pillar Onboarding: Handle Probing, vDSP Lens, Zero-Tax Skip & Atomic Commit")
+@Suite("Two-Pillar Onboarding: Handle Probing, vDSP Lens, Zero-Tax Skip & Previous Setup")
 struct OnboardingTwoPillarTests {
 
   // MARK: - 1. Handle Domain Probing & Ghost Suffix Classification
@@ -128,7 +128,7 @@ struct OnboardingTwoPillarTests {
     #expect(abs(scores[2] - (-1.0)) < 1e-4)
   }
 
-  @Test("Warm-start catalog path populates Orbit clusters, caps Taste Duels at 3, and re-ranks in <2ms")
+  @Test("Warm start offers previews without inferring choices or automatically requesting calibration")
   @MainActor
   func warmStartOrbitAndFastLocalRerank() async throws {
     let service = StubWarmIntelService()
@@ -136,12 +136,18 @@ struct OnboardingTwoPillarTests {
 
     await vm.prefetchWarmStartIfEligible(userDID: "did:plc:synthviewer1", followsCount: 42)
     #expect(vm.cohortBranch == .warmStart(existingFollowsCount: 42))
-    #expect(vm.detectedOrbitClusters.count == 2)
-    // No network neighborhood bundle on main: orbit clusters come from the catalog, no heavy reposters are inferred.
+    #expect(vm.detectedOrbitClusters.isEmpty)
+    #expect(vm.currentSelectionsPayload.isEmpty)
+    #expect(vm.selectionWeights.isEmpty)
+    #expect(vm.previewPosts.isEmpty)
+    #expect(vm.displayedCommunities.map(\.communityId) == [101, 202])
     #expect(vm.heavyReposterDIDs.isEmpty)
     #expect(SceneOnboardingViewModel.maxTasteDuels == 3)
 
-    // Verify Cold-Start Taste Duels cap at maxTasteDuels == 3 even if server returns 5
+    // Calibration requires an explicit choice, even when follow seeds are available.
+    await vm.loadCalibrationSwipes()
+    #expect(vm.calibrationCards.isEmpty)
+    vm.toggleCommunity(try #require(vm.displayedCommunities.first))
     await vm.loadCalibrationSwipes()
     #expect(vm.calibrationCards.count == 3)
 
@@ -164,9 +170,9 @@ struct OnboardingTwoPillarTests {
     vm.seedPreviewPostsForLocalRerank(samplePosts, estimatedDaily: 60)
     // 10 distinct visual makers + 2 capped posts from noisy reposter (perAuthorCap = 2 for Balanced)
     #expect(vm.previewPosts.count == 12)
-    // Quiet cluster 202 ("Cable News & Dunks") -> removed from preview in <2ms!
+    // An unknown cluster cannot mutate the preview or impose a hide.
     vm.setOrbitDisposition(.quiet, for: "202")
-    #expect(vm.previewPosts.allSatisfy { $0.communityId == 101 })
+    #expect(vm.previewPosts.contains { $0.communityId == 202 })
     #expect(vm.lastVDSPRerankDurationMs < 10.0)
   }
 
@@ -204,119 +210,71 @@ struct OnboardingTwoPillarTests {
     #expect(routedDID == userDID)
   }
 
-  // MARK: - 4. Atomic Detached Batch Commit (<= 25/batch) + Persistence Across Relaunch
+  // MARK: - 4. Compatibility with earlier setup records
 
-  @Test("Detached commit batches follows in <= 25 chunks and persists originalsOnly + SmartFilters across relaunch")
+  @Test("A previous follow batch preserves muted reposts and the original retry record across relaunch")
   @MainActor
-  func atomicBatchCommitAndRelaunchPersistence() async throws {
-    let suiteName = "test.onboarding.commit.\(UUID().uuidString)"
-    let isolatedDefaults = try #require(UserDefaults(suiteName: suiteName))
-    defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+  func previousSetupPreservesMutedReposts() throws {
+    let suiteName = "test.onboarding.upgrade.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    let viewer = "did:plc:legacy"
+    let oldKey = "onboarding.\(viewer).onboarding.pendingCommitRetry"
+    let batch = (0..<63).map { "did:plc:prior\($0)" }
+    let old = try JSONEncoder().encode(["failedFollowDIDs": batch, "failedPinnedFeedURIs": []])
+    defaults.set(old, forKey: oldKey)
+    defaults.set([batch[0], batch[1]], forKey: "MutedRepostAuthorDIDs.\(viewer)")
+    let manager = OnboardingManager(accountDID: viewer, userDefaults: defaults)
+    let notice = try #require(manager.previousSetupNotice)
+    manager.dismissPreviousSetupNotice(notice)
+    #expect(manager.previousSetupNotice == nil)
+    manager.configure(accountDID: viewer)
+    #expect(manager.previousSetupNotice == nil)
 
-    let userDID = "did:plc:synthcommitter"
-    let manager = OnboardingManager(accountDID: userDID, userDefaults: isolatedDefaults)
-
-    let sixtyThreeDIDs = (0..<63).map { String(format: "did:plc:synthfollow%03d", $0) }
-    let originalsOnly: Set<String> = ["did:plc:synthfollow001", "did:plc:synthfollow002"]
-
-    let payload = LensCalibrationCommitPayload(
-      userDID: userDID,
-      didsToFollow: sixtyThreeDIDs,
-      originalsOnlyDIDs: originalsOnly,
-      quietedClusterIDs: ["202"],
-      quietedClusterTitles: ["Cable News & Dunks"],
-      pinnedFeedURIs: [],
-      pace: .value_balanced,
-      temperature: .cool
-    )
-
-    actor BatchRecorder {
-      var batches: [[String]] = []
-      func record(_ chunk: [String]) {
-        batches.append(chunk)
-      }
-    }
-    let recorder = BatchRecorder()
-
-    var firstBatchNotifiedDID: String?
-    let firstBatchToken = NotificationCenter.default.addObserver(
-      forName: .onboardingFirstFollowBatchApplied,
-      object: nil,
-      queue: nil
-    ) { note in
-      firstBatchNotifiedDID = note.object as? String
-    }
-    defer { NotificationCenter.default.removeObserver(firstBatchToken) }
-
-    let task = manager.commitLensCalibration(
-      payload: payload,
-      sharedDefaultsOverride: isolatedDefaults,
-      smartFilterDefaultsOverride: isolatedDefaults,
-      customBatchExecutor: { chunk, _ in
-        await recorder.record(chunk)
-      }
-    )
-
-    await task.value
-    let recordedBatches = await recorder.batches
-    #expect(recordedBatches.map(\.count) == [25, 25, 13])
-    #expect(recordedBatches.allSatisfy { $0.count <= 25 })
-    #expect(firstBatchNotifiedDID == userDID)
-    #expect(manager.pendingCommitRetryState(for: userDID) == nil)
-
-    // Simulate app relaunch with fresh FeedFilterSettings & SmartFilterRuleStore reading isolatedDefaults
-    let relaunchedFilterSettings = FeedFilterSettings(accountDID: userDID, defaults: isolatedDefaults)
-    #expect(relaunchedFilterSettings.isRepostMuted(for: "did:plc:synthfollow001"))
-    #expect(relaunchedFilterSettings.isRepostMuted(for: "did:plc:synthfollow002"))
-
-    let relaunchedRuleStore = SmartFilterRuleStore(defaults: isolatedDefaults)
-    let compiled = relaunchedRuleStore.compiledRules(for: userDID)
-    #expect(compiled.rules.count == 2)  // 1 quiet cluster + 1 cool discourse hostility collapse rule
-    #expect(compiled.homeWideRules.count == 2)
-    #expect(compiled.rules.allSatisfy { $0.targetActorDID == userDID })
+    let relaunched = OnboardingManager(accountDID: viewer, userDefaults: defaults)
+    #expect(relaunched.previousSetupNotice == notice)
+    #expect(defaults.data(forKey: oldKey) == old)
+    let settings = FeedFilterSettings(accountDID: viewer, defaults: defaults)
+    #expect(settings.isRepostMuted(for: batch[0]))
+    #expect(settings.isRepostMuted(for: batch[1]))
+    #expect(!settings.isRepostMuted(for: batch[2]))
   }
 
-  @Test("Primer Optical Focus detent pre-seeds SceneOnboardingViewModel temperature and repost tamer")
+  @Test("An existing follow lookup only seeds suggestions and never changes filters")
   @MainActor
-  func primerFocusDetentPreSeedsViewModel() {
-    let vm = SceneOnboardingViewModel(service: StubWarmIntelService(), mode: .newAccountOnboarding)
+  func warmStartUsesExistingSeeds() async {
+    let model = SceneOnboardingViewModel(service: StubWarmIntelService(), mode: .newAccountOnboarding)
+    let seeds = (1...12).map { "did:plc:test\($0)" }
+    let temperature = model.selectedTemperature
+    let originalsOnly = model.originalsOnlyForHeavyReposters
 
-    vm.applyPrimerFocusDetent(0)
-    #expect(vm.selectedTemperature == .unfiltered)
-    #expect(!vm.originalsOnlyForHeavyReposters)
+    await model.prefetchWarmStartIfEligible(userDID: "did:plc:viewer", followsCount: seeds.count, seeds: seeds)
 
-    vm.applyPrimerFocusDetent(1)
-    #expect(vm.selectedTemperature == .warm)
-    #expect(vm.originalsOnlyForHeavyReposters)
-
-    vm.applyPrimerFocusDetent(2)
-    #expect(vm.selectedTemperature == .cool)
-    #expect(vm.originalsOnlyForHeavyReposters)
+    #expect(model.seedFollowDIDs == seeds)
+    #expect(model.selectedTemperature == temperature)
+    #expect(model.originalsOnlyForHeavyReposters == originalsOnly)
+    #expect(model.currentSelectionsPayload.isEmpty)
   }
 
-  @Test("SmartFilterRuleStore normalizes legacy '*' rules to accountDID and maps warm/cool/unfiltered discourse")
+  @Test("Existing quiet and warm discourse filters still work after upgrading")
+  @MainActor
   func smartFilterLegacyNormalizationAndDiscourseMapping() throws {
     let suiteName = "test.onboarding.smartfilter.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suiteName))
     defer { defaults.removePersistentDomain(forName: suiteName) }
 
     let userDID = "did:plc:synthfilterviewer"
-    let legacyRule = FeedFilterRule(
-      accountDID: userDID,
-      rawText: "Onboarding Quiet: Cable News & Dunks [202]",
-      targetActorDID: FeedFilterRule.legacyEveryoneTarget,
-      actorRoles: [.contentAuthor, .repostActor],
-      postKinds: Set(FeedFilterPostKind.allCases),
-      semanticGroups: [SemanticPredicateGroup(alternatives: [.topic("cable news & dunks")])],
-      action: .hide
-    )
-    let encodedLegacy = try JSONEncoder().encode([legacyRule])
-    defaults.set(encodedLegacy, forKey: "smartFilters.v1.\(userDID)")
-
+    let (legacyRule, warmRule) = Self.savedSetupRules(for: userDID)
+    let encodedLegacy = try JSONEncoder().encode([legacyRule, warmRule])
+    let key = "smartFilters.v1.\(userDID)"
+    defaults.set(encodedLegacy, forKey: key)
+    let manager = OnboardingManager(accountDID: userDID, userDefaults: defaults)
     let store = SmartFilterRuleStore(defaults: defaults)
     let normalized = store.compiledRules(for: userDID)
-    #expect(normalized.homeWideRules.count == 1)
-    #expect(normalized.homeWideRules.first?.targetActorDID == userDID)
+    #expect(normalized.homeWideRules.count == 2)
+    #expect(normalized.homeWideRules.allSatisfy { $0.targetActorDID == userDID })
+    #expect(defaults.data(forKey: key) == encodedLegacy)
+    #expect(manager.previousSetupNotice == nil)
 
     let candidate = FeedFilterCandidate(
       cid: "bafysynthpost",
@@ -333,182 +291,97 @@ struct OnboardingTwoPillarTests {
     )
     #expect(hiddenDecision == .hidden(ruleID: legacyRule.id))
 
-    // Warm discourse maps to an active Home-wide provocation collapse rule
-    SmartFilterRuleStore.applyOnboardingQuietClustersSync(
-      defaults: defaults,
-      accountDID: userDID,
-      quietedClusterIDs: [],
-      quietedClusterTitles: [],
-      maxRageBaitPermille: DiscourseTemperature.warm.rawValue
-    )
-    let warmCompiled = store.compiledRules(for: userDID)
-    #expect(warmCompiled.homeWideRules.count == 1)
-    let warmRule = try #require(warmCompiled.homeWideRules.first)
-    #expect(warmRule.targetActorDID == userDID)
     #expect(
       FeedRuleEngine.evaluate(
         candidate,
-        rules: warmCompiled.homeWideRules,
+        rules: normalized.homeWideRules,
         semanticFeatures: PostSemanticFeatures(behaviors: [.personalInsult])
       ) == .collapsed(ruleID: warmRule.id)
     )
 
-    // Unfiltered removes onboarding discourse rules
-    SmartFilterRuleStore.applyOnboardingQuietClustersSync(
-      defaults: defaults,
-      accountDID: userDID,
-      quietedClusterIDs: [],
-      quietedClusterTitles: [],
-      maxRageBaitPermille: DiscourseTemperature.unfiltered.rawValue
-    )
-    #expect(store.compiledRules(for: userDID).homeWideRules.isEmpty)
+    // A previously unfiltered account must stay unfiltered.
+    manager.configure(accountDID: "did:plc:untouched")
+    #expect(store.compiledRules(for: "did:plc:untouched").homeWideRules.isEmpty)
+    #expect(defaults.data(forKey: key) == encodedLegacy)
   }
 
-  @Test("Chunk 0 failure suppresses first-batch notification and captures failed DIDs for retry")
+  @Test("Account switches and late dismissals never expose or erase another viewer’s prior setup")
   @MainActor
-  func chunkZeroFailureTracksPendingRetryAndSuppressesNotification() async throws {
-    let suiteName = "test.onboarding.chunk0fail.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suiteName))
-    defer { defaults.removePersistentDomain(forName: suiteName) }
-
-    let userDID = "did:plc:synthfailchunk0"
-    let manager = OnboardingManager(accountDID: userDID, userDefaults: defaults)
-    let followDIDs = (0..<30).map { String(format: "did:plc:synthf%03d", $0) }
-    let payload = LensCalibrationCommitPayload(
-      userDID: userDID,
-      didsToFollow: followDIDs,
-      originalsOnlyDIDs: [],
-      quietedClusterIDs: []
-    )
-
-    var notified = false
-    let token = NotificationCenter.default.addObserver(
-      forName: .onboardingFirstFollowBatchApplied,
-      object: nil,
-      queue: nil
-    ) { _ in
-      notified = true
-    }
-    defer { NotificationCenter.default.removeObserver(token) }
-
-    let task = manager.commitLensCalibration(
-      payload: payload,
-      sharedDefaultsOverride: defaults,
-      smartFilterDefaultsOverride: defaults,
-      customBatchExecutor: { chunk, _ in
-        if chunk.contains("did:plc:synthf000") {
-          throw URLError(.notConnectedToInternet)
-        }
-      }
-    )
-
-    await task.value
-    #expect(!notified)
-    let pending = try #require(manager.pendingCommitRetryState(for: userDID))
-    #expect(pending.failedFollowDIDs.count == 25)
-    #expect(pending.failedFollowDIDs.first == "did:plc:synthf000")
-    #expect(pending.failedPinnedFeedURIs.isEmpty)
-
-    // Retry succeeds and clears pending state
-    let retryTask = try #require(
-      manager.retryPendingCommit(
-        for: userDID,
-        customBatchExecutor: { _, _ in }
-      )
-    )
-    await retryTask.value
-    #expect(manager.pendingCommitRetryState(for: userDID) == nil)
-    #expect(manager.pendingCommitRetry == nil)
+  func previousSetupIsViewerScoped() throws {
+    let suite = "test.onboarding.switch.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let first = "did:plc:first"
+    let second = "did:plc:second"
+    let key = "onboarding.\(first).onboarding.pendingCommitRetry"
+    let otherKey = "onboarding.\(second).onboarding.pendingCommitRetry"
+    let follows = Data(#"{"failedFollowDIDs":["did:plc:prior"],"failedPinnedFeedURIs":[]}"#.utf8)
+    let pins = Data(
+      #"{"failedFollowDIDs":[],"failedPinnedFeedURIs":["at://did:plc:maker/app.bsky.feed.generator/one"]}"#.utf8)
+    defaults.set(follows, forKey: key)
+    defaults.set(pins, forKey: otherKey)
+    defaults.set(follows, forKey: "onboarding.pendingCommitRetry")
+    let manager = OnboardingManager(userDefaults: defaults)
+    #expect(manager.previousSetupNotice == nil)
+    manager.configure(accountDID: first)
+    let previous = try #require(manager.previousSetupNotice)
+    manager.configure(accountDID: second)
+    manager.dismissPreviousSetupNotice(previous)
+    #expect(manager.previousSetupNotice?.accountDID == second)
+    manager.dismissPreviousSetupNotice(try #require(manager.previousSetupNotice))
+    manager.configure(accountDID: first)
+    #expect(manager.previousSetupNotice == previous)
+    manager.configure(accountDID: second)
+    #expect(manager.previousSetupNotice == nil)
+    #expect(defaults.data(forKey: key) == follows)
+    #expect(defaults.data(forKey: otherKey) == pins)
   }
 
-  @Test("Pinned feed failure is captured in pending retry state and cleared on successful retry")
+  @Test(
+    "Empty, partial or unreadable old records survive without offering an action",
+    arguments: [
+      #"{"failedFollowDIDs":[],"failedPinnedFeedURIs":[]}"#, #"{"failedFollowDIDs":["did:plc:prior"]}"#,
+      "not JSON"
+    ])
   @MainActor
-  func pinnedFeedFailureCapturedAndRetried() async throws {
-    let suiteName = "test.onboarding.pinfail.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suiteName))
-    defer { defaults.removePersistentDomain(forName: suiteName) }
-
-    let userDID = "did:plc:synthpinfail"
-    let failingURI = "at://did:plc:synthfeed/app.bsky.feed.generator/fail"
-    let okURI = "at://did:plc:synthfeed/app.bsky.feed.generator/ok"
-    let manager = OnboardingManager(accountDID: userDID, userDefaults: defaults)
-    let payload = LensCalibrationCommitPayload(
-      userDID: userDID,
-      didsToFollow: [],
-      originalsOnlyDIDs: [],
-      quietedClusterIDs: [],
-      pinnedFeedURIs: [okURI, failingURI]
-    )
-
-    let task = manager.commitLensCalibration(
-      payload: payload,
-      sharedDefaultsOverride: defaults,
-      smartFilterDefaultsOverride: defaults,
-      customFeedPinExecutor: { uri in
-        if uri == failingURI {
-          throw URLError(.timedOut)
-        }
-      }
-    )
-    await task.value
-
-    let pending = try #require(manager.pendingCommitRetryState(for: userDID))
-    #expect(pending.failedFollowDIDs.isEmpty)
-    #expect(pending.failedPinnedFeedURIs == [failingURI])
-
-    let retryTask = try #require(
-      manager.retryPendingCommit(
-        for: userDID,
-        customFeedPinExecutor: { _ in }
-      )
-    )
-    await retryTask.value
-    #expect(manager.pendingCommitRetryState(for: userDID) == nil)
+  func unreadablePreviousSetup(payload: String) throws {
+    let suite = "test.onboarding.corrupt.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let key = "onboarding.did:plc:viewer.onboarding.pendingCommitRetry"
+    let bytes = Data(payload.utf8)
+    defaults.set(bytes, forKey: key)
+    let manager = OnboardingManager(accountDID: "did:plc:viewer", userDefaults: defaults)
+    #expect(manager.previousSetupNotice == nil)
+    #expect(defaults.data(forKey: key) == bytes)
   }
 
-  @Test("Detached commit tasks cancel on re-commit and on account switch via configure(accountDID:)")
+  @Test("Opening a fresh setup keeps the existing Welcome draft and starts with no choices")
   @MainActor
-  func detachedCommitTasksCancelOnRecommitAndAccountSwitch() async throws {
-    let suiteName = "test.onboarding.cancel.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suiteName))
-    defer { defaults.removePersistentDomain(forName: suiteName) }
-
-    let accountA = "did:plc:synthaccounta"
-    let accountB = "did:plc:synthaccountb"
-    let manager = OnboardingManager(accountDID: accountA, userDefaults: defaults)
-    let payloadA = LensCalibrationCommitPayload(
-      userDID: accountA,
-      didsToFollow: ["did:plc:synthfollowa"],
-      originalsOnlyDIDs: [],
-      quietedClusterIDs: []
-    )
-
-    let firstTask = manager.commitLensCalibration(
-      payload: payloadA,
-      sharedDefaultsOverride: defaults,
-      smartFilterDefaultsOverride: defaults,
-      customBatchExecutor: { _, _ in
-        try await Task.sleep(for: .seconds(5))
-      }
-    )
-
-    // Re-commit for same account cancels firstTask
-    let secondTask = manager.commitLensCalibration(
-      payload: payloadA,
-      sharedDefaultsOverride: defaults,
-      smartFilterDefaultsOverride: defaults,
-      customBatchExecutor: { _, _ in
-        try await Task.sleep(for: .seconds(5))
-      }
-    )
-    #expect(firstTask.isCancelled)
-
-    // Switching account cancels secondTask
-    manager.configure(accountDID: accountB)
-    #expect(secondTask.isCancelled)
-
-    await firstTask.value
-    await secondTask.value
+  func priorAttemptOpensEmptyExplorer() async throws {
+    let suite = "test.onboarding.explorer.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let viewer = "did:plc:viewer"
+    let key = "onboarding.\(viewer).onboarding.pendingCommitRetry"
+    let bytes = Data(#"{"failedFollowDIDs":["did:plc:prior"],"failedPinnedFeedURIs":["malformed"]}"#.utf8)
+    defaults.set(bytes, forKey: key)
+    let manager = OnboardingManager(accountDID: viewer, userDefaults: defaults)
+    let service = OnboardingIntelligenceTests.MockIntelligenceService()
+    let original = SceneOnboardingViewModel(service: service)
+    await original.loadInitialCatalog()
+    original.toggleCommunity(try #require(original.featuredCommunities.first))
+    let draft = original.exportExplorerSnapshot()
+    manager.saveExplorerSnapshot(draft, for: viewer)
+    let model = SceneOnboardingViewModel(service: service, mode: .tuneExistingFeed)
+    await model.startEntry(.explorer)
+    #expect(model.currentBeat == .explorer)
+    #expect(!model.canAdvanceFromExplorer)
+    #expect(model.pinnedDIDs.isEmpty && model.selectedFeedURIs.isEmpty)
+    #expect(service.lastSolveInput == nil)
+    #expect(service.writes == 0)
+    #expect(manager.savedExplorerSnapshot(for: viewer) == draft)
+    #expect(defaults.data(forKey: key) == bytes)
   }
 
   // MARK: - 5. Post-3rd-Message Labyrinth Backup JIT Trigger
@@ -537,15 +410,30 @@ struct OnboardingTwoPillarTests {
 }
 
 extension OnboardingTwoPillarTests {
-  @Test("Detached commit batch-pins unique valid feeds in order with one persist and invalidation")
-  @MainActor
-  func commitLensCalibrationBatchPinsValidUniqueFeedsInOrder() async throws {
-    let suiteName = "test.onboarding.pinbatch.\(UUID().uuidString)"
-    let isolatedDefaults = try #require(UserDefaults(suiteName: suiteName))
-    defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+  private static func savedSetupRules(for userDID: String) -> (FeedFilterRule, FeedFilterRule) {
+    let legacyRule = FeedFilterRule(
+      accountDID: userDID,
+      rawText: "Onboarding Quiet: Cable News & Dunks [202]",
+      targetActorDID: FeedFilterRule.legacyEveryoneTarget,
+      actorRoles: [.contentAuthor, .repostActor],
+      postKinds: Set(FeedFilterPostKind.allCases),
+      semanticGroups: [SemanticPredicateGroup(alternatives: [.topic("cable news & dunks")])],
+      action: .hide
+    )
+    let warmRule = FeedFilterRule(
+      accountDID: userDID, rawText: "Onboarding Discourse: Warm — Skip Provocation",
+      targetActorDID: userDID, actorRoles: [.contentAuthor, .repostActor],
+      postKinds: Set(FeedFilterPostKind.allCases),
+      semanticGroups: [SemanticPredicateGroup(alternatives: [.behavior(.hostility), .behavior(.personalInsult)])],
+      action: .collapse
+    )
+    return (legacyRule, warmRule)
+  }
 
+  @Test("Explicit feed pins keep unique valid feeds in order with one persist and invalidation")
+  @MainActor
+  func batchPinsValidUniqueFeedsInOrder() async throws {
     let userDID = "did:plc:synthpinbatch"
-    let manager = OnboardingManager(accountDID: userDID, userDefaults: isolatedDefaults)
     let preferences = Preferences(accountDID: userDID)
     preferences.pinnedFeeds = ["following"]
 
@@ -566,36 +454,22 @@ extension OnboardingTwoPillarTests {
     let feedAlpha = "at://did:plc:synthfeed/app.bsky.feed.generator/alpha"
     let feedBeta = "at://did:plc:synthfeed/app.bsky.feed.generator/beta"
     let feedGamma = "at://did:plc:synthfeed/app.bsky.feed.generator/gamma"
-    let payload = LensCalibrationCommitPayload(
-      userDID: userDID, didsToFollow: [], originalsOnlyDIDs: [],
-      quietedClusterIDs: [],
-      pinnedFeedURIs: [feedAlpha, "not-a-valid-uri", feedBeta, feedAlpha, feedGamma]
-    )
-
-    let task = manager.commitLensCalibration(
-      payload: payload, feedLibraryActions: actions,
-      sharedDefaultsOverride: isolatedDefaults, smartFilterDefaultsOverride: isolatedDefaults
-    )
-    await task.value
+    let requested = [feedAlpha, "not-a-valid-uri", feedBeta, feedAlpha, feedGamma]
+    let parsed = requested.compactMap { try? ATProtocolURI(uriString: $0) }
+    let count = try await actions.add(parsed, to: .pinned)
+    #expect(count == 3)
 
     #expect(readCount == 1)
     #expect(persistCount == 1)
     #expect(invalidateCount == 1)
     #expect(preferences.pinnedFeeds == ["following", feedAlpha, feedBeta, feedGamma])
     #expect(actions.pinnedFeeds == ["following", feedAlpha, feedBeta, feedGamma])
-    #expect(manager.pendingCommitRetryState(for: userDID) == nil)
-    #expect(manager.pendingCommitRetry == nil)
   }
 
-  @Test("Detached commit skips feed library persist and invalidation for empty or malformed URIs")
+  @Test("Empty and malformed inputs never persist or invalidate pinned feeds")
   @MainActor
-  func commitLensCalibrationSkipsPinningForEmptyOrMalformedURIs() async throws {
-    let suiteName = "test.onboarding.pinskip.\(UUID().uuidString)"
-    let isolatedDefaults = try #require(UserDefaults(suiteName: suiteName))
-    defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
-
+  func skipsPinningForEmptyOrMalformedURIs() async throws {
     let userDID = "did:plc:synthpinskip"
-    let manager = OnboardingManager(accountDID: userDID, userDefaults: isolatedDefaults)
     let preferences = Preferences(accountDID: userDID)
     preferences.pinnedFeeds = ["following"]
 
@@ -614,17 +488,9 @@ extension OnboardingTwoPillarTests {
     )
 
     for pinnedFeedURIs in [[], ["", "not-a-valid-uri", "https://example.com/feed"]] {
-      let payload = LensCalibrationCommitPayload(
-        userDID: userDID, didsToFollow: [], originalsOnlyDIDs: [],
-        quietedClusterIDs: [], pinnedFeedURIs: pinnedFeedURIs
-      )
-      let task = manager.commitLensCalibration(
-        payload: payload, feedLibraryActions: actions,
-        sharedDefaultsOverride: isolatedDefaults, smartFilterDefaultsOverride: isolatedDefaults
-      )
-      await task.value
-      #expect(manager.pendingCommitRetryState(for: userDID) == nil)
-      #expect(manager.pendingCommitRetry == nil)
+      let parsed = pinnedFeedURIs.compactMap { try? ATProtocolURI(uriString: $0) }
+      let count = try await actions.add(parsed, to: .pinned)
+      #expect(count == 0)
     }
 
     #expect(readCount == 0)
@@ -634,39 +500,80 @@ extension OnboardingTwoPillarTests {
     #expect(actions.pinnedFeeds.isEmpty)
   }
 
-  @Test("Nil feedLibraryActions does not record spurious retry state for pinned feeds")
+  @Test("Old follows and pins do not become selections or writes even when the same items are offered")
   @MainActor
-  func commitLensCalibrationNilFeedLibraryActionsDoesNotCreateRetryState() async throws {
-    let suiteName = "test.onboarding.nilactions.\(UUID().uuidString)"
-    let isolatedDefaults = try #require(UserDefaults(suiteName: suiteName))
-    defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
-
-    let userDID = "did:plc:synthnilactions"
-    let manager = OnboardingManager(accountDID: userDID, userDefaults: isolatedDefaults)
-    let feedAlpha = "at://did:plc:synthfeed/app.bsky.feed.generator/alpha"
-    let payload = LensCalibrationCommitPayload(
-      userDID: userDID,
-      didsToFollow: [],
-      originalsOnlyDIDs: [],
-      quietedClusterIDs: [],
-      pinnedFeedURIs: [feedAlpha, "not-a-valid-uri"]
-    )
-
-    let task = manager.commitLensCalibration(
-      payload: payload,
-      feedLibraryActions: nil,
-      sharedDefaultsOverride: isolatedDefaults,
-      smartFilterDefaultsOverride: isolatedDefaults
-    )
-    await task.value
-
-    #expect(manager.pendingCommitRetryState(for: userDID) == nil)
-    #expect(manager.pendingCommitRetry == nil)
+  func earlierAttemptsNeverAuthorizeFreshWrites() async throws {
+    let suite = "test.onboarding.review.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let viewer = "did:plc:onboardingreview"
+    let did = "did:plc:prior"
+    let uri = "at://did:plc:maker/app.bsky.feed.generator/one"
+    let key = "onboarding.\(viewer).onboarding.pendingCommitRetry"
+    let bytes = try JSONEncoder().encode(["failedFollowDIDs": [did], "failedPinnedFeedURIs": [uri, uri]])
+    defaults.set(bytes, forKey: key)
+    let manager = OnboardingManager(accountDID: viewer, userDefaults: defaults)
+    #expect(manager.previousSetupNotice != nil)
+    var writes: [CommunityReviewTarget] = []
+    let dependencies = CommunityReviewDependencies(
+      accountDID: viewer, isCurrent: { true },
+      inspect: { targets, _ in targets.reduce(into: [:]) { $0[$1] = .ready } },
+      submit: { target, _ in
+        writes.append(target)
+        return .confirmed
+      },
+      receipts: CommunityReviewReceiptStore(defaults: defaults))
+    let session = CommunityReviewSession(
+      accountDID: viewer, catalogVersion: "current",
+      people: [.init(did: did, handle: "prior.example", displayName: "Prior", bio: "")],
+      feeds: [
+        .init(uri: uri, displayName: "Feed", creatorHandle: "maker.example", description: "", communityTitle: "")
+      ],
+      dependencies: dependencies)
+    await session.load()
+    await session.resume()
+    await session.preview()
+    #expect(session.prepared && session.selection.isEmpty)
+    #expect(session.review == nil && session.unfinished == nil)
+    #expect(writes.isEmpty)
+    session.toggle(.pin(uri))
+    await session.preview()
+    let draft = try #require(session.review)
+    #expect(draft.people.isEmpty)
+    #expect(writes.isEmpty)
+    await session.apply(draft)
+    #expect(writes == [.pin(uri)])
+    #expect(defaults.data(forKey: key) == bytes)
   }
 
-  @Test("Batch pin failure records only valid deduplicated URIs and excludes malformed strings")
+  @Test("Dismissing an old notice keeps a newer unresolved review separate and unchanged")
   @MainActor
-  func commitLensCalibrationBatchPinFailureExcludesMalformedURIsFromRetryState() async throws {
+  func legacyNoticeLeavesCurrentReceiptUntouched() throws {
+    let suite = "test.onboarding.receipts.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let viewer = "did:plc:viewer"
+    let legacyKey = "onboarding.\(viewer).onboarding.pendingCommitRetry"
+    let bytes = Data(#"{"failedFollowDIDs":["did:plc:prior"],"failedPinnedFeedURIs":[]}"#.utf8)
+    defaults.set(bytes, forKey: legacyKey)
+    let store = CommunityReviewReceiptStore(defaults: defaults)
+    let target = CommunityReviewTarget.follow("did:plc:new")
+    let receipt = CommunityReviewReceipt(
+      id: UUID(), createdAt: Date(), catalogVersion: "current",
+      entries: [.init(target: target, sourceID: 497, submitted: true, status: .checking)])
+    store.update(receipt, accountDID: viewer)
+    let manager = OnboardingManager(accountDID: viewer, userDefaults: defaults)
+    manager.dismissPreviousSetupNotice(try #require(manager.previousSetupNotice))
+    let latest = store.latest(
+      accountDID: viewer, catalogVersion: "current", offered: [target], sourceID: { _ in 497 })
+    #expect(latest?.id == receipt.id)
+    #expect(latest?.entries.first?.status == .checking)
+    #expect(defaults.data(forKey: legacyKey) == bytes)
+  }
+
+  @Test("A failed feed batch rolls back pins without creating a legacy setup action")
+  @MainActor
+  func batchPinFailureLeavesNoLegacyRetry() async throws {
     let suiteName = "test.onboarding.pinbatchfail.\(UUID().uuidString)"
     let isolatedDefaults = try #require(UserDefaults(suiteName: suiteName))
     defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
@@ -692,26 +599,16 @@ extension OnboardingTwoPillarTests {
 
     let feedAlpha = "at://did:plc:synthfeed/app.bsky.feed.generator/alpha"
     let feedBeta = "at://did:plc:synthfeed/app.bsky.feed.generator/beta"
-    let payload = LensCalibrationCommitPayload(
-      userDID: userDID,
-      didsToFollow: [],
-      originalsOnlyDIDs: [],
-      quietedClusterIDs: [],
-      pinnedFeedURIs: [feedAlpha, "not-a-valid-uri", feedBeta, feedAlpha, ""]
-    )
-
-    let task = manager.commitLensCalibration(
-      payload: payload,
-      feedLibraryActions: actions,
-      sharedDefaultsOverride: isolatedDefaults,
-      smartFilterDefaultsOverride: isolatedDefaults
-    )
-    await task.value
+    let requested = [feedAlpha, "not-a-valid-uri", feedBeta, feedAlpha, ""]
+    let parsed = requested.compactMap { try? ATProtocolURI(uriString: $0) }
+    await #expect(throws: URLError.self) { try await actions.add(parsed, to: .pinned) }
 
     #expect(readCount == 1)
     #expect(persistCount == 1)
-    let pending = try #require(manager.pendingCommitRetryState(for: userDID))
-    #expect(pending.failedFollowDIDs.isEmpty)
-    #expect(pending.failedPinnedFeedURIs == [feedAlpha, feedBeta])
+    #expect(preferences.pinnedFeeds == ["following"])
+    #expect(actions.pinnedFeeds == ["following"])
+    manager.configure(accountDID: userDID)
+    #expect(manager.previousSetupNotice == nil)
+    #expect(isolatedDefaults.data(forKey: "onboarding.\(userDID).onboarding.pendingCommitRetry") == nil)
   }
 }
