@@ -34,7 +34,7 @@ final class FeedRowLayoutStore {
       // Follows the reader's languages and the language-label setting; names the line and its
       // language, so "German" and "Translate from German" are different layouts.
       // periphery:ignore - used by synthesized Hashable conformance.
-      let languageLineText: String?
+      let languageLineText: [String?]?
     let signature: FeedPostContentSignature
     let maxContentWidth: CGFloat?
     let displayScale: CGFloat
@@ -54,10 +54,19 @@ final class FeedRowLayoutStore {
     let parentPronounSize: CGSize?
     let parentHasReplyIndicator: Bool
       // periphery:ignore - used by synthesized Hashable conformance.
-      let parentLanguageLineText: String?
+      let parentLanguageLineText: [String?]?
     /// Changes with the clock for a quoted post embedded inside the parent post.
     let parentQuoteTimeText: String?
     let parentQuoteIsAutomated: Bool
+      // periphery:ignore - used by synthesized Hashable conformance.
+      let hasPinnedBanner: Bool
+      // periphery:ignore - used by synthesized Hashable conformance.
+      /// The heights of the row's SwiftUI views, and what else changes a post's layout.
+      let extras: [FeedRowSectionExtras]
+      // periphery:ignore - used by synthesized Hashable conformance.
+      let embedLeafHeights: [CGFloat?]
+      // periphery:ignore - used by synthesized Hashable conformance.
+      let earlier: [EarlierKey]
 
     nonisolated init(_ input: FeedRowLayoutInput) {
       postID = input.postID
@@ -70,7 +79,7 @@ final class FeedRowLayoutStore {
       isAutomated = input.isAutomated
       pronounSize = input.pronounSize
       hasReplyIndicator = input.hasReplyIndicator
-        languageLineText = input.languageLine?.text.string
+        languageLineText = input.languageLine?.layoutKey
       signature = input.contentSignature
       maxContentWidth = input.maxContentWidth
       displayScale = input.displayScale
@@ -84,11 +93,43 @@ final class FeedRowLayoutStore {
       parentIsAutomated = input.parentPost?.isAutomated ?? false
       parentPronounSize = input.parentPost?.pronounSize
       parentHasReplyIndicator = input.parentPost?.hasReplyIndicator ?? false
-        parentLanguageLineText = input.parentPost?.languageLine?.text.string
+        parentLanguageLineText = input.parentPost?.languageLine?.layoutKey
       parentQuoteTimeText = input.parentPost?.embed?.quoteTimeText
       parentQuoteIsAutomated = input.parentPost?.embed?.quoteIsAutomated ?? false
+        hasPinnedBanner = input.hasPinnedBanner
+        extras = [input.extras] + (input.parentPost.map { [$0.extras] } ?? [])
+        embedLeafHeights = [input.embed?.leafHeight, input.parentPost?.embed?.leafHeight]
+        earlier = input.earlier.map(EarlierKey.init)
     }
   }
+
+    /// What can change about a post or notice further up the thread while the row's content stays the same.
+    struct EarlierKey: Hashable, Sendable {
+      // periphery:ignore - used by synthesized Hashable conformance.
+      let texts: [String?]
+      // periphery:ignore - used by synthesized Hashable conformance.
+      let heights: [CGFloat?]
+      // periphery:ignore - used by synthesized Hashable conformance.
+      let extras: FeedRowSectionExtras?
+      // periphery:ignore - used by synthesized Hashable conformance.
+      let quoteIsAutomated: Bool
+
+      nonisolated init(_ item: FeedRowLayoutInput.EarlierInput) {
+        switch item {
+        case .post(let post, let spacing):
+          texts =
+            [post.timeText, post.verificationSymbol, post.embed?.quoteTimeText] + (post.languageLine?.layoutKey ?? [])
+          heights = [spacing, post.embed?.leafHeight, post.pronounSize?.width]
+          extras = post.extras
+          quoteIsAutomated = post.embed?.quoteIsAutomated ?? false
+        case .notice(let height, let spacing):
+          texts = []
+          heights = [spacing, height]
+          extras = nil
+          quoteIsAutomated = false
+        }
+      }
+    }
 
   /// A layout computed on any thread, with the key of the input it was computed from.
   struct Prepared: Sendable {

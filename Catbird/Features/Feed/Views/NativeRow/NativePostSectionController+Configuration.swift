@@ -33,6 +33,8 @@
       configureTextAndActions(content, context: context)
       let hasLanguageLine = configureLanguageLine(content, context: context)
 
+      let leaves = configureExtras(content, context: context)
+
       let embedFlags = configureEmbed(
         content.embed,
         layout: context.layout.embedLayout,
@@ -46,7 +48,10 @@
         hasExternalEmbed: embedFlags.hasExternalEmbed,
         hasQuoteCard: embedFlags.hasQuoteCard,
         hasVideoEmbed: embedFlags.hasVideoEmbed,
-        hasGalleryCarousel: embedFlags.hasGalleryCarousel
+        hasGalleryCarousel: embedFlags.hasGalleryCarousel,
+        showsText: !textView.isHidden,
+        showsReadingTime: readingTimeLabel?.isHidden == false,
+        leaves: embedFlags.hasLeaf ? leaves.union([.embed]) : leaves
       )
 
       configureShadowObservation(uri: uri, shadowUpdates: context.shadowUpdates)
@@ -57,8 +62,6 @@
       _ content: NativePostSectionContent,
       context: NativePostSectionConfigureContext
     ) {
-      // Native rows only show posts whose avatar moderation does not conceal
-      // (`NativeFeedRowSupport.classify`), so the author's avatar may be requested.
       let fallbackAvatarName =
         content.presentation?.avatarAccessibilityLabel == nil
         ? Self.avatarAccessibilityName(for: content.post.author)
@@ -67,12 +70,22 @@
         url: content.avatarURL, pointSize: FeedRowMetrics.avatarSize,
         scale: context.displayScale, accessibilityName: fallbackAvatarName,
         identity: FeedPostAvatarView.Identity(
-          did: currentAuthorDID, displayName: content.displayName, handle: content.handle,
+          did: currentAuthorDID, displayName: content.displayName,
+          handle: currentAuthorDID == PlaceholderAuthors.deleted?.did.didString() ? nil : content.handle,
           font: context.typography.name),
         precomputedAccessibilityLabel: content.presentation?.avatarAccessibilityLabel,
         precomputedRequest: content.presentation?.avatarRequest,
         precomputedScale: content.presentation?.avatarRequestScale ?? 0)
-      avatarView.onTap = avatarTapHandler
+      if content.extras.concealsAvatar {
+        avatarView.showConcealed(
+          disc: content.cardColors.elevatedSurface,
+          accessibilityLabel: content.presentation?.avatarAccessibilityLabel ?? fallbackAvatarName)
+      }
+      avatarView.showsLiveRing = content.extras.isLive
+      // The author of a post that could not be read has no profile to open.
+      let hasProfile = currentAuthorDID != PlaceholderAuthors.deleted?.did.didString()
+      avatarView.onTap = hasProfile ? avatarTapHandler : nil
+      avatarView.isAccessibilityElement = hasProfile
 
       // `content.verification` already reflects the "hide verification badges" preference.
       let layout = context.layout
@@ -91,6 +104,56 @@
       if optionsGlyph.tintColor !== content.metadataColor {
         optionsGlyph.tintColor = content.metadataColor
       }
+    }
+
+    /// Shows the post's SwiftUI views and its reading time, and hides what gives way to them. Returns the
+    /// places that hold a view, apart from the embed's.
+    private func configureExtras(
+      _ content: NativePostSectionContent, context: NativePostSectionConfigureContext
+    ) -> Set<FeedRowLeafSlot> {
+      let frames = context.layout.extraFrames
+      var shown: Set<FeedRowLeafSlot> = []
+      for (slot, leaf) in content.extras.leaves {
+        guard let frame = frames.leaves[slot] else { continue }
+        showLeaf(leaf, in: slot, frame: frame, origin: context.origin)
+        shown.insert(slot)
+      }
+      for (slot, view) in leafViews where slot != .embed && !shown.contains(slot) && view.leafID != nil {
+        view.clear()
+      }
+
+      let hidesContent = frames.replacesContent
+      for view in [headerView, actionBar, optionsGlyph, optionsButton] as [UIView] where view.isHidden != hidesContent {
+        view.isHidden = hidesContent
+      }
+      let hidesText = hidesContent || context.layout.textFrame.height == 0 && shown.contains(.gate)
+      if textView.isHidden != hidesText { textView.isHidden = hidesText }
+      if avatarView.isHidden != frames.replacesPost { avatarView.isHidden = frames.replacesPost }
+
+      if let text = content.extras.readingTime, let frame = frames.readingTime, !hidesContent, let hostView {
+        let label = readingTimeLabel ?? UILabel()
+        if readingTimeLabel == nil {
+          hostView.addSubview(label)
+          readingTimeLabel = label
+        }
+        label.attributedText = text
+        label.isHidden = false
+        setFrame(label, to: frame, origin: context.origin)
+      } else {
+        readingTimeLabel?.isHidden = true
+      }
+      return shown
+    }
+
+    /// Puts a SwiftUI view of the post in its place.
+    func showLeaf(_ leaf: FeedRowLeafContent, in slot: FeedRowLeafSlot, frame: CGRect, origin: CGPoint) {
+      let view = leafViews[slot] ?? FeedRowLeafView()
+      if leafViews[slot] == nil {
+        hostView?.addSubview(view)
+        leafViews[slot] = view
+      }
+      setFrame(view, to: frame, origin: origin)
+      view.show(leaf)
     }
 
     private func configureReplyIndicator(
@@ -142,7 +205,7 @@
       barState = content.actionBarState
       barCounts = content.actionBarCounts
       actionBar.apply(content.actionBarState, counts: content.actionBarCounts)
-      if let likers = content.postBox.knownLikers, let hostView {
+      if let likers = content.postBox.knownLikers, !context.layout.extraFrames.replacesContent, let hostView {
         let control = knownLikersControl ?? FeedKnownLikersControl(frame: .zero)
         if control.superview !== hostView { hostView.addSubview(control) }
         knownLikersControl = control
@@ -204,6 +267,8 @@
         let frame = CGRect(x: bar.minX, y: bar.maxY, width: bar.width, height: control.rowHeight)
         setFrame(control, to: frame, origin: origin)
       }
+      if let frame = layout.extraFrames.readingTime { setFrame(readingTimeLabel, to: frame, origin: origin) }
+      for (slot, frame) in layout.extraFrames.leaves { setFrame(leafViews[slot], to: frame, origin: origin) }
       let glyph = local(layout.optionsButtonFrame, origin: origin)
       if optionsGlyph.frame != glyph { optionsGlyph.frame = glyph }
       // Keep the glyph and the header text in place. A parent post starts at the
@@ -221,29 +286,20 @@
 
     private func layoutEmbed(_ embedLayout: FeedRowEmbedLayout, origin: CGPoint) {
       switch embedLayout {
-      case .images(let images):
+      case .images(let images), .recordWithMedia(let images, _):
         setFrame(imageGridView, to: images.frame, origin: origin)
-      case .external(let external):
+      case .external(let external), .recordWithExternal(let external, _):
         setFrame(externalEmbedView, to: external.frame, origin: origin)
-      case .quote(let quote):
-        setFrame(quoteCardView, to: quote.frame, origin: origin)
-      case .recordWithMedia(let media, let quote):
-        setFrame(imageGridView, to: media.frame, origin: origin)
-        setFrame(quoteCardView, to: quote.frame, origin: origin)
-      case .video(let videoFrame):
+      case .video(let videoFrame), .recordWithVideo(let videoFrame, _):
         setFrame(videoEmbedView, to: videoFrame, origin: origin)
-      case .recordWithVideo(let videoFrame, let quote):
-        setFrame(videoEmbedView, to: videoFrame, origin: origin)
-        setFrame(quoteCardView, to: quote.frame, origin: origin)
-      case .recordWithExternal(let external, let quote):
-        setFrame(externalEmbedView, to: external.frame, origin: origin)
-        setFrame(quoteCardView, to: quote.frame, origin: origin)
-      case .galleryCarousel(let galleryFrame):
+      case .galleryCarousel(let galleryFrame), .recordWithGallery(let galleryFrame, _):
         setFrame(galleryCarouselView, to: galleryFrame, origin: origin)
-      case .recordWithGallery(let galleryFrame, let quote):
-        setFrame(galleryCarouselView, to: galleryFrame, origin: origin)
-        setFrame(quoteCardView, to: quote.frame, origin: origin)
+      case .leaf(let leafFrame, _):
+        setFrame(leafViews[.embed], to: leafFrame, origin: origin)
+      case .quote:
+        break
       }
+      if let quote = embedLayout.quote { setFrame(quoteCardView, to: quote.frame, origin: origin) }
     }
 
     // MARK: - Hit-Testing
@@ -279,7 +335,7 @@
         videoEmbedView,
         galleryCarouselView
       ]
-      return interactiveChildren.contains { view in
+      return (interactiveChildren + leafViews.values.map { $0 }).contains { view in
         guard let view, !view.isHidden else { return false }
         return hit.isDescendant(of: view)
       }
