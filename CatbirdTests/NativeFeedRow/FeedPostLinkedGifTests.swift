@@ -74,28 +74,23 @@
       let url = try #require(URL(string: link))
       let provider = try #require(ExternalMediaSite.provider(for: url))
       #expect(MediaSettings().treatment(for: url) == .consent)
-      #expect(MediaSettings(consents: [provider: .hide]).treatment(for: url) == .hosted)
+      #expect(MediaSettings(consents: [provider: .hide]).treatment(for: url) == .card)
       #expect(MediaSettings(consents: [provider: .allow]).treatment(for: url) == .gif)
       #expect(MediaSettings(playsInPosts: false, consents: [provider: .allow]).treatment(for: url) == .gif)
     }
 
-    @Test("Only a GIF with a video, outside a quoted post, is native")
-    func whichPostsAreNative() throws {
-      func support(_ embed: AppBskyFeedDefs.PostViewEmbedUnion) throws -> NativeFeedRowSupport {
-        let consents = Dictionary(
-          uniqueKeysWithValues: ExternalMediaProvider.allCases.map { ($0, ExternalMediaConsent.allow) })
-        return NativeFeedRowSupport.classify(
-          try FeedRowTestPosts.cachedPost(text: "look", langs: ["en"], embed: embed), moderation: .empty,
-          settings: NativeFeedRowSupport.Settings(
-            deviceLanguageCode: "en", preferredContentLanguages: ["en"],
-            showLanguageIndicators: false, showReadingTimeEstimates: false,
-            externalMedia: MediaSettings(consents: consents)))
+    @Test("The row plays a GIF with a video, outside a quoted post; the link's card draws the rest")
+    func whichGifsTheRowDraws() throws {
+      let media = MediaSettings(
+        consents: Dictionary(
+          uniqueKeysWithValues: ExternalMediaProvider.allCases.map { ($0, ExternalMediaConsent.allow) }))
+      func draws(_ embed: AppBskyFeedDefs.PostViewEmbedUnion) -> Bool {
+        NativeFeedRowSupport.supportsEmbed(embed, moderation: .empty, policy: nil, media: media)
       }
-      #expect(try support(FeedRowTestPosts.externalEmbed(uri: Self.tenor)) == .native)
-      #expect(try support(FeedRowTestPosts.recordWithExternalEmbed(uri: Self.tenor)) == .native)
-      #expect(try support(FeedRowTestPosts.externalEmbed(uri: Self.stillKlipy)) == .hosted(.embed))
-      let quoted = try FeedRowTestPosts.quoteEmbed(withExternal: true, externalURI: Self.tenor)
-      #expect(try support(quoted) == .hosted(.embed))
+      #expect(draws(FeedRowTestPosts.externalEmbed(uri: Self.tenor)))
+      #expect(draws(FeedRowTestPosts.recordWithExternalEmbed(uri: Self.tenor)))
+      #expect(!draws(FeedRowTestPosts.externalEmbed(uri: Self.stillKlipy)))
+      #expect(!draws(try FeedRowTestPosts.quoteEmbed(withExternal: true, externalURI: Self.tenor)))
     }
 
     // MARK: - The Space It Gets

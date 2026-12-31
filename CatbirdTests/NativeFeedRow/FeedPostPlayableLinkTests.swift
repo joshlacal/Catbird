@@ -24,7 +24,7 @@
       let provider = try #require(ExternalMediaSite.provider(for: video))
       #expect(MediaSettings().treatment(for: video) == .consent)
       #expect(MediaSettings(consents: [provider: .undecided]).treatment(for: video) == .consent)
-      #expect(MediaSettings(consents: [provider: .hide]).treatment(for: video) == .hosted)
+      #expect(MediaSettings(consents: [provider: .hide]).treatment(for: video) == .card)
       #expect(MediaSettings(consents: [provider: .allow]).treatment(for: video) == .player(siteName: "YouTube"))
       #expect(
         MediaSettings(playsInPosts: false, consents: [provider: .allow]).treatment(for: video) == .link)
@@ -32,31 +32,24 @@
       #expect(MediaSettings().treatment(for: article) == .link)
     }
 
-    @Test("Hidden sites stay in the SwiftUI row")
-    func hiddenSitesStayHosted() throws {
+    @Test("The row leaves a hidden site to the link's own card and draws the others")
+    func hiddenSitesAreLeftToTheCard() throws {
       let allowed = Dictionary(
         uniqueKeysWithValues: ExternalMediaProvider.allCases.map { ($0, ExternalMediaConsent.allow) })
       let hidden = allowed.mapValues { _ in ExternalMediaConsent.hide }
-      let video = try Self.post(uri: Self.youTube)
-      #expect(Self.classify(video, MediaSettings(consents: hidden)) == .hosted(.embed))
-      #expect(Self.classify(video, MediaSettings(consents: allowed)) == .native)
-      #expect(Self.classify(video, MediaSettings()) == .native)
+      func draws(_ media: MediaSettings) -> Bool {
+        NativeFeedRowSupport.supportsEmbed(
+          FeedRowTestPosts.externalEmbed(uri: Self.youTube), moderation: .empty, policy: nil, media: media)
+      }
+      #expect(!draws(MediaSettings(consents: hidden)))
+      #expect(draws(MediaSettings(consents: allowed)))
+      #expect(draws(MediaSettings()))
     }
 
     private static func post(uri: String, postKey: String = "play", thumb: Bool = true) throws -> CachedFeedViewPost {
       let embed =
         thumb ? FeedRowTestPosts.externalEmbed(uri: uri) : FeedRowTestPosts.externalEmbed(uri: uri, thumb: nil)
       return try FeedRowTestPosts.cachedPost(text: "watch this", langs: ["en"], embed: embed, postKey: postKey)
-    }
-
-    private static func classify(
-      _ post: CachedFeedViewPost, _ externalMedia: MediaSettings
-    ) -> NativeFeedRowSupport {
-      NativeFeedRowSupport.classify(
-        post, moderation: .empty,
-        settings: NativeFeedRowSupport.Settings(
-          deviceLanguageCode: "en", preferredContentLanguages: ["en"],
-          showLanguageIndicators: false, showReadingTimeEstimates: false, externalMedia: externalMedia))
     }
 
     // MARK: - The Card
