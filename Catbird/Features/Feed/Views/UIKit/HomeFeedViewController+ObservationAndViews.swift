@@ -100,11 +100,7 @@
       self.onboardingObserver = UIKitStateObserver(
         observing: self.appState.onboardingManager,
         tracking: { manager in
-          _ = (
-            manager.pendingCommitRetry,
-            manager.isRetryingPendingCommit,
-            manager.showResumableLensPill
-          )
+          _ = (manager.previousSetupNotice, manager.showResumableLensPill)
         },
         onChange: { [weak self] _ in
           self?.refreshTopBannerState()
@@ -269,33 +265,25 @@
   @MainActor
   @Observable
   final class HomeTopBannerState {
-    var pendingRetry: PendingCommitRetryState?
-    var isRetryingCommit = false
+    var previousSetupNotice: PreviousSetupNotice?
     var showResumableLensPill = false
 
     var hasAnyBanner: Bool {
-      self.pendingRetry != nil || self.showResumableLensPill
+      self.previousSetupNotice != nil || self.showResumableLensPill
     }
   }
 
   struct HomeTopBannerView: View {
     let bannerState: HomeTopBannerState
-    let onRetryCommit: () -> Void
-    let onDismissCommit: () -> Void
     let onOpenResumableLens: () -> Void
     let onDismissResumableLens: () -> Void
 
     var body: some View {
       VStack(spacing: 0) {
-        if let pendingRetry = self.bannerState.pendingRetry, !pendingRetry.isEmpty {
-          OnboardingCommitRetryBanner(
-            pendingState: pendingRetry,
-            isRetrying: self.bannerState.isRetryingCommit,
-            onRetry: self.onRetryCommit,
-            onDismiss: self.onDismissCommit
-          )
-        }
-        if self.bannerState.showResumableLensPill {
+        if let notice = self.bannerState.previousSetupNotice {
+          PreviousSetupNoticeBanner(notice: notice, onOpen: self.onOpenResumableLens)
+            .id(notice.accountDID)
+        } else if self.bannerState.showResumableLensPill {
           ResumableLensPill(
             onOpen: self.onOpenResumableLens,
             onDismiss: self.onDismissResumableLens

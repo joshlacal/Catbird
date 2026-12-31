@@ -699,84 +699,12 @@ import os
       // Configure swipe actions for feed feedback
       configuration.leadingSwipeActionsConfigurationProvider = nil
       configuration.trailingSwipeActionsConfigurationProvider = { [weak self] indexPath in
-        guard let self = self else { return nil }
-
-        // Only show swipe actions for post items (not header)
-        guard case .post = self.dataSource?.itemIdentifier(for: indexPath) else {
-          return nil
-        }
-
-        // Only feeds whose generator accepts feedback offer these actions
-        guard let target = self.stateManager.feedInteractionTarget else {
-          return nil
-        }
-
-        // Resolve the row's own post; header and interstitial rows shift item indexes.
-        guard case .post(_, _, let postID) = self.dataSource?.itemIdentifier(for: indexPath),
-          let post = self.postsByID[postID]
+        guard let self,
+          case .post(let viewer, let feed, let postID) = self.dataSource?.itemIdentifier(for: indexPath),
+          viewer == self.stateManager.appState.userDID, feed == self.stateManager.currentFeedType.identifier,
+          let preference = self.preferenceForRow(postID), preference.isCurrent
         else { return nil }
-
-        // Create Show More action
-        let showMoreAction = UIContextualAction(style: .normal, title: nil) {
-          [weak self] action, view, completion in
-          guard let self = self else {
-            completion(false)
-            return
-          }
-
-          if let item = try? post.feedViewPost {
-            let postURI = item.post.uri
-            self.stateManager.appState.feedFeedbackManager.sendShowMore(
-              postURI: postURI, target: target, feedContext: item.feedContext, reqId: item.reqId)
-            self.controllerLogger.debug("Sent 'show more' feedback for post: \(postURI)")
-
-            // Show confirmation toast
-            self.stateManager.appState.toastManager.show(
-              ToastItem(
-                message: String(localized: "Feedback sent", comment: "Toast confirming feed Show More/Less preference feedback was sent"),
-                icon: "checkmark.circle.fill"
-              )
-            )
-          }
-
-          completion(true)
-        }
-        showMoreAction.backgroundColor = .systemGreen
-        showMoreAction.image = UIImage(systemName: "hand.thumbsup.fill")
-        showMoreAction.accessibilityLabel = String(localized: "Show More Like This", comment: "Swipe action VoiceOver label to request more similar posts in a feed")
-
-        // Create Show Less action
-        let showLessAction = UIContextualAction(style: .normal, title: nil) {
-          [weak self] action, view, completion in
-          guard let self = self else {
-            completion(false)
-            return
-          }
-
-          if let item = try? post.feedViewPost {
-            let postURI = item.post.uri
-            self.stateManager.appState.feedFeedbackManager.sendShowLess(
-              postURI: postURI, target: target, feedContext: item.feedContext, reqId: item.reqId)
-            self.controllerLogger.debug("Sent 'show less' feedback for post: \(postURI)")
-
-            // Show confirmation toast
-            self.stateManager.appState.toastManager.show(
-              ToastItem(
-                message: String(localized: "Feedback sent", comment: "Toast confirming feed Show More/Less preference feedback was sent"),
-                icon: "checkmark.circle.fill"
-              )
-            )
-          }
-
-          completion(true)
-        }
-        showLessAction.backgroundColor = .systemRed
-        showLessAction.image = UIImage(systemName: "hand.thumbsdown.fill")
-        showLessAction.accessibilityLabel = String(localized: "Show Less Like This", comment: "Swipe action VoiceOver label to request fewer similar posts in a feed")
-
-        let configuration = UISwipeActionsConfiguration(actions: [showLessAction, showMoreAction])
-        configuration.performsFirstActionWithFullSwipe = false
-        return configuration
+        return preference.swipeActions(theme: self.stateManager.appState.themeManager, traits: self.traitCollection)
       }
 
       let layout = UICollectionViewCompositionalLayout.list(using: configuration)
@@ -1587,7 +1515,7 @@ import os
       {
         if resumeTask != nil || stateManager.isLoading { return }
         if resumePagesRemaining > 0, !stateManager.hasReachedEnd, stateManager.paginationError == nil,
-          stateManager.feedModel.hasMore
+          stateManager.feedModel.hasMore, stateManager.feedModel.pageAction == nil
         {
           seekReadingPosition()
           return
@@ -1685,6 +1613,9 @@ import os
     
     private func triggerLoadMoreIfNeeded(at indexPath: IndexPath) {
       guard !isLoadMoreRequestInFlight else { return }
+      // A post near the bottom can reappear while the footer is waiting for
+      // a tap. It must not bypass the same pause as the footer itself.
+      if stateManager.feedModel.usesCommunityPagination && currentFooterState != .loading { return }
       if case .footer = dataSource.itemIdentifier(for: indexPath) {
         // The last page may have been too short to fill the screen.
         guard currentFooterState == .loading else { return }
@@ -1704,16 +1635,48 @@ import os
         lastLoadMoreTriggerTimestamp = now
       }
 
+      requestPage(.loadMore, automatic: true)
+    }
+
+    private func canAutomaticallyContinue(_ manager: FeedStateManager) -> Bool {
+      !manager.posts.isEmpty && (!manager.feedModel.usesCommunityPagination || currentFooterState == .loading)
+    }
+
+    private func requestPage(_ action: FeedModel.PageAction, automatic: Bool = false) {
+      guard !isLoadMoreRequestInFlight, !isAppInBackground else { return }
+      let generation = feedGeneration
+      let manager = stateManager
+      let account = manager.appState.userDID
       isLoadMoreRequestInFlight = true
       loadMoreTask = Task { @MainActor [weak self] in
-        guard let self else { return }
+        guard let self, generation == self.feedGeneration, manager === self.stateManager else { return }
+        var continueFromFooter = false
         defer {
-          self.loadMoreTask = nil
-          self.isLoadMoreRequestInFlight = false
+          if generation == self.feedGeneration, !Task.isCancelled {
+            self.loadMoreTask = nil
+            self.isLoadMoreRequestInFlight = false
+            if continueFromFooter { self.requestPage(.loadMore, automatic: true) }
+          }
         }
-
-        guard !self.stateManager.posts.isEmpty, !self.isAppInBackground else { return }
-        await self.stateManager.loadMore()
+        guard !Task.isCancelled, !self.isAppInBackground, manager.appState.userDID == account,
+          !manager.appState.isAccountSwitchSuspended, !manager.isCleanedUp
+        else { return }
+        guard !automatic || self.canAutomaticallyContinue(manager) else { return }
+        switch action {
+        case .loadMore:
+          let count = manager.posts.count
+          await manager.loadMore()
+          // A short page can reveal the footer during this request, before
+          // willDisplay is allowed to trigger. Recheck only on real progress.
+          guard !Task.isCancelled, generation == self.feedGeneration,
+            manager.feedModel.usesCommunityPagination, manager.posts.count > count,
+            self.currentFooterState == .loading
+          else { return }
+          await self.performUpdate()
+          continueFromFooter = self.collectionView.visibleCells.contains { $0 is FeedPaginationFooterCell }
+        case .refresh:
+          await manager.refreshUserInitiated(displayScale: self.traitCollection.displayScale)
+        }
       }
     }
 
@@ -1853,11 +1816,49 @@ import os
     }
   }
 
+  // MARK: - Feed preferences
+
+  extension FeedCollectionViewControllerIntegrated {
+    private func preferenceForRow(_ postID: String) -> FeedRowPreference? {
+      let manager = stateManager
+      guard let target = manager.feedInteractionTarget, let post = postsByID[postID] else { return nil }
+      let generation = feedGeneration
+      return FeedRowPreference(
+        post: post, target: target, viewerDID: sceneContext.accountDID, appState: manager.appState,
+        resolve: { [weak self, weak manager] in
+          guard let self, let manager, self.stateManager === manager, self.feedGeneration == generation,
+            let current = self.visiblePreferenceRow(postID)
+          else { return nil }
+          return (current, manager.feedInteractionTarget)
+        },
+        confirmLess: { [weak self] confirm in self?.confirmLessFeedback(confirm) })
+    }
+
+    private func visiblePreferenceRow(_ postID: String) -> CachedFeedViewPost? {
+      let manager = stateManager
+      let viewer = sceneContext.accountDID
+      let itemID = Item.post(account: viewer, feed: manager.currentFeedType.identifier, id: postID)
+      guard !isAppInBackground, currentScenePhase == .active, !manager.isCleanedUp,
+        manager.appState.userDID == viewer, manager.appState.ageAccess.allows(.generalContent),
+        appliedSnapshotGeneration == feedGeneration,
+        let post = manager.post(withID: postID), appliedPostSignatures[postID]?.matches(post) == true,
+        let indexPath = dataSource?.indexPath(for: itemID),
+        let collectionView, collectionView.indexPathsForVisibleItems.contains(indexPath),
+        let cell = collectionView.cellForItem(at: indexPath), cell.window != nil, !cell.isHidden
+      else { return nil }
+      guard let row = cell as? NativeFeedPostCell, let item = try? post.feedViewPost,
+        row.postURI == item.post.uri.uriString()
+      else { return nil }
+      return post
+    }
+  }
+
   // MARK: - Native Rows
 
   extension FeedCollectionViewControllerIntegrated {
     private func setupNativeRows() {
       nativeRows.collectionView = collectionView
+      nativeRows.preferenceForRow = { [weak self] in self?.preferenceForRow($0) }
       nativeRows.installPresentationHost(in: self)
       nativeRows.onNeedsReconfigure = { [weak self] in
         Task { @MainActor [weak self] in await self?.performUpdate() }
@@ -2137,7 +2138,7 @@ import os
       nativeRows.prepareRows(
         forPostIDs: indexPaths.compactMap { postIDAt($0) }, boundsWidth: collectionView.bounds.width)
       let appState = stateManager.appState
-      guard let client = appState.atProtoClient else { return }
+      guard appState.atProtoClient != nil else { return }
       let autoplayVideos = appState.appSettings.autoplayVideos
       let policy = appState.moderationPolicy
       let displayScale = max(collectionView.traitCollection.displayScale, 1)
@@ -2180,7 +2181,7 @@ import os
           }
           guard !Task.isCancelled else { return }
           await FeedPrefetchingManager.shared.prefetchPostData(
-            postBox: feedViewPostBox, client: client, policy: policy, displayScale: displayScale)
+            postBox: feedViewPostBox, policy: policy, displayScale: displayScale)
           guard !Task.isCancelled, autoplayVideos else { return }
           if case .appBskyEmbedVideoView(let video)? = feedViewPostBox.value.post.embed,
              let url = video.playlist.url {
@@ -2231,6 +2232,7 @@ import os
     case error(error: Error, retry: () -> Void)
     case emptyTimeline(action: () -> Void)
     case emptyFeed(action: () -> Void)
+    case emptyPage(FeedModel.PageAction, failure: Error?, filtered: Bool, perform: () -> Void)
     case filteredEmpty(editFilters: () -> Void, clearQuickFilters: () -> Void)
 
     var isContent: Bool {
@@ -2243,7 +2245,19 @@ import os
 
   extension FeedCollectionViewControllerIntegrated {
     private var currentBackgroundState: FeedBackgroundState {
-      switch stateManager.contentState {
+      let content = stateManager.contentState
+      if content == .empty || content == .filteredEmpty, let action = stateManager.feedModel.pageAction {
+        let generation = feedGeneration
+        return .emptyPage(
+          action, failure: stateManager.paginationError, filtered: content == .filteredEmpty
+        ) { [weak self] in
+          guard let self, generation == self.feedGeneration,
+            self.stateManager.feedModel.pageAction == action
+          else { return }
+          self.requestPage(action)
+        }
+      }
+      switch content {
       case .error:
         let loadError = stateManager.feedLoadError ?? NetworkError.connectionFailed
         return .error(error: loadError) { [weak self] in
@@ -2321,6 +2335,8 @@ import os
             .buttonStyle(.catbird(.primary, size: .md))
         }
         .background(Color.clear)
+      case .emptyPage(let action, let failure, let filtered, let perform):
+        emptyPageView(action, failure: failure, filtered: filtered, perform: perform)
       case .filteredEmpty(let editFilters, let clearQuickFilters):
         FilteredEmptyFeedStateView(
           onEditFilters: editFilters,
@@ -2330,11 +2346,51 @@ import os
       }
     }
 
+    @ViewBuilder
+    private func emptyPageView(
+      _ action: FeedModel.PageAction, failure: Error?, filtered: Bool, perform: @escaping () -> Void
+    ) -> some View {
+      let page = VStack(spacing: Space.md) {
+        if let failure {
+          ErrorStateView(
+            error: failure, title: String(localized: "Couldn’t Load More Posts"),
+            serverTarget: .appView, style: .overlay, retryAction: perform
+          )
+        } else {
+          CatbirdEmptyState(
+            "No posts to show on this page.",
+            message: action == .loadMore ? "There may be more posts ahead." : "Refresh to check for new posts."
+          ) {
+            Button(action.title, action: perform)
+              .buttonStyle(.catbird(.primary, size: .lg))
+              .accessibilityIdentifier(action == .loadMore ? "feed.page.loadMore" : "feed.page.refresh")
+          }
+        }
+        if filtered {
+          FeedFilterRecoveryActions(
+            onEditFilters: { [weak self] in self?.sceneContext.presentSettings(.followingFeed) },
+            onClearQuickFilters: { [weak self] in
+              Task { @MainActor in await self?.stateManager.clearQuickFiltersAndReload() }
+            }
+          )
+          .padding(.bottom, Space.xl)
+        }
+      }
+      ViewThatFits(in: .vertical) {
+        page.fixedSize(horizontal: false, vertical: true)
+        ScrollView { page }
+      }
+    }
+
     private func configureFooterCell(_ cell: FeedPaginationFooterCell) {
-      cell.configure(state: currentFooterState, fontManager: stateManager.appState.fontManager) { [weak self] in
-        guard let self else { return }
-        Task { @MainActor in
-          await self.stateManager.loadMore()
+      let state = currentFooterState
+      let generation = feedGeneration
+      cell.configure(state: state, fontManager: stateManager.appState.fontManager) { [weak self] in
+        guard let self, generation == self.feedGeneration, self.currentFooterState == state else { return }
+        if case .action(let action) = state {
+          self.requestPage(action)
+        } else if state == .failed {
+          self.requestPage(.loadMore)
         }
       }
     }
@@ -2343,6 +2399,12 @@ import os
     /// a retry after a failed page, or a quiet end-of-feed line.
     var currentFooterState: FeedPaginationFooterState {
       if stateManager.paginationError != nil { return .failed }
+      let model = stateManager.feedModel
+      if model.usesCommunityPagination {
+        if stateManager.isLoading || model.isLoadingMore { return .loading }
+        if let action = model.pageAction { return .action(action) }
+        if !model.hasMore { return .end }
+      }
       if stateManager.hasReachedEnd { return .end }
       return .loading
     }
@@ -2361,6 +2423,13 @@ import os
 
       let currentState = currentBackgroundState
 
+      // An empty collection has no accessible cells. Expose its hosted
+      // controls directly, then restore UIKit's row navigation on success.
+      if let background = collectionView.backgroundView,
+        collectionView.accessibilityElements?.first as? UIView === background
+      {
+        collectionView.accessibilityElements = nil
+      }
       if currentState.isContent {
         // Remove background when showing content
         collectionView.backgroundView = nil
@@ -2386,6 +2455,11 @@ import os
           collectionView.backgroundView = host.view
           backgroundHostingController = host
         }
+        if case .emptyPage = currentState, dataSource.snapshot().numberOfItems == 0,
+          let background = collectionView.backgroundView
+        {
+          collectionView.accessibilityElements = [background]
+        }
       }
     }
 
@@ -2395,6 +2469,7 @@ import os
 
   enum FeedPaginationFooterState: Equatable {
     case loading
+    case action(FeedModel.PageAction)
     case failed
     case end
   }

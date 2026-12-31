@@ -266,20 +266,6 @@
       }
     }
 
-    func handleClusterTrendSelection(_ trend: ClusterTrendItem) {
-      if let uri = self.appState.seedClusterTrendFeedPlaceholder(for: trend) {
-        self.sceneContext.navigationManager.navigate(to: .feed(uri), in: 1)
-        return
-      }
-      if let client = self.appState.atProtoClient {
-        let term = trend.resolvedDisplayName
-        self.setSearchBarText(term)
-        self.bridgeState.searchText = term
-        self.viewModel.searchQuery = term
-        self.viewModel.commitSearch(client: client)
-      }
-    }
-
     // MARK: - Sheet Presentations
 
     func presentAskCatbirdFromSearch(
@@ -338,22 +324,30 @@
     }
 
     func makeAllTrendingTopicsView() -> AllTrendingTopicsView {
-      AllTrendingTopicsView(
-        topics: self.viewModel.trendingTopics,
-        clusterTrends: self.viewModel.clusterTrends,
-        selectedSource: self.viewModel.effectiveTrendingSource,
+      let viewerRevision = self.appStateManager.settingsAccountContextRevision
+      return AllTrendingTopicsView(
+        liveModel: self.viewModel,
         onSelect: { [weak self] topic in
           self?.dismissActiveSheet {
             self?.handleTopicSelection(topic)
           }
         },
         onSelectClusterTrend: { [weak self] trend in
-          self?.dismissActiveSheet {
-            self?.handleClusterTrendSelection(trend)
+          guard let self, self.appStateManager.settingsAccountContextRevision == viewerRevision,
+            !self.sceneContext.isInvalidated, !self.appState.isAccountSwitchSuspended
+          else { return }
+          self.dismissActiveSheet { [weak self] in
+            guard let self, self.appStateManager.settingsAccountContextRevision == viewerRevision,
+              case .authenticated(let active) = self.appStateManager.lifecycle, active === self.appState,
+              self.viewModel.selectedTrendSource == .communities
+            else { return }
+            CommunityTrendNavigation.open(
+              trend, displayed: self.viewModel.clusterTrends, appState: self.appState, scene: self.sceneContext)
           }
         },
         onSelectSource: { [weak self] source in
-          self?.viewModel.selectedTrendSource = source
+          guard let self, !self.appState.isAccountSwitchSuspended else { return }
+          self.viewModel.selectedTrendSource = source
         }
       )
     }

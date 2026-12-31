@@ -111,7 +111,7 @@
         let firstCoordinator = initialView.makeCoordinator()
         let firstContainer = ExternalMediaWebViewContainer(frame: CGRect(x: 0, y: 0, width: 320, height: 200))
         let firstWebView = AutoPausingWKWebView(
-          frame: firstContainer.bounds, configuration: ExternalMediaWebView.makeConfiguration())
+          frame: firstContainer.bounds, configuration: PiPTest.makeTestConfiguration())
         firstWebView.pipCoordinator = coordinator
         firstWebView.sessionURL = url
         firstWebView.navigationDelegate = firstCoordinator
@@ -239,7 +239,7 @@
         defer { PiPTest.tearDown(window) }
 
         let baseURL = try #require(URL(string: "https://youtube.catbird.blue/?v=dQw4w9WgXcQ"))
-        let configuration = ExternalMediaWebView.makeConfiguration()
+        let configuration = PiPTest.makeTestConfiguration()
         let webView = AutoPausingWKWebView(
           frame: CGRect(x: 0, y: 0, width: 320, height: 200), configuration: configuration)
         webView.pipCoordinator = coordinator
@@ -262,7 +262,7 @@
           </html>
           """
         webView.loadHTMLString(html, baseURL: baseURL)
-        try await PiPTest.eventually(timeout: .seconds(5)) { navDelegate.didFinish }
+        try await PiPTest.waitForSubframeVideoNavigation(in: webView, navDelegate: navDelegate)
 
         // Page world must not see the presentation message handler.
         let pageHandlerType =
@@ -334,14 +334,6 @@
         #expect(audioSpy.activeOwners.isEmpty)
         #expect(webView.superview == nil)
       }
-    }
-  }
-
-  private final class PiPNavigationWaiter: NSObject, WKNavigationDelegate {
-    var didFinish = false
-
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-      didFinish = true
     }
   }
 #endif
