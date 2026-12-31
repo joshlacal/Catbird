@@ -418,9 +418,10 @@ struct CircleKeyHarness {
   let store: CircleKeyStore
   let manager: CircleKeyManager
 
-  init() {
+  init(memberHead: CircleKeyManager.MemberHeadReader? = nil) {
     store = CircleKeyStore(accountDID: KeyFixtures.owner.didString(), keychain: keychain)
-    manager = CircleKeyManager(crypto: crypto, store: store, transport: transport, ownerDID: KeyFixtures.owner)
+    manager = CircleKeyManager(
+      crypto: crypto, store: store, transport: transport, ownerDID: KeyFixtures.owner, memberHead: memberHead)
   }
 
   static let circleID = KeyFixtures.circle.circleId.description

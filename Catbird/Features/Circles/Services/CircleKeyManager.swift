@@ -36,7 +36,8 @@ actor CircleKeyManager {
   /// The exclusion reason of an account that has no encryption keys at all, as
   /// opposed to one whose keys could not be looked up or verified now.
   static let noPublishedEpoch = "no published Labyrinth epoch"
-  /// §6 rule 6 cadence: the current version is re-wrapped at least this often.
+  /// §6 rule 6 cadence: the current version is re-wrapped at least this often,
+  /// on top of the re-wrap that follows a member's published key change.
   static let weeklyRewrapInterval: TimeInterval = 7 * 24 * 3600
   /// Pending entry on a NEW Space whose D17 upgrade has not finished (its key,
   /// ACL or the old Space's `migratedTo` is still missing).
@@ -52,18 +53,25 @@ actor CircleKeyManager {
   let transport: any CircleTransport
   /// The signed-in account.
   nonisolated let ownerDID: DID
+  /// The epoch head a member publishes now, nil when they publish none. Only a
+  /// hint that a member's keys changed; the Rust layer looks up and verifies the
+  /// keys it wraps to.
+  typealias MemberHeadReader = @Sendable (DID) async throws -> Data?
+  let memberHead: MemberHeadReader?
   private var tail: Task<Void, Never>?
 
   init(
     crypto: any CircleOwnerCrypto,
     store: CircleKeyStore,
     transport: any CircleTransport,
-    ownerDID: DID
+    ownerDID: DID,
+    memberHead: MemberHeadReader? = nil
   ) {
     self.crypto = crypto
     self.store = store
     self.transport = transport
     self.ownerDID = ownerDID
+    self.memberHead = memberHead
   }
 
   // MARK: - Public API

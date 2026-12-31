@@ -335,7 +335,8 @@ private struct CircleStoryFailureView: View {
     case .unverifiable: "exclamationmark.shield"
     case .accessRemoved: "person.crop.circle.badge.xmark"
     case .encryptionUnavailable: "lock.slash"
-    default: "wifi.exclamationmark"
+    case .network: "wifi.exclamationmark"
+    default: "exclamationmark.triangle"
     }
   }
 
@@ -354,9 +355,9 @@ private struct CircleStoryFailureView: View {
           .accessibilityIdentifier("circles.story.failure")
       }
       .allowsHitTesting(false)
-      if failure == .network || failure == .encryptionUnavailable {
+      if failure.canRetry {
         Button(action: retry) {
-          Text("Try Again", comment: "Loads a story again after a network problem.")
+          Text("Try Again", comment: "Loads a story again after it could not be opened.")
         }
         .buttonStyle(.catbird(.primary, size: .md))
         .accessibilityIdentifier("circles.story.retry")

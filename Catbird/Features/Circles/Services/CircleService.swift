@@ -1239,10 +1239,12 @@ actor CircleService {
   }
 
   /// Finishes open member and key changes in every encrypted Circle this
-  /// account owns and says which ones need the owner's attention. Run on launch
-  /// and after a device or recovery method lost access. Without a saved member
-  /// list anywhere, nothing but that check goes over the network. A Circle that
-  /// fails is left out and tried again on the next run.
+  /// account owns, gives members who published new keys their access back, and
+  /// says which Circles need the owner's attention. Run on launch, when the app
+  /// comes back to the foreground, and after a device or recovery method lost
+  /// access. Without a saved member list anywhere, nothing but that check goes
+  /// over the network. A Circle that fails is left out and tried again on the
+  /// next run.
   func resumeOwnedCircles() async -> [CircleAttention] {
     guard let crypto = try? await requireCrypto(), let manager = try? await requireKeyManager() else { return [] }
     var result: [CircleAttention] = []
@@ -1259,13 +1261,19 @@ actor CircleService {
           let announced = try await manager.announceUnapproved(circle: circle, roster: roster)
           result.append(CircleAttention(circle: circle, roster: roster, newlyListed: announced))
         } catch {
+          Self.logger.notice("Circles: resuming deferred (\(CircleErrorLabel.text(for: error), privacy: .public))")
+          continue
+        }
+        do {
+          try await manager.reconcileEpochs(circle: circle)
+        } catch {
           Self.logger.notice(
-            "Circles: resuming deferred (\(String(describing: type(of: error)), privacy: .public))")
+            "Circles: refreshing members' access deferred (\(CircleErrorLabel.text(for: error), privacy: .public))")
         }
       }
     } catch {
       Self.logger.notice(
-        "Circles: could not look up owned Circles (\(String(describing: type(of: error)), privacy: .public))")
+        "Circles: could not look up owned Circles (\(CircleErrorLabel.text(for: error), privacy: .public))")
     }
     return result
   }

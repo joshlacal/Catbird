@@ -166,4 +166,24 @@ struct CircleMemberListScreenTests {
       ])
     #expect(await harness.transport.keyReasons.count == 1)
   }
+
+  @Test("The launch run also gives a member waiting for their keys access again, and reports the Circle if it can't")
+  func launchRunRefreshesAccess() async throws {
+    let harness = EncryptedManagementHarness()
+    try await harness.seedV1()
+    await harness.setMembers([EncryptedManagementHarness.bob])
+    await harness.transport.setCircles([EncryptedManagementHarness.encryptedCircle])
+    try await harness.store.setPendingRewrap(
+      spaceURI: EncryptedManagementHarness.encryptedCircle.uri.uriString(),
+      did: EncryptedManagementHarness.bob.didString(), reason: "epoch chain changed since last wrap")
+
+    await harness.crypto.setWrapError(CircleCryptoError.unavailable("offline"))
+    #expect(await harness.service.resumeOwnedCircles().count == 1)
+    #expect(await harness.transport.keyReasons.isEmpty)
+
+    await harness.crypto.setWrapError(nil)
+    #expect(await harness.service.resumeOwnedCircles().count == 1)
+    #expect(await harness.transport.keyReasons.count == 1)
+    #expect(await harness.crypto.wraps.last?.memberDIDs == [EncryptedManagementHarness.bob.didString()])
+  }
 }
