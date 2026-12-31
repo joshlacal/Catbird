@@ -38,6 +38,7 @@ struct AddFeedSheet: View {
             onOpenFeed: showFeed,
             onOpenProfile: { path.append(NavigationDestination.profile($0)) },
             onOpenPost: { path.append(NavigationDestination.post($0)) },
+            onBrowseCommunities: { path.append(NavigationDestination.communities()) },
             onOpenSceneExplorer: { isShowingSceneExplorer = true }
           )
           .id(sessionIdentity)
@@ -125,12 +126,14 @@ struct AddFeedSheet: View {
     }
     .sheet(isPresented: $isShowingSceneExplorer) {
       NavigationStack {
-        SceneIntelligenceOnboardingView(
-          mode: .tuneExistingFeed,
-          entryPoint: .explorer,
-          onComplete: { isShowingSceneExplorer = false },
-          onSkip: { isShowingSceneExplorer = false }
-        )
+        PlatformAgeProtectedContent(operation: .generalContent) {
+          SceneIntelligenceOnboardingView(
+            mode: .tuneExistingFeed,
+            entryPoint: .explorer,
+            onComplete: { isShowingSceneExplorer = false },
+            onSkip: { isShowingSceneExplorer = false }
+          )
+        }
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {
             Button("Close") { isShowingSceneExplorer = false }

@@ -29,35 +29,17 @@ struct TrendingFeedContent: Equatable {
   /// `TrendingTopicListCache.freshAge` unless `force` (pull to refresh) asks for new ones.
   @MainActor
   static func loadOutcome(appState: AppState, displayScale: CGFloat, force: Bool = false) async -> LoadOutcome {
-    let seededClusterTrends = seedCachedClusterTrends(appState: appState)
-    if !seededClusterTrends.isEmpty {
-      appState.trendingTopicMediaStore.registerClusterTrends(seededClusterTrends)
-    }
+    let viewerDID = appState.userDID
     refreshClusterTrendsInBackgroundIfNeeded(appState: appState, displayScale: displayScale, force: force)
     async let trends = loadTrends(appState: appState, displayScale: displayScale, force: force)
     async let videos = loadVideos(appState: appState, force: force)
     let (trendsResult, videosResult) = await (trends, videos)
-    let latestClusterTrends = seedCachedClusterTrends(appState: appState)
-    let resolvedClusterTrends = latestClusterTrends.isEmpty ? seededClusterTrends : latestClusterTrends
-    if !resolvedClusterTrends.isEmpty {
-      appState.trendingTopicMediaStore.registerClusterTrends(resolvedClusterTrends)
-      let effectiveSource = ClusterTrendFilter.effectiveSource(
-        requested: appState.appSettings.resolvedTrendingTopicsSource,
-        clusterTrends: resolvedClusterTrends,
-        isClusterTrendsAvailable: true
-      )
-      if effectiveSource == .communities {
-        appState.prefetchTopicPreviews(
-          clusterTrends: resolvedClusterTrends,
-          displayScale: displayScale,
-          owner: .timeline
-        )
-      }
-    }
+    // A refresh may have replaced or withdrawn the list while Global and videos loaded.
+    let current = appState.userDID == viewerDID ? seedCachedClusterTrends(appState: appState) : []
     return LoadOutcome(
       content: Self(
         trends: trendsResult.items,
-        clusterTrends: resolvedClusterTrends,
+        clusterTrends: current,
         videos: videosResult.items
       ),
       trendsFailed: trendsResult.failed,
@@ -99,27 +81,36 @@ struct TrendingFeedContent: Equatable {
     }
     let viewerDID = appState.userDID
     guard !viewerDID.isEmpty else { return }
-    if !force,
-      let cached = appState.trendingTopicMediaStore.cachedClusterTrends(for: viewerDID),
-      cached.isFresh
-    {
+    if !force, appState.trendingTopicMediaStore.cachedClusterTrends(for: viewerDID) != nil {
       return
     }
     Task { @MainActor in
       do {
-        let rawTrends = try await appState.trendingTopicMediaStore.fetchOrCoalesceClusterTrends(
+        _ = try await appState.trendingTopicMediaStore.fetchOrCoalesceClusterTrends(
           for: viewerDID,
           force: force
         ) { [appState] in
           try await Self.requestClusterTrends(appState: appState, client: client, viewerDID: viewerDID)
         }
-        guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID else {
-          return
-        }
-        Self.adoptClusterTrends(rawTrends, appState: appState, displayScale: displayScale)
+        guard !Task.isCancelled, appState.userDID == viewerDID, appState.atProtoClient === client else { return }
+        let current = seedCachedClusterTrends(appState: appState)
+        guard !current.isEmpty, appState.appSettings.resolvedTrendingTopicsSource == .communities else { return }
+        appState.prefetchTopicPreviews(clusterTrends: current, displayScale: displayScale, owner: .timeline)
       } catch {
         // Keep decoupled from Global trends, Trending Videos, and feed startup.
       }
+    }
+  }
+
+  @MainActor
+  static func withdrawTrend(for fetch: FetchType, version: UInt64?, appState: AppState) {
+    guard let version, case .feed(let uri) = fetch,
+      let trendID = ClusterTrendItem.parseTrendFeedURI(uri.uriString()),
+      !appState.isAccountSwitchSuspended, let client = appState.atProtoClient
+    else { return }
+    let viewerDID = appState.userDID
+    appState.trendingTopicMediaStore.lists.withdrawClusterTrend(trendID, for: viewerDID, version: version) {
+      try await Self.requestClusterTrends(appState: appState, client: client, viewerDID: viewerDID)
     }
   }
 
@@ -130,32 +121,15 @@ struct TrendingFeedContent: Equatable {
     client: ATProtoClient,
     viewerDID: String
   ) async throws -> [ClusterTrendItem] {
+    guard !appState.isAccountSwitchSuspended, appState.userDID == viewerDID,
+      appState.atProtoClient === client
+    else { throw CancellationError() }
     let intelService = LiveCatbirdIntelligenceService(appState: appState, client: client)
     let response = try await intelService.getLocalizedClusterTrends()
-    guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID else {
-      throw CancellationError()
-    }
+    guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID,
+      appState.atProtoClient === client
+    else { throw CancellationError() }
     return response.trends
-  }
-
-  /// Filters muted words, registers the trends, and prefetches previews when the timeline shows communities.
-  @MainActor
-  private static func adoptClusterTrends(
-    _ rawTrends: [ClusterTrendItem],
-    appState: AppState,
-    displayScale: CGFloat
-  ) {
-    let mutedWords = (try? appState.preferencesManager.getLocalPreferences())?.mutedWords ?? []
-    let prepared = ClusterTrendFilter.prepare(rawTrends, mutedWords: mutedWords)
-    guard !prepared.isEmpty else { return }
-    appState.trendingTopicMediaStore.registerClusterTrends(prepared)
-    if appState.appSettings.resolvedTrendingTopicsSource == .communities {
-      appState.prefetchTopicPreviews(
-        clusterTrends: prepared,
-        displayScale: displayScale,
-        owner: .timeline
-      )
-    }
   }
 
   /// Search, timeline, and the widget share one account-bound request. The widget

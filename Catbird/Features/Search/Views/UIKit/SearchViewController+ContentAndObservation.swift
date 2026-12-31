@@ -7,6 +7,9 @@
   extension SearchViewController {
     func reconcileContent() {
       guard self.isViewLoaded else { return }
+      self.bridgeState.communitySearch.discardUnlessCurrent(
+        CommunitySearchRequest(search: self.viewModel, appState: self.appState)
+      )
 
       let targetIndex = ContentType.allCases.firstIndex(of: self.viewModel.selectedContentType) ?? 0
       if self.searchController.searchBar.selectedScopeButtonIndex != targetIndex {
@@ -97,6 +100,8 @@
           SearchPostResultsHeaderView(
             viewModel: self.viewModel,
             appState: self.appState,
+            communitySearch: self.bridgeState.communitySearch,
+            path: self.pathBinding,
             onOpenFilters: { [weak self] in self?.presentFiltersSheet() }
           )
         )
@@ -145,7 +150,7 @@
     }
 
     private func makeHostedContentRootView() -> AnyView {
-      AnyView(
+      let root = AnyView(
         SearchHostedContentView(
           viewModel: self.viewModel,
           bridgeState: self.bridgeState,
@@ -168,10 +173,17 @@
           }
         )
       )
+      #if DEBUG
+        if let service = self.communityFixtureService {
+          return AnyView(root.environment(\.communityServiceOverride, service))
+        }
+      #endif
+      return root
     }
 
     private func removeDirectPostListController() {
       guard let postList = self.activePostListController else { return }
+      self.bridgeState.communitySearch.preserveFocus()
       postList.cancelTasks()
       postList.stopThemeObserver()
       postList.willMove(toParent: nil)
@@ -182,6 +194,7 @@
 
     private func removeHostedContentController() {
       guard let hosted = self.hostedContentController else { return }
+      self.bridgeState.communitySearch.preserveFocus()
       hosted.willMove(toParent: nil)
       hosted.view.removeFromSuperview()
       hosted.removeFromParent()
@@ -196,6 +209,7 @@
         suggestionsFillPage: SearchSuggestionsOverlayGate.suggestionsFillPage,
         isSearchFieldFocused: focused
       )
+      self.bridgeState.communitySearch.setSuggestionsCoverResults(hidesResults)
       self.hostedContentController?.view.accessibilityElementsHidden = hidesResults
       self.activePostListController?.view.accessibilityElementsHidden = hidesResults
       guard focused else {
@@ -232,6 +246,13 @@
           appState: self.appState,
           path: self.pathBinding,
           canUseAskCatbird: self.canUseAskCatbird,
+          onBrowseCommunities: { [weak self] in
+            guard let self, self.trimmedSearchText.isEmpty else { return }
+            self.restoreFocusAfterBrowsing = self.bridgeState.isSearchFieldFocused
+            self.deactivateSearchController(preservingQuery: self.bridgeState.searchText)
+            self.setSearchFieldFocused(false)
+            self.pathBinding.wrappedValue.append(NavigationDestination.communities())
+          },
           onCommitSearch: { [weak self] in self?.commitSearch() },
           onAskCatbird: { [weak self] query in
             self?.setSearchFieldFocused(false)
@@ -248,9 +269,7 @@
             self?.setSearchFieldFocused(false)
             self?.presentAllSavedSearchesSheet()
           },
-          onUpdateSearchText: { [weak self] updatedQuery in
-            self?.applyOperatorQueryUpdate(updatedQuery)
-          }
+          onUpdateSearchText: { [weak self] query in self?.applyOperatorQueryUpdate(query) }
         )
       )
     }
