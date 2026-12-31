@@ -61,6 +61,68 @@ struct SettingsPolishTests {
     #expect(legacyFeedServerMatches.contains { $0.target.screen == .providers && $0.target.control?.rawValue == "advanced.appView" })
   }
 
+  @Test("SettingsCatalog indexes Trending Topics Source with Discovery control ID and aliases")
+  func settingsCatalogTrendingTopicsSourceSearch() {
+    let expectedTarget = SettingsTarget(
+      screen: .discovery,
+      control: SettingsControlID(rawValue: "feed.trendingTopicsSource")
+    )
+    for query in ["Trending Topics Source", "communities", "global", "trending source"] {
+      let matches = SettingsCatalog.search(query)
+      #expect(
+        matches.contains { $0.title == "Trending Topics Source" && $0.target == expectedTarget },
+        "Expected query '\(query)' to resolve to Discovery's Trending Topics Source picker"
+      )
+    }
+  }
+
+  @Test("SettingsCatalog indexes Scan Encrypted Chat Images and Prioritize Followed Accounts")
+  func settingsCatalogReconciledControlsSearch() {
+    for query in ["sensitive content", "scan", "Scan Encrypted Chat Images"] {
+      let matches = SettingsCatalog.search(query)
+      #expect(
+        matches.contains {
+          $0.target.screen == .messages
+            && $0.target.control?.rawValue == "messages.sensitiveContentScanning"
+        },
+        "Expected query '\(query)' to match messages.sensitiveContentScanning"
+      )
+    }
+
+    for query in ["prioritize followed", "followed", "Prioritize Followed Accounts"] {
+      let matches = SettingsCatalog.search(query)
+      #expect(
+        matches.contains {
+          $0.target.screen == .threads
+            && $0.target.control?.rawValue == "feed.prioritizeFollowedUsers"
+        },
+        "Expected query '\(query)' to match feed.prioritizeFollowedUsers"
+      )
+    }
+  }
+
+  @Test("ThreadSettingsView resolves defaults and formats pending change summaries")
+  @MainActor
+  func threadSettingsViewResolutionAndPendingSummary() {
+    #expect(ThreadSettingsView.resolvedSort(from: nil) == "top")
+    #expect(ThreadSettingsView.resolvedSort(from: "hot") == "top")
+    #expect(ThreadSettingsView.resolvedSort(from: "newest") == "newest")
+    #expect(ThreadSettingsView.resolvedSort(from: "oldest") == "oldest")
+
+    #expect(ThreadSettingsView.resolvedPrioritizeFollowedUsers(from: nil) == true)
+    #expect(ThreadSettingsView.resolvedPrioritizeFollowedUsers(from: true) == true)
+    #expect(ThreadSettingsView.resolvedPrioritizeFollowedUsers(from: false) == false)
+
+    #expect(ThreadSettingsView.pendingChangeSummary(sort: nil, prioritizeFollowedUsers: nil) == nil)
+    let sortSummary = ThreadSettingsView.pendingChangeSummary(sort: "newest", prioritizeFollowedUsers: nil)
+    #expect(sortSummary?.contains("Latest") == true)
+    #expect(sortSummary?.contains("Bluesky") == true)
+
+    let prioritizeSummary = ThreadSettingsView.pendingChangeSummary(sort: nil, prioritizeFollowedUsers: false)
+    #expect(prioritizeSummary?.contains("Prioritize Followed Accounts: Off") == true)
+    #expect(prioritizeSummary?.contains("Bluesky") == true)
+  }
+
   // MARK: - #21 Image & Web Cache Storage Usage
 
   @Test("SettingsCacheUsage computes total bytes from image and web caches")
@@ -148,5 +210,14 @@ struct SettingsPolishTests {
       fileManager: fileManager
     )
     #expect(combined == expectedSinglePass)
+  }
+
+  @Test("Deprecated SwiftData properties retain default values on AppSettingsModel for store compatibility")
+  func deprecatedModelFieldsRetainDefaults() {
+    let model = AppSettingsModel(accountDID: "did:plc:deprecated-schema-check")
+    #expect(model.longPressDuration == 0.5)
+    #expect(model.shakeToUndo == true)
+    #expect(model.showSavedFeedSamples == false)
+    #expect(model.mlsMessageRetentionDays == 30)
   }
 }
