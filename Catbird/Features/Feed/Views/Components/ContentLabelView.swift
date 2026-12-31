@@ -146,18 +146,11 @@ struct ModerationCauseDetailsView: View {
   }
 
   private func resolvedSetting(for cause: ModerationCause) -> LabelPreference {
-    let policy = appState.moderationPolicy
-    guard policy.isConfirmed, policy.accountDID == appState.userDID else {
-      return cause.setting
-    }
-    let identifier = cause.definition.identifier
-    if let definedBy = cause.definition.definedBy,
-      let labelerPrefs = policy.prefs.labelers.first(where: { $0.did == definedBy }),
-      let scoped = labelerPrefs.labels[identifier]
-    {
-      return scoped
-    }
-    return policy.prefs.labels[identifier] ?? cause.setting
+    ModerationCausePreferenceActions.resolvedSetting(
+      for: cause,
+      policy: appState.moderationPolicy,
+      accountDID: appState.userDID
+    )
   }
 
   private func updateVisibility(for cause: ModerationCause, to newValue: LabelPreference) {
@@ -167,7 +160,13 @@ struct ModerationCauseDetailsView: View {
     let causeKey = cause.key
     let previous = overrides[causeKey] ?? resolvedSetting(for: cause)
     guard newValue != previous else { return }
-    let labelerDid = cause.definition.definedBy.flatMap { try? DID(didString: $0) }
+    let writes = ModerationCausePreferenceActions.writes(
+      for: cause,
+      preference: newValue,
+      policy: appState.moderationPolicy,
+      accountDID: account
+    )
+    guard !writes.isEmpty else { return }
     let manager = appState.preferencesManager
     let toastManager = appState.toastManager
     overrides[causeKey] = newValue
@@ -177,12 +176,7 @@ struct ModerationCauseDetailsView: View {
         if savingCauseKey == causeKey { savingCauseKey = nil }
       }
       do {
-        try await manager.setContentLabelVisibility(
-          label: cause.definition.identifier,
-          visibility: newValue.rawValue,
-          labelerDid: labelerDid,
-          expectedAccountDID: account
-        )
+        try await manager.updateContentLabelPreferences(writes, expectedAccountDID: account)
       } catch {
         guard appState.userDID == account else { return }
         overrides[causeKey] = previous
