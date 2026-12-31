@@ -14,6 +14,8 @@
     let onShowLabyrinthSettings: () -> Void
     let onShowChatCheckup: () -> Void
     let onRequestLeave: () -> Void
+    let onAddMembers: () -> Void
+    let onStartGroup: (MLSParticipantViewModel) -> Void
     let onSelectBlockTarget: (MLSConversationModerationTarget) -> Void
     let onSelectMemberToRemove: (MLSParticipantViewModel) -> Void
 
@@ -36,39 +38,46 @@
     }
 
     var body: some View {
-      Form {
-        encryptionSection
-        if let workspaceContext = controller.workspaceChannelContext {
-          workspaceChannelSection(workspaceContext)
-        }
-        groupDetailsSection
-        peopleSection
-        if controller.isInviteLinkAdmin {
-          MLSGroupInviteSettingsSection(
-            conversationId: conversationId,
-            groupTitle: controller.groupTitle ?? "",
-            groupDescription: controller.groupDescription,
-            inviteLinks: $controller.inviteLinks,
-            joinRequests: $controller.joinRequests,
-            isAdmin: controller.isInviteLinkAdmin,
-            onRefresh: { await controller.refreshInviteLinksAndRequests(appState: appState) }
-          )
-        }
-        recoverySection
-        actionsSection
-        if let detailsError = controller.groupInfoError {
-          Section {
-            CatbirdNotice(
-              tone: .danger,
-              message: Text(verbatim: detailsError),
-              onDismiss: { controller.groupInfoError = nil }
+      NavigationStack {
+        Form {
+          encryptionSection
+          if let workspaceContext = controller.workspaceChannelContext {
+            workspaceChannelSection(workspaceContext)
+          }
+          groupDetailsSection
+          peopleSection
+          if controller.isInviteLinkAdmin {
+            MLSGroupInviteSettingsSection(
+              conversationId: conversationId,
+              groupTitle: controller.groupTitle ?? "",
+              groupDescription: controller.groupDescription,
+              inviteLinks: $controller.inviteLinks,
+              joinRequests: $controller.joinRequests,
+              isAdmin: controller.isInviteLinkAdmin,
+              onRefresh: { await controller.refreshInviteLinksAndRequests(appState: appState) }
             )
           }
+          recoverySection
+          actionsSection
+          if let detailsError = controller.groupInfoError {
+            Section {
+              CatbirdNotice(
+                tone: .danger,
+                message: Text(verbatim: detailsError),
+                onDismiss: { controller.groupInfoError = nil }
+              )
+            }
+          }
+          technicalDetailsSection
         }
-        technicalDetailsSection
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .background(theme.surface(.grouped))
       }
     }
+  }
 
+  extension MacOSMLSConversationInspector {
     private var encryptionSection: some View {
       Section {
         Label {
@@ -194,6 +203,19 @@
             .fixedSize()
           }
         }
+        if Self.showsAddMembersButton(isInviteLinkAdmin: controller.isInviteLinkAdmin) {
+          Button(action: onAddMembers) {
+            Label {
+              Text(
+                "Add Members…",
+                comment: "Admin button in encrypted group info to invite or add new members"
+              )
+            } icon: {
+              Image(systemName: "person.badge.plus")
+            }
+          }
+          .accessibilityIdentifier("chatInfo.addMembers")
+        }
       }
     }
 
@@ -221,6 +243,21 @@
             set: { _ in controller.toggleMute(appState: appState) }
           )
         )
+        if let peer = Self.startGroupPeer(from: nonSelfParticipants) {
+          Button {
+            onStartGroup(peer)
+          } label: {
+            Label {
+              Text(
+                "Start Group with \(Self.memberDisplayName(peer))…",
+                comment: "Starts an encrypted group with the other person. %@ is their name."
+              )
+            } icon: {
+              Image(systemName: "person.2.fill")
+            }
+          }
+          .accessibilityIdentifier("chatInfo.startGroupWithPeer")
+        }
         Button("Leave Conversation…", role: .destructive) {
           onRequestLeave()
         }
@@ -251,6 +288,17 @@
           }
         }
       }
+    }
+
+    static func showsAddMembersButton(isInviteLinkAdmin: Bool) -> Bool {
+      isInviteLinkAdmin
+    }
+
+    static func startGroupPeer(
+      from nonSelfParticipants: [MLSParticipantViewModel]
+    ) -> MLSParticipantViewModel? {
+      guard nonSelfParticipants.count == 1 else { return nil }
+      return nonSelfParticipants.first
     }
 
     static func memberDisplayName(_ member: MLSParticipantViewModel) -> String {
