@@ -20,9 +20,9 @@ enum PostTranslationDecision: Sendable, Equatable {
 /// Remembers what `PostTranslationGate` decided for a post, including "nothing to translate".
 ///
 /// Language detection takes most of a millisecond, `Post` needs the answer several times per body
-/// evaluation, and the feed needs the same answer to choose between a native and a hosted row.
-/// Both ask here, so they cannot disagree, and the feed's background preparation has usually done
-/// the detection before the main thread needs it.
+/// evaluation, and a feed row needs the same answer to lay out its language line. Both ask here,
+/// so they cannot disagree, and the feed's background preparation has usually done the detection
+/// before the main thread needs it.
 final class PostTranslationCache: Sendable {
   typealias Detector =
     @Sendable (

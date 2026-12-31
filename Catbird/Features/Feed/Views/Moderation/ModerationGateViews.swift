@@ -23,11 +23,9 @@ struct ModerationContentGate<Content: View>: View {
   /// gate starts from `ModerationRevealStore`; setting it re-renders the gate.
   @State private var localReveal: ModerationRevealState?
   @Environment(AppState.self) private var appState
-  @Environment(\.catbirdTheme) private var theme
   @Environment(\.postID) private var postID
   @Environment(\.moderationRevealSubject) private var revealSubject
   @Environment(\.invalidateFeedRowHeight) private var invalidateFeedRowHeight
-  @Environment(\.embedCornerRadius) private var embedCornerRadius
 
   /// The post `ModerationRevealStore` records this gate's reveal under.
   private var storeSubject: String { revealSubject.isEmpty ? postID : revealSubject }
@@ -60,35 +58,7 @@ struct ModerationContentGate<Content: View>: View {
   }
 
   private var gateBar: some View {
-    HStack(alignment: .center, spacing: Space.sm) {
-      Image(systemName: ui.noOverride ? "lock.fill" : (revealed ? "eye" : "eye.slash"))
-        .catbirdSymbol(.row)
-        .foregroundStyle(theme.text(.secondary))
-        .accessibilityHidden(true)
-      Text(ModerationPresentation.title(for: ui))
-        .appFont(AppTextRole.subheadline.weight(.medium))
-        .foregroundStyle(theme.text(.secondary))
-        .lineLimit(1)
-      Spacer(minLength: 0)
-      if ui.noOverride {
-        Text(ModerationGateText.lockedLabel(for: ui))
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(theme.text(.secondary))
-          .accessibilityHint(ModerationGateText.explanation(for: ui))
-      } else {
-        Button(revealed ? "Hide" : "Show") {
-          setRevealed(!revealed)
-        }
-        .buttonStyle(.catbird(.quiet, size: .sm))
-        .accessibilityHint(revealed ? "Hides the content" : "Shows the content")
-        .accessibilityIdentifier("moderation.contentGate.toggle")
-      }
-    }
-    .padding(.horizontal, Space.md)
-    .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget, alignment: .leading)
-    .catbirdCard(.embed, radius: embedCornerRadius)
-    .accessibilityElement(children: .contain)
-    .accessibilityIdentifier("moderation.contentGate")
+    ModerationContentGateBar(moderation: ui, isRevealed: revealed) { setRevealed(!revealed) }
   }
 
   private func setRevealed(_ isRevealed: Bool) {
@@ -102,6 +72,45 @@ struct ModerationContentGate<Content: View>: View {
       }
     }
     invalidateFeedRowHeight?()
+  }
+}
+
+/// The body gate's own bar: what conceals the content, and Show or Hide, or who locked it.
+struct ModerationContentGateBar: View {
+  let moderation: ModerationUI
+  let isRevealed: Bool
+  let onToggle: () -> Void
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.embedCornerRadius) private var embedCornerRadius
+
+  var body: some View {
+    HStack(alignment: .center, spacing: Space.sm) {
+      Image(systemName: moderation.noOverride ? "lock.fill" : (isRevealed ? "eye" : "eye.slash"))
+        .catbirdSymbol(.row)
+        .foregroundStyle(theme.text(.secondary))
+        .accessibilityHidden(true)
+      Text(ModerationPresentation.title(for: moderation))
+        .appFont(AppTextRole.subheadline.weight(.medium))
+        .foregroundStyle(theme.text(.secondary))
+        .lineLimit(1)
+      Spacer(minLength: 0)
+      if moderation.noOverride {
+        Text(ModerationGateText.lockedLabel(for: moderation))
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(theme.text(.secondary))
+          .accessibilityHint(ModerationGateText.explanation(for: moderation))
+      } else {
+        Button(isRevealed ? "Hide" : "Show", action: onToggle)
+          .buttonStyle(.catbird(.quiet, size: .sm))
+          .accessibilityHint(isRevealed ? "Hides the content" : "Shows the content")
+          .accessibilityIdentifier("moderation.contentGate.toggle")
+      }
+    }
+    .padding(.horizontal, Space.md)
+    .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget, alignment: .leading)
+    .catbirdCard(.embed, radius: embedCornerRadius)
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("moderation.contentGate")
   }
 }
 

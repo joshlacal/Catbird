@@ -2,42 +2,14 @@
 import Foundation
 import Petrel
 
-// MARK: - Native Feed Rows Switch
-
-/// The kill switch for native feed rows, for A/B comparison and support. Native rows are on
-/// unless the app was launched with `--native-feed-rows=off` or the `nativeFeedRowsDisabled`
-/// user default is set; every post then keeps the hosted SwiftUI row.
-enum NativeFeedRows {
-  static var isEnabled: Bool {
-    !ProcessInfo.processInfo.arguments.contains("--native-feed-rows=off")
-      && !UserDefaults.standard.bool(forKey: "nativeFeedRowsDisabled")
-  }
-}
-
 // MARK: - Native Feed Row Support
 
-/// Whether a feed post renders in a native UIKit cell or keeps the SwiftUI
-/// `FeedPostRow`. A post renders natively only when every feature the SwiftUI
-/// row would show for it is supported natively; anything else is hosted, so a
-/// native row never silently drops a feature.
-enum NativeFeedRowSupport: Equatable {
-  case native
-  case hosted(Reason)
-
-  /// The first unsupported feature found, in the order `classify` checks them.
-  enum Reason: String, Equatable, CaseIterable, Sendable {
-    case disabled, decodeFailed, recordNotPost, embed, replyContext, reason, threadSlice, rowFilter,
-        pendingClassification, moderation, avatarConcealment, translationRequested, externalMediaRequested, readingTime,
-        topic, pronouns, automated, pinned, customFacet, liveStatus, blockedAuthor
-  }
-
-  /// The inputs the classifier cannot read from the post. The device language is
-  /// passed in, never read from `Locale.current`. A classification is still not a
-  /// pure function of its arguments: the live-status check compares the status
-  /// expiry with the current date, so the same post can classify differently
-  /// once its live status lapses.
+  /// Reads a feed entry for its row: which embeds the row draws in UIKit and which it hands to the SwiftUI
+  /// view the other screens use, and which language line a post shows.
+  enum NativeFeedRowSupport {
+    /// What the reader's settings make of a post. The device language is passed in, never read from
+    /// `Locale.current`.
   struct Settings: Equatable, Sendable {
-    let isEnabled: Bool
     /// Base language code of the device, computed as
     /// `Locale.current.language.baseLanguageCode?.lowercased() ?? "en"`, which is how
     /// `Post.swift` derives its translation target.
@@ -50,14 +22,12 @@ enum NativeFeedRowSupport: Equatable {
       fileprivate let readableLanguages: Set<String>
 
       init(
-        isEnabled: Bool,
         deviceLanguageCode: String,
         preferredContentLanguages: Set<String>,
         showLanguageIndicators: Bool,
         showReadingTimeEstimates: Bool,
         externalMedia: ExternalMediaSettings = ExternalMediaSettings()
       ) {
-      self.isEnabled = isEnabled
       self.deviceLanguageCode = deviceLanguageCode
       self.preferredContentLanguages = preferredContentLanguages
       self.showLanguageIndicators = showLanguageIndicators
@@ -67,8 +37,7 @@ enum NativeFeedRowSupport: Equatable {
     }
 
     static func == (lhs: Settings, rhs: Settings) -> Bool {
-      lhs.isEnabled == rhs.isEnabled
-        && lhs.deviceLanguageCode == rhs.deviceLanguageCode
+        lhs.deviceLanguageCode == rhs.deviceLanguageCode
         && lhs.preferredContentLanguages == rhs.preferredContentLanguages
         && lhs.showLanguageIndicators == rhs.showLanguageIndicators
         && lhs.showReadingTimeEstimates == rhs.showReadingTimeEstimates
@@ -86,9 +55,9 @@ enum NativeFeedRowSupport: Equatable {
       case consent
       /// A GIF that loops in the post.
       case gif
-      /// Something only the SwiftUI card draws: a GIF link with no video behind it, or the reader's
-      /// choice to hide the site.
-      case hosted
+      /// Something only the link's SwiftUI card draws: a GIF link with no video behind it, or the
+      /// reader's choice to hide the site.
+      case card
     }
 
     /// What the reader allows for links to media sites, and what that makes of a link in a native row.
@@ -121,11 +90,11 @@ enum NativeFeedRowSupport: Equatable {
         guard let provider = ExternalMediaSite.provider(for: url) else { return .link }
         switch consents[provider] ?? .undecided {
         case .hide:
-          return .hosted
+          return .card
         case .undecided:
           return .consent
         case .allow:
-          if ExternalMediaSite.isGifHost(url) { return ExternalGif(url: url) == nil ? .hosted : .gif }
+          if ExternalMediaSite.isGifHost(url) { return ExternalGif(url: url) == nil ? .card : .gif }
           guard playsInPosts, let mediaType = ExternalMediaType.detect(from: url) else { return .link }
           return .player(siteName: mediaType.siteName)
         }
@@ -133,202 +102,67 @@ enum NativeFeedRowSupport: Equatable {
   }
 }
 
+  /// One post of a thread the feed shows as one row.
+  struct FeedRowSlicePost: Sendable {
+    let postBox: NativeFeedRowPostBox
+    /// The author of the post this one replies to.
+    let parentAuthor: EquatableBox<AppBskyActorDefs.ProfileViewBasic>?
+  }
+
 // MARK: - Classification Input
 
 extension NativeFeedRowSupport {
-  /// What `classify` reads from a feed entry, as values: the decoded entry and its thread and
-  /// filter state. Captured on the main actor, where the SwiftData model is read, so the entry
-  /// can be classified off it.
+    /// What a feed entry shows, as values: the decoded entry and its thread and filter state. Captured on
+    /// the main actor, where the SwiftData model is read, so the row can be built off it.
   struct Entry: Sendable {
     /// The decoded feed entry, boxed by reference so capturing on the main actor and moving into
     /// off-main preparation batches avoids copying the ~7.5 KB `FeedViewPost` struct.
     let itemBox: EquatableBox<AppBskyFeedDefs.FeedViewPost>?
     var item: AppBskyFeedDefs.FeedViewPost? { itemBox?.value }
-    let threadDisplayMode: String?
-    /// For 2-post `expanded` slices produced by `FeedTuner`, holds the 2 slice posts `[parent, child]`
-    /// so they render natively in `NativeFeedPostCell` with identical geometry to `FeedExpandedThread`.
-    let twoPostSliceParentBox: NativeFeedRowPostBox?
-    let twoPostSliceChildURI: ATProtocolURI?
-    let smartFilterCollapseRuleID: String?
-    let isSmartFilterPending: Bool
+      /// The posts of a thread the feed shows as one row, top to bottom. Empty for any other entry.
+      let slice: [FeedRowSlicePost]
+      /// How many posts the thread leaves out after its first one; `nil` when it shows all of `slice`.
+      let hiddenPostCount: Int?
+      /// The Smart Filter that collapses the entry, if one does.
+      let collapsingRuleID: String?
 
     @MainActor
     init(_ cached: CachedFeedViewPost) {
       itemBox = try? cached.feedViewPostBox
-      threadDisplayMode = cached.threadDisplayMode
-      if cached.threadDisplayMode == "expanded",
-         let items = cached.sliceItems, items.count == 2 {
-        twoPostSliceParentBox = NativeFeedRowPostBox(items[0].post)
-        twoPostSliceChildURI = items[1].post.uri
-      } else {
-        twoPostSliceParentBox = nil
-        twoPostSliceChildURI = nil
+        collapsingRuleID = cached.smartFilterCollapseRuleID
+        let items = cached.displayedSliceItems
+        hiddenPostCount = cached.threadDisplayMode == "collapsed" ? cached.threadHiddenCount ?? 0 : nil
+        slice = items.map {
+          FeedRowSlicePost(
+            postBox: NativeFeedRowPostBox($0.post), parentAuthor: $0.parentAuthor.map { EquatableBox($0) })
       }
-      smartFilterCollapseRuleID = cached.smartFilterCollapseRuleID
-      isSmartFilterPending = cached.isSmartFilterPending
     }
   }
 }
 
-// MARK: - Classification
-
-extension NativeFeedRowSupport {
-  /// Renders standard text posts, repost banners, 2-post reply context rows (parent post + reply),
-  /// 2-post expanded thread slices, 1–4 image grids, photo galleries (1–4 grid / 5+ horizontal
-  /// carousel), inline HLS videos & Bluesky GIFs, standard web link cards, quote post cards
-    /// (including up to 4 quoted images, gallery photos, web link cards, videos, and nested
-  /// `recordWithMedia`), and image/gallery/video/web-link+quote `recordWithMedia` embeds natively.
-  /// Each check mirrors the condition under which the SwiftUI row shows a feature that stays hosted:
-  /// - unsupported embeds (Tenor/Giphy/Klipy/rich webview providers, StandardSite,
-    ///   moderated/blurred/labeled embeds, non-post/blocked/muted/moderated quotes)
-  /// - pin reasons, ordinary replies with missing or unsupported parents, and 3+/collapsed threads
-  /// - Smart Filter states: `FeedPostRow`
-  /// - moderation gates, chips, the hidden row and avatar placeholder: `PostContentLayout`
-    /// - tags and custom facets (Bluemoji): `Post`
-  /// - blocked-content card: `PostView.detectPostError`; live ring: `AuthorAvatarColumn`
-  /// - reading time: `PostContentLayout.postHeader`
-    ///
-    /// The language name and the "Translate from" button are native. A translation is not: a tap on
-    /// the button hosts that one post (`NativeFeedRowCoordinator.requestTranslation`).
-  @MainActor
-  static func classify(
-    _ cached: CachedFeedViewPost, moderation: PostModerationPresentation, settings: Settings,
-    policy: ModerationPolicy? = nil
-  ) -> NativeFeedRowSupport {
-    guard settings.isEnabled else { return .hosted(.disabled) }
-    return classify(Entry(cached), moderation: moderation, settings: settings, policy: policy)
+  extension CachedFeedViewPost {
+    /// The posts of the thread this entry shows as one row, top to bottom: every post of an expanded
+    /// thread, or the first and the last two of a collapsed one. Empty when it shows a single post.
+    var displayedSliceItems: [FeedSliceItem] {
+      switch threadDisplayMode {
+      case "expanded":
+        return sliceItems ?? []
+      case "collapsed":
+        guard let items = sliceItems, items.count >= 3 else { return [] }
+        return [items[0]] + items.suffix(2)
+      default:
+        return []
+      }
+    }
   }
 
-  /// `classify` for an entry captured as values, which can run off the main actor. It gives the
-  /// same result as classifying the cached post the entry was captured from.
-  static func classify(
-    _ entry: Entry, moderation: PostModerationPresentation, settings: Settings,
-    policy: ModerationPolicy? = nil
-  ) -> NativeFeedRowSupport {
-    guard settings.isEnabled else { return .hosted(.disabled) }
-    guard let item = entry.item else { return .hosted(.decodeFailed) }
-    guard let post = item.post.record.decoded(AppBskyFeedPost.self) else {
-      return .hosted(.recordNotPost)
-    }
-      if let embed = item.post.embed,
-        !supportsEmbed(embed, moderation: moderation, policy: policy, media: settings.externalMedia)
-      {
-      return .hosted(.embed)
-    }
-    if let reason = item.reason {
-      switch reason {
-      case .appBskyFeedDefsReasonRepost:
-        break
-      case .appBskyFeedDefsReasonPin, .unexpected:
-        return .hosted(.reason)
-      }
-    }
-    if let mode = entry.threadDisplayMode {
-      if mode == "collapsed" {
-        return .hosted(.threadSlice)
-      }
-      if mode == "expanded" {
-        // 2-post expanded slices (`FeedTuner` parent + reply pair) render identically to a
-        // standard 2-post native reply row (`parentPost` with `replyIndicator == nil` + main post).
-        guard item.reason == nil,
-              let parentBox = entry.twoPostSliceParentBox,
-              entry.twoPostSliceChildURI == item.post.uri,
-              supportsParentPost(parentBox.post, settings: settings, policy: policy) else {
-          return .hosted(.threadSlice)
-        }
-      }
-    }
-    if entry.threadDisplayMode != "expanded", let reply = item.reply {
-      if item.reason == nil {
-        // Standard 2-post reply row (including optional grandparent "In reply to @handle" banner
-        // on the parent post). Non-post or unsupported parents remain hosted.
-        guard case .appBskyFeedDefsPostView(let parentPost) = reply.parent,
-              supportsParentPost(parentPost, settings: settings, policy: policy) else {
-          return .hosted(.replyContext)
-        }
-      } else if case .appBskyFeedDefsReasonRepost = item.reason {
-        // Reposted replies show no parent post row (`EnhancedFeedPost.FeedStandardThread`);
-        // they render the repost banner plus an optional "In reply to @parentHandle" line when
-        // `reply.parent` is a `postView`.
-      } else {
-        return .hosted(.replyContext)
-      }
-    }
-    if entry.smartFilterCollapseRuleID != nil {
-      return .hosted(.rowFilter)
-    }
-    if entry.isSmartFilterPending { return .hosted(.pendingClassification) }
-    if let postReason = unsupportedPostReason(
-      postView: item.post, feedPost: post, moderation: moderation, settings: settings,
-      policy: policy, checkPinned: true
-    ) {
-      return .hosted(postReason)
-    }
-    return .native
-  }
+  // MARK: - Embeds and Languages
 
-  /// Whether a reply's parent `PostView` passes every native post & moderation check.
-  private static func supportsParentPost(
-    _ parentPost: AppBskyFeedDefs.PostView,
-    settings: Settings,
-    policy: ModerationPolicy?
-  ) -> Bool {
-    guard let feedPost = parentPost.record.decoded(AppBskyFeedPost.self) else {
-      return false
-    }
-    let parentModeration: PostModerationPresentation
-    if let policy {
-      parentModeration = PostModerationPresentation.make(
-        post: parentPost, policy: policy, surface: .contentList, listFilterExemptDID: nil)
-    } else {
-      // Without a policy, conservatively keep any moderation-labeled parent post hosted
-      // (excluding self-declared "bot" labels, which render natively as an automation badge).
-      if !(parentPost.labels ?? []).isEmpty
-          || hasNonAutomationAuthorLabels(parentPost.author.labels, authorDID: parentPost.author.did)
-          || !PostModerationPresentation.recordSelfLabelValues(parentPost.record).isEmpty {
-        return false
-      }
-      parentModeration = .empty
-    }
-      if let embed = parentPost.embed,
-        !supportsEmbed(embed, moderation: parentModeration, policy: policy, media: settings.externalMedia)
-      {
-      return false
-    }
-    return unsupportedPostReason(
-      postView: parentPost, feedPost: feedPost, moderation: parentModeration, settings: settings,
-      policy: policy, checkPinned: false
-    ) == nil
-  }
-
-    // periphery:ignore:parameters policy
-  private static func unsupportedPostReason(
-    postView: AppBskyFeedDefs.PostView,
-    feedPost: AppBskyFeedPost,
-    moderation: PostModerationPresentation,
-    settings: Settings,
-    policy: ModerationPolicy?,
-    checkPinned: Bool
-  ) -> Reason? {
-    if showsBlockedCard(for: postView.author) { return .blockedAuthor }
-    if moderation.hidesRow || moderation.concealsBody || !moderation.chips.isEmpty {
-      return .moderation
-    }
-    if moderation.concealsAvatar { return .avatarConcealment }
-    if postView.author.status?.isLiveNow == true { return .liveStatus }
-    if checkPinned, postView.viewer?.pinned == true { return .pinned }
-    if hasCustomFacet(feedPost) { return .customFacet }
-    if settings.showReadingTimeEstimates, PostReadingTime.minutes(for: feedPost.text) != nil {
-      return .readingTime
-    }
-      if feedPost.displayTopicValue != nil { return .topic }
-    return nil
-  }
-
+  extension NativeFeedRowSupport {
   // MARK: - Embed Support
 
-  /// Whether `embed` can be drawn natively without losing moderation gates, rich players,
-  /// consent prompts, or specialized cards.
+    /// Whether the row draws `embed` itself. Any other embed (one behind a moderation gate, a card of its
+    /// own kind, a quote that is missing or moderated) is drawn by `PostEmbed`, as on the other screens.
     static func supportsEmbed(
       _ embed: AppBskyFeedDefs.PostViewEmbedUnion,
       moderation: PostModerationPresentation,
@@ -391,10 +225,9 @@ extension NativeFeedRowSupport {
     videoView.playlist.url != nil
   }
 
-    /// Standard web link cards render natively, and so do links to media sites (YouTube, Spotify, Tenor
-    /// and the rest) when `media` is given: `ExternalMediaSettings.treatment(for:)` says how. Without it,
-    /// as for a link inside a quoted post, media links stay hosted. So do `StandardSiteCard`
-    /// publications, and moderated or labeled links.
+    /// Whether the row draws a link's card itself: a plain web link, and a link to a media site (YouTube,
+    /// Spotify, Tenor and the rest) when `media` is given, where `ExternalMediaSettings.treatment(for:)`
+    /// says how. It is not given for a link inside a quoted post.
     static func supportsExternal(
       _ external: AppBskyEmbedExternal.ViewExternal,
       policy: ModerationPolicy?,
@@ -418,11 +251,11 @@ extension NativeFeedRowSupport {
       return false
     }
       guard let media else { return ExternalMediaSite.provider(for: url) == nil }
-      return media.treatment(for: url) != .hosted
+      return media.treatment(for: url) != .card
   }
 
-  /// Standard post quote cards (`viewRecord`) with no moderation gates, no mute/block state,
-    /// non-automated author, and at most one nested embed render natively.
+    /// Whether the row draws a quote's card itself: a quoted post with no moderation gate, no muted or
+    /// blocked author and at most one embed.
   static func supportsQuoteRecord(
     _ record: AppBskyEmbedRecord.ViewRecordUnion,
     policy: ModerationPolicy?
@@ -494,23 +327,14 @@ extension NativeFeedRowSupport {
     labels?.contains { !($0.val == "bot" && $0.src == authorDID) } ?? false
   }
 
-  /// `Post` enriches facet features Petrel does not model (`blue.moji.richtext.facet`)
-  /// into inline emoji images. `FeedPostTextBuilder` copies only link runs, so a
-  /// post carrying any such feature would show its `:alias:` text instead.
-  private static func hasCustomFacet(_ post: AppBskyFeedPost) -> Bool {
+    /// Whether the post has custom emoji (`blue.moji.richtext.facet`), a facet Petrel does not model.
+    static func hasCustomFacet(_ post: AppBskyFeedPost) -> Bool {
     post.facets?.contains { facet in
       facet.features.contains { feature in
         if case .unexpected = feature { return true }
         return false
       }
     } ?? false
-  }
-
-  /// `PostView.detectPostError` replaces the post with the blocked-content card
-  /// when the author blocked the viewer. The viewer's own blocks are never
-  /// shown there (`shouldShowBlockedContent` is false).
-  private static func showsBlockedCard(for author: AppBskyActorDefs.ProfileViewBasic) -> Bool {
-    author.viewer?.blockedBy == true
   }
 
     /// What `Post` shows under its text for a post in another language.
@@ -522,8 +346,8 @@ extension NativeFeedRowSupport {
   }
 
     /// The line `Post` shows under this post's text (`Post.shouldShowTranslationButton`, then
-    /// `Post.indicatorLanguage`), or `nil` for none. Both ask the same cache, so the native and the
-    /// hosted row cannot disagree. The language to translate from comes from the text itself, so an
+    /// `Post.indicatorLanguage`), or `nil` for none. Both ask the same cache, so a feed row
+    /// and the other screens cannot disagree. The language to translate from comes from the text itself, so an
     /// untagged or mistagged post is judged by what it says.
     static func languageLine(for feedPost: AppBskyFeedPost, settings: Settings) -> LanguageLine? {
       guard !feedPost.text.isEmpty else { return nil }

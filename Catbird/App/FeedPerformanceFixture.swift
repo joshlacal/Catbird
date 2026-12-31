@@ -17,8 +17,6 @@
 //                                 timeline shows its trending interstitial at index 6
 //    --feed-perf-navigation       host the feed in the app's NavigationStack and destinations, to
 //                                 exercise taps and transitions (adds a navigation bar; not for timing)
-//    --native-feed-rows=off       render every post with the hosted SwiftUI row instead of the native
-//                                 UIKit cell, to compare the two (read by `NativeFeedRows.isEnabled`)
 //    --feed-perf-line-spacing=<s> the "Line spacing" setting: tight, normal (default) or relaxed
 //    --feed-perf-recorded         replay real feed entries instead of generated ones: a JSON array of
 //                                 `app.bsky.feed.defs#feedViewPost` objects read from
