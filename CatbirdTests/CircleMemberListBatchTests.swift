@@ -186,6 +186,8 @@ private actor ConcurrentResumeTransport: CircleTransport {
   let circles: [CircleSummary]
   let failingSpaces: Set<String>
   let barrier: RendezvousBarrier
+  /// Spaces whose first key read has met the others; later reads don't wait.
+  private var metSpaces: Set<String> = []
 
   init(circles: [CircleSummary], failingSpaces: Set<String>, barrier: RendezvousBarrier) {
     self.circles = circles
@@ -201,7 +203,7 @@ private actor ConcurrentResumeTransport: CircleTransport {
     if failingSpaces.contains(space.uriString()) {
       throw CircleError.upstreamUnavailable
     }
-    await barrier.arrive()
+    if metSpaces.insert(space.uriString()).inserted { await barrier.arrive() }
     return .testing([], latest: 1, raw: [:])
   }
 

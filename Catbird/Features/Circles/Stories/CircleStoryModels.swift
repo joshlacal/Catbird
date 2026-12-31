@@ -67,6 +67,8 @@ enum CircleStoryError: UserFacingLocalizedError, Equatable {
   case postedBeforeYouCouldRead
   case unverifiable
   case network
+  /// Something other than the connection went wrong; trying again may help.
+  case couldNotLoad
   case accessRemoved
   case unavailable
   case encryptionUnavailable
@@ -74,6 +76,14 @@ enum CircleStoryError: UserFacingLocalizedError, Equatable {
   case pictureTooLarge
   case postFailed
   case postUnconfirmed
+
+  /// Whether opening the story again may work.
+  var canRetry: Bool {
+    switch self {
+    case .network, .couldNotLoad, .encryptionUnavailable: true
+    default: false
+    }
+  }
 
   var errorDescription: String? {
     switch self {
@@ -90,6 +100,10 @@ enum CircleStoryError: UserFacingLocalizedError, Equatable {
       String(
         localized: "Check your connection and try again.",
         comment: "Story could not be loaded or changed because of a network problem.")
+    case .couldNotLoad:
+      String(
+        localized: "Something went wrong. Try again.",
+        comment: "Story could not be opened for a reason other than the connection.")
     case .accessRemoved:
       String(
         localized: "Your access to this Circle was removed.",

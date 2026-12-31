@@ -140,6 +140,16 @@ struct CircleSpaceUpdate {
     blob.lastRewrapAt = CircleKeyStore.formatDate(date)
   }
 
+  mutating func setMemberHead(did: String, head: Data) {
+    blob.memberHeads = (blob.memberHeads ?? [:]).merging([did: head.base64EncodedString()]) { _, new in new }
+  }
+
+  /// Forgets the heads of accounts that are not in `dids`.
+  mutating func keepMemberHeads(of dids: Set<String>) {
+    guard let heads = blob.memberHeads?.filter({ dids.contains($0.key) }) else { return }
+    blob.memberHeads = heads.isEmpty ? nil : heads
+  }
+
   mutating func setPendingRewrap(did: String, reason: String) {
     blob.pending[did] = reason
   }
@@ -181,7 +191,8 @@ private final class CircleKeyWipeGenerations: @unchecked Sendable {
 /// after first unlock on this device only, never synced. The item holds a JSON
 /// blob `{ "versions": { "<n>": { key, createdAt, reason, senderEpochHead?,
 /// recordCID? } }, "pending": { "<did>": "<reason>" }, "lastRewrapAt"?,
-/// "announced"?: [did], "migration"?: { eligible: [did], step } }`. These lists are roster-sensitive,
+/// "announced"?: [did], "memberHeads"?: { "<did>": "<base64>" },
+/// "migration"?: { eligible: [did], step } }`. These lists are roster-sensitive,
 /// so they live in the same encrypted item, never in a cache database.
 ///
 /// Decoded per-Space blobs are cached in memory for the active session, updated
@@ -289,6 +300,13 @@ actor CircleKeyStore {
 
   func lastRewrapAt(spaceURI: String) async throws -> Date? {
     try load(spaceURI).lastRewrapAt.flatMap(Self.parseDate)
+  }
+
+  /// By DID, the published epoch head each member had just before the last wrap
+  /// that covered every version they may read (non-secret; `reconcileEpochs`
+  /// wraps again for a member whose head is different now).
+  func memberHeads(spaceURI: String) async throws -> [String: Data] {
+    (try load(spaceURI).memberHeads ?? [:]).compactMapValues { Data(base64Encoded: $0) }
   }
 
   // MARK: Unapproved accounts
@@ -486,6 +504,7 @@ extension CircleKeyStore {
     var lastRewrapAt: String?
     var migration: Migration?
     var announced: [String]?
+    var memberHeads: [String: String]?
 
     init() {}
 
@@ -496,6 +515,7 @@ extension CircleKeyStore {
       lastRewrapAt = try container.decodeIfPresent(String.self, forKey: .lastRewrapAt)
       migration = try container.decodeIfPresent(Migration.self, forKey: .migration)
       announced = try container.decodeIfPresent([String].self, forKey: .announced)
+      memberHeads = try container.decodeIfPresent([String: String].self, forKey: .memberHeads)
     }
 
     /// This item with what only `legacy` holds (alpha-account move): every
@@ -507,12 +527,13 @@ extension CircleKeyStore {
       merged.lastRewrapAt = lastRewrapAt ?? legacy.lastRewrapAt
       merged.migration = migration ?? legacy.migration
       merged.announced = announced ?? legacy.announced
+      merged.memberHeads = memberHeads ?? legacy.memberHeads
       return merged
     }
 
     var isEmpty: Bool {
       versions.isEmpty && pending.isEmpty && lastRewrapAt == nil
-        && migration == nil && announced == nil
+        && migration == nil && announced == nil && memberHeads == nil
     }
   }
 }

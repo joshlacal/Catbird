@@ -282,19 +282,22 @@ extension CircleKeyManager {
   /// `resume`, then spec §6 rules 5–6:
   /// - Rule 5: wrap the current version again (reason `ownerEpochRotated`) when
   ///   the fresh record's `sender.senderEpochHead` differs from the stored one.
-  /// - Rule 6: member epoch heads are not visible here, so the current version
-  ///   is wrapped again (reason `memberEpochRotated`) when the last wrap is
-  ///   older than `weeklyRewrapInterval`. That bounds how long a member with new
-  ///   keys stays unable to open new posts. Members a wrap left out are retried
-  ///   through the pending list.
+  /// - Rule 6: a member who published new keys since the last wrap that covered
+  ///   them gets every version they may read again. A wrap for the current
+  ///   version (reason `memberEpochRotated`) also runs when the last one is
+  ///   older than `weeklyRewrapInterval`, which bounds the wait when a change
+  ///   could not be seen. Members a wrap left out are retried through the
+  ///   pending list.
   func reconcileEpochs(circle: CircleSummary) async throws {
     guard try Self.trustedOwner(circle) == ownerDID else { return }
     try await serialized(circle: circle) {
       let roster = try await self.finish(circle: circle, reason: "manualRotation").roster
       guard roster.isSettledForWrapping else { return }
       let view = try await self.serverView(circle)
-      if try await self.rewrapAfterEpochChange(circle: circle, roster: roster, view: view) { return }
-      try await self.rewrapPending(circle: circle, roster: roster, view: view)
+      if try await !self.rewrapAfterEpochChange(circle: circle, roster: roster, view: view) {
+        try await self.rewrapPending(circle: circle, roster: roster, view: view)
+      }
+      try await self.rewrapForChangedMembers(circle: circle, roster: roster, view: view)
     }
   }
 

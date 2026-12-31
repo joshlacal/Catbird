@@ -26,23 +26,25 @@ extension CircleKeyManager {
   /// history-pending clears are persisted in a single `CircleKeyStore` write.
   /// On partial failure, any already-uploaded outcomes are flushed to
   /// `CircleKeyStore` without clearing history-pending markers before rethrowing.
+  /// Returns the members every one of those records reached.
+  @discardableResult
   func rewrap(
     circle: CircleSummary, from: UInt64, current: UInt64, skipping: UInt64?, view: ServerView,
     reason: String? = nil
-  ) async throws {
-    guard from <= current else { return }
+  ) async throws -> Set<String> {
+    guard from <= current else { return [] }
     // Without it the pass would skip the current version and still succeed.
     try await requireKey(circle: circle, version: current)
     let space = circle.uri.uriString()
     let candidates = try await loadRewrapCandidates(
       circle: circle, from: from, current: current, skipping: skipping, reason: reason
     )
-    guard !candidates.isEmpty else { return }
+    guard !candidates.isEmpty else { return [] }
 
     let (outcomes, firstError) = await executeParallelRewraps(
       circle: circle, candidates: candidates, view: view
     )
-    try await persistRewrapOutcomes(space: space, outcomes: outcomes, firstError: firstError)
+    return try await persistRewrapOutcomes(space: space, outcomes: outcomes, firstError: firstError)
   }
 
   /// Serves this device's pending list. Entries of accounts that are no longer
@@ -166,11 +168,12 @@ extension CircleKeyManager {
     }
   }
 
+  /// Returns the members every outcome reached.
   private func persistRewrapOutcomes(
     space: String,
     outcomes: [CircleKeyWrapOutcome],
     firstError: (any Error)?
-  ) async throws {
+  ) async throws -> Set<String> {
     if let error = firstError {
       if !outcomes.isEmpty {
         try? await store.update(spaceURI: space) { batch in
@@ -200,5 +203,6 @@ extension CircleKeyManager {
         batch.clearPendingRewrap(did: did)
       }
     }
+    return satisfied
   }
 }
