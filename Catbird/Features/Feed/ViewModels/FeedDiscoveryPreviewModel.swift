@@ -74,7 +74,9 @@ final class FeedDiscoveryPreviewModel {
     let capturedGeneration = generation
     let provider = provider
     let request = Task {
-      if forceRefresh { await provider.invalidateCache(for: feed.uri) }
+      if forceRefresh || ClusterTrendItem.isClusterTrendFeedURI(feed.uri) {
+        await provider.invalidateCache(for: feed.uri)
+      }
       try Task.checkCancellation()
       return try await provider.fetchPreview(for: feed.uri)
     }

@@ -27,6 +27,12 @@ enum FetchType: Hashable, Sendable, CustomStringConvertible {
   /// Posts liked by a specific author
   case likes(String)
 
+  /// A scoped trend can keep its URI after its eligible posts and page offsets change.
+  var isClusterTrend: Bool {
+    guard case .feed(let uri) = self else { return false }
+    return ClusterTrendItem.isClusterTrendFeedURI(uri)
+  }
+
   /// Unique identifier for this fetch type (used for comparisons)
   var identifier: String {
     switch self {

@@ -48,7 +48,12 @@ struct FeedsDiscoverySettingsView: View {
           SettingsNavigationRow(title: "Discovery", summary: "Trending topics, videos and interests", systemImage: "sparkle.magnifyingglass", family: .feeds)
         }
         NavigationLink { IntelligenceOnboardingHubView() } label: {
-          SettingsNavigationRow(title: "Find Communities", summary: "Browse topics and groups, and pick feeds to follow", systemImage: "sparkles", family: .feeds)
+          SettingsNavigationRow(
+            title: "Find Communities",
+            summary: "Read public posts, save shortcuts, and review suggested feeds and people",
+            systemImage: "person.3.fill",
+            family: .feeds
+          )
         }.settingsControl(.init(rawValue: "intel.sceneExplorer"))
       } header: { Text("Discover") }
     }

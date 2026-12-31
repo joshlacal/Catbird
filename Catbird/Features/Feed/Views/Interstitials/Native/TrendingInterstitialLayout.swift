@@ -239,7 +239,7 @@ enum TrendingInterstitialLayoutEngine {
     String(localized: "Trending on Bluesky", comment: "Section heading for trending topics in the feed")
   }
   static var communitiesTopicsHeading: String {
-    String(localized: "Trending in Your Communities", comment: "Section heading for localized community trending topics in the feed")
+      String(localized: "Community trends", comment: "Automatic public trends with no claim of personalization")
   }
   static var videosHeading: String {
     String(localized: "Trending Videos", comment: "Section heading for trending videos in the feed")
