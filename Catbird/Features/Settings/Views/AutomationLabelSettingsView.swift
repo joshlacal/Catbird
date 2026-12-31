@@ -112,7 +112,7 @@ struct AutomationLabelSettingsView: View {
     
     @ViewBuilder
     private var profilePreview: some View {
-        HStack(spacing: 12) {
+    HStack(spacing: Space.md) {
       CatbirdAvatar(
         url: profileDetailed?.finalAvatarURL(),
         displayName: profileDetailed?.displayName,
@@ -122,8 +122,8 @@ struct AutomationLabelSettingsView: View {
         labels: profileDetailed?.labels
       )
             
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
+      VStack(alignment: .leading, spacing: Space.xs) {
+        HStack(spacing: Space.xs) {
                     Text(profileDetailed?.displayName ?? profileDetailed?.handle.description ?? "Your Name")
                         .appFont(AppTextRole.headline)
                         .lineLimit(1)
@@ -140,7 +140,7 @@ struct AutomationLabelSettingsView: View {
                 }
             }
         }
-        .padding(.vertical, 4)
+    .padding(.vertical, Space.xs)
         .redacted(reason: profileDetailed == nil ? .placeholder : [])
     }
     

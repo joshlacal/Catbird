@@ -14,6 +14,9 @@ struct ChatToolbarMenu: View {
     Menu {
       Button {
         Task {
+          ChatInboxTriageStore.clearAllManualUnread(accountDID: appState.userDID)
+          appState.updateChatUnreadCount()
+          appState.updateMLSUnreadCount()
           _ = await appState.chatManager.markAllConversationsAsRead()
           _ = await appState.markAllMLSConversationsAsRead()
         }
@@ -161,6 +164,10 @@ struct ChatToolbarMenu: View {
 struct ConversationContextMenu: ViewModifier {
   @Environment(AppState.self) private var appState
   let conversation: ChatBskyConvoDefs.ConvoView
+  var isPinned: Bool = false
+  var isEffectivelyUnread: Bool?
+  var onToggleRead: (() -> Void)?
+  var onTogglePin: (() -> Void)?
   var onRequestLeave: ((ChatBskyConvoDefs.ConvoView, Bool) -> Void)?
   @State private var showingSettings = false
   @State private var localLeavePrompt: ChatInboxPrompt?
@@ -171,53 +178,19 @@ struct ConversationContextMenu: ViewModifier {
     conversation.isOwnedGroupConversation(currentUserDID: appState.userDID)
   }
 
+  private var resolvedEffectivelyUnread: Bool {
+    isEffectivelyUnread
+      ?? (conversation.unreadCount > 0
+        || ChatInboxTriageStore.isManuallyUnread(
+          accountDID: appState.userDID,
+          conversationID: conversation.id
+        ))
+  }
+
   func body(content: Content) -> some View {
     content
       .contextMenu {
-        Button {
-          Task {
-            await appState.chatManager.markConversationAsRead(convoId: conversation.id)
-          }
-        } label: {
-          Label("Mark as Read", systemImage: "envelope.open")
-        }
-        .disabled(conversation.unreadCount == 0)
-
-        Button {
-          if conversation.muted {
-            Task { await appState.chatManager.unmuteConversation(convoId: conversation.id) }
-          } else {
-            Task { await appState.chatManager.muteConversation(convoId: conversation.id) }
-          }
-        } label: {
-          if conversation.muted {
-            Label("Unmute", systemImage: "bell")
-          } else {
-            Label("Mute", systemImage: "bell.slash")
-          }
-        }
-
-        Divider()
-
-        Button {
-          showingSettings = true
-        } label: {
-          Label("Conversation Info", systemImage: "info.circle")
-        }
-
-        Button(role: .destructive) {
-          if let onRequestLeave {
-            onRequestLeave(conversation, isOwnedGroup)
-          } else {
-            localLeavePrompt = .leaveBluesky(conversation, isOwnedGroup: isOwnedGroup)
-          }
-        } label: {
-          if isOwnedGroup {
-            Label("Lock & Leave Group", systemImage: "rectangle.portrait.and.arrow.right")
-          } else {
-            Label("Leave Conversation", systemImage: "rectangle.portrait.and.arrow.right")
-          }
-        }
+        contextMenuItems
       }
       .sheet(isPresented: $showingSettings) {
         ConversationManagementView(conversation: conversation)
@@ -235,19 +208,110 @@ struct ConversationContextMenu: ViewModifier {
         }
         Button(prompt.confirmButtonTitle, role: .destructive) {
           localLeavePrompt = nil
-          if case .confirmLeaveBluesky(let convo, let ownedGroup) = prompt.kind {
-            Task {
-              if ownedGroup {
-                await appState.chatManager.lockAndLeaveConversation(convoId: convo.id)
-              } else {
-                await appState.chatManager.leaveConversation(convoId: convo.id)
-              }
-            }
-          }
+          handleConfirmLeave(prompt)
         }
       } message: { prompt in
         Text(verbatim: prompt.message)
       }
+  }
+
+  @ViewBuilder
+  private var contextMenuItems: some View {
+    Button(action: handleToggleRead) {
+      if resolvedEffectivelyUnread {
+        Label("Mark as Read", systemImage: "envelope.open")
+      } else {
+        Label("Mark as Unread", systemImage: "envelope.badge")
+      }
+    }
+
+    if let onTogglePin {
+      Button(action: onTogglePin) {
+        if isPinned {
+          Label("Unpin", systemImage: "pin.slash")
+        } else {
+          Label("Pin", systemImage: "pin")
+        }
+      }
+    }
+
+    Button(action: handleToggleMute) {
+      if conversation.muted {
+        Label("Unmute", systemImage: "bell")
+      } else {
+        Label("Mute", systemImage: "bell.slash")
+      }
+    }
+
+    Divider()
+
+    Button {
+      showingSettings = true
+    } label: {
+      Label("Conversation Info", systemImage: "info.circle")
+    }
+
+    Button(role: .destructive) {
+      if let onRequestLeave {
+        onRequestLeave(conversation, isOwnedGroup)
+      } else {
+        localLeavePrompt = .leaveBluesky(conversation, isOwnedGroup: isOwnedGroup)
+      }
+    } label: {
+      if isOwnedGroup {
+        Label("Lock & Leave Group", systemImage: "rectangle.portrait.and.arrow.right")
+      } else {
+        Label("Leave Conversation", systemImage: "rectangle.portrait.and.arrow.right")
+      }
+    }
+  }
+
+  private func handleToggleRead() {
+    if let onToggleRead {
+      onToggleRead()
+      return
+    }
+    if resolvedEffectivelyUnread {
+      ChatInboxTriageStore.clearManualUnread(
+        accountDID: appState.userDID,
+        conversationID: conversation.id
+      )
+      appState.updateChatUnreadCount()
+      if conversation.unreadCount > 0 {
+        Task {
+          await appState.chatManager.markConversationAsRead(convoId: conversation.id)
+          appState.updateChatUnreadCount()
+        }
+      }
+    } else {
+      ChatInboxTriageStore.setManuallyUnread(
+        true,
+        accountDID: appState.userDID,
+        conversationID: conversation.id
+      )
+      appState.updateChatUnreadCount()
+    }
+  }
+
+  private func handleToggleMute() {
+    if conversation.muted {
+      Task { await appState.chatManager.unmuteConversation(convoId: conversation.id) }
+    } else {
+      Task { await appState.chatManager.muteConversation(convoId: conversation.id) }
+    }
+  }
+
+  private func handleConfirmLeave(_ prompt: ChatInboxPrompt) {
+    guard case .confirmLeaveBluesky(let convo, let ownedGroup) = prompt.kind else {
+      return
+    }
+    Task {
+      if ownedGroup {
+        await appState.chatManager.lockAndLeaveConversation(convoId: convo.id)
+      } else {
+        await appState.chatManager.leaveConversation(convoId: convo.id)
+      }
+    }
   }
 }
 

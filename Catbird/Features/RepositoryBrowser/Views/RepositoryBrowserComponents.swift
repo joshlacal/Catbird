@@ -43,129 +43,111 @@ struct RepositoryConfidenceBadge: View {
   }
 }
 
-// MARK: - Statistics & Metadata
+// MARK: - Archival Folio Primitives
 
-struct RepositoryStatisticBadge: View {
-  let label: LocalizedStringResource
-  let value: String
-  @Environment(\.catbirdTheme) private var theme
-
-  var body: some View {
-    VStack(alignment: .center, spacing: Space.hairline) {
-      Text(verbatim: value)
-        .appFont(AppTextRole.caption.weight(.semibold))
-      Text(label)
-        .appFont(AppTextRole.caption2)
-        .foregroundStyle(theme.text(.secondary))
-    }
-    .padding(.horizontal, Space.sm)
-    .padding(.vertical, Space.xs)
-    .background(theme.surface(.card))
-    .catbirdClip(.sm)
-  }
-}
-
-struct RepositoryMetadataItem: View {
-  let label: LocalizedStringResource
-  let value: String
-  @Environment(\.catbirdTheme) private var theme
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: Space.xs) {
-      Text(label)
-        .appFont(AppTextRole.caption)
-        .foregroundStyle(theme.text(.secondary))
-      Text(verbatim: value)
-        .appFont(AppTextRole.body.weight(.medium))
-    }
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(Space.lg)
-    .background(theme.surface(.card))
-    .catbirdClip(.sm)
-  }
-}
-
-struct RepositoryAnalyticsCard: View {
+/// Quiet uppercase section header with optional trailing action and bottom hairline rule.
+struct RepositoryFolioSectionHeader: View {
   let title: LocalizedStringResource
-  let value: String
-  let icon: String
-  let tone: CatbirdTone
+  var trailingActionTitle: LocalizedStringResource?
+  var trailingAction: (() -> Void)?
+
   @Environment(\.catbirdTheme) private var theme
 
   var body: some View {
-    let toneColor = tone.color(in: theme)
-    VStack(alignment: .leading, spacing: Space.sm) {
-      HStack {
-        Image(systemName: icon)
-          .foregroundStyle(toneColor)
+    VStack(spacing: 0) {
+      HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
         Text(title)
-          .appFont(AppTextRole.caption)
+          .appFont(AppTextRole.caption.weight(.medium))
+          .textCase(.uppercase)
+          .tracking(0.6)
           .foregroundStyle(theme.text(.secondary))
-        Spacer()
-      }
+          .accessibilityAddTraits(.isHeader)
 
-      Text(verbatim: value)
-        .appFont(AppTextRole.title2.weight(.bold))
-        .foregroundStyle(toneColor)
+        Spacer(minLength: Space.sm)
+
+        if let trailingActionTitle, let trailingAction {
+          Button(action: trailingAction) {
+            Text(trailingActionTitle)
+              .appFont(AppTextRole.footnote.weight(.medium))
+              .foregroundStyle(theme.accentText)
+              .frame(minHeight: ControlHeight.minHitTarget, alignment: .trailing)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+        }
+      }
+      .padding(.bottom, trailingActionTitle == nil ? Space.sm : 0)
+
+      CatbirdHairline(extent: .fullWidth)
     }
-    .padding(Space.lg)
-    .catbirdCard(.notice(tone), radius: .sm)
   }
 }
 
-// MARK: - Experimental Header
-
-struct RepositoryExperimentalStat {
+/// Hairline-divided key-value archival row with tabular numerals or monospaced identifiers.
+struct RepositoryFolioRow: View {
   let label: LocalizedStringResource
   let value: String
-}
+  var isMonospaced: Bool = false
+  var valueTone: CatbirdTone?
+  var showsHairline: Bool = true
 
-struct RepositoryExperimentalHeader: View {
-  let title: LocalizedStringResource
-  let subtitle: Text
-  let stats: [RepositoryExperimentalStat]
   @Environment(\.catbirdTheme) private var theme
 
-  init(
-    title: LocalizedStringResource,
-    subtitle: Text,
-    stats: [RepositoryExperimentalStat] = []
-  ) {
-    self.title = title
-    self.subtitle = subtitle
-    self.stats = stats
+  private var valueColor: Color {
+    if let valueTone {
+      return valueTone.color(in: theme)
+    }
+    return theme.text(.primary)
   }
 
   var body: some View {
-    let warningColor = CatbirdTone.warning.color(in: theme)
-    VStack(spacing: Space.sm) {
-      HStack {
-        Image(systemName: "exclamationmark.triangle.fill")
-          .foregroundStyle(warningColor)
+    VStack(spacing: 0) {
+      HStack(alignment: .firstTextBaseline, spacing: Space.lg) {
+        Text(label)
+          .appFont(AppTextRole.footnote)
+          .foregroundStyle(theme.text(.secondary))
+          .layoutPriority(1)
 
-        VStack(alignment: .leading, spacing: Space.hairline) {
-          Text(title)
-            .appFont(AppTextRole.caption.weight(.semibold))
-            .foregroundStyle(warningColor)
+        Spacer(minLength: Space.sm)
 
-          subtitle
-            .appFont(AppTextRole.caption2)
-            .foregroundStyle(theme.text(.secondary))
-        }
-
-        Spacer()
+        Text(verbatim: value)
+          .appFont(
+            isMonospaced
+              ? AppTextRole.caption.monospaced()
+              : AppTextRole.footnote.monospacedDigits()
+          )
+          .foregroundStyle(valueColor)
+          .lineLimit(1)
+          .truncationMode(.middle)
       }
+      .padding(.vertical, Space.md)
 
-      if !stats.isEmpty {
-        HStack(spacing: Space.lg) {
-          ForEach(Array(stats.enumerated()), id: \.offset) { _, stat in
-            RepositoryStatisticBadge(label: stat.label, value: stat.value)
-          }
-          Spacer()
-        }
+      if showsHairline {
+        CatbirdHairline(extent: .fullWidth)
       }
     }
-    .padding(Space.lg)
+  }
+}
+
+/// Formatting helpers for ATProto identifiers (DIDs, CIDs, commit hashes, record keys).
+enum RepositoryIdentifierFormat {
+  static func truncatedDID(_ did: String) -> String {
+    guard did.count > 20 else { return did }
+    return "\(did.prefix(12))…\(did.suffix(4))"
+  }
+
+  static func truncatedHash(_ hash: String, prefixLength: Int = 12, suffixLength: Int = 4) -> String {
+    guard hash.count > prefixLength + suffixLength + 1 else { return hash }
+    return "\(hash.prefix(prefixLength))…\(hash.suffix(suffixLength))"
+  }
+
+  static func truncatedRecordURI(recordKey: String) -> String {
+    let suffix = recordKey.count > 6 ? String(recordKey.suffix(6)) : recordKey
+    return "at://…\(suffix)"
+  }
+
+  static func displayHandle(_ handle: String) -> String {
+    handle.hasPrefix("@") ? handle : "@\(handle)"
   }
 }
 
@@ -192,28 +174,23 @@ struct RepositoryRawDataView: View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: Space.lg) {
-          HStack(spacing: Space.sm) {
-            Image(systemName: "exclamationmark.triangle.fill")
-              .foregroundStyle(CatbirdTone.warning.color(in: theme))
-
-            Text("Raw CBOR data for debugging purposes only")
-              .appFont(AppTextRole.caption)
-              .foregroundStyle(theme.text(.secondary))
-          }
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(Space.lg)
-          .catbirdCard(.notice(.warning), radius: .sm)
+            CatbirdNotice(
+              tone: .warning,
+              message: Text("Raw CBOR data for debugging purposes only")
+            )
 
           VStack(alignment: .leading, spacing: Space.sm) {
             Text(
               "CBOR Data (\(rawCBORData.count) bytes)",
               comment: "Section header showing raw CBOR payload size in bytes."
             )
-            .appFont(AppTextRole.headline)
+              .appFont(AppTextRole.headline.monospacedDigits())
 
             Text(verbatim: rawCBORData.map { String(format: "%02x", $0) }.joined(separator: " "))
               .appFont(AppTextRole.caption.monospaced())
+                .foregroundStyle(theme.text(.primary))
               .padding(Space.lg)
+                .frame(maxWidth: .infinity, alignment: .leading)
               .background(theme.surface(.card))
               .catbirdClip(.sm)
           }
@@ -225,16 +202,20 @@ struct RepositoryRawDataView: View {
 
               Text(verbatim: section.content)
                 .appFont(AppTextRole.caption.monospaced())
+                  .foregroundStyle(theme.text(.primary))
                 .padding(Space.lg)
+                  .frame(maxWidth: .infinity, alignment: .leading)
                 .background(theme.surface(.card))
                 .catbirdClip(.sm)
             }
           }
         }
         .padding(Space.lg)
+          .catbirdMeasure(.prose)
       }
+        .background(theme.surface(.canvas))
       .navigationTitle("Raw Data")
-      .modifier(InlineToolbarTitleDisplayModeModifier())
+        .modifier(RepositoryInlineTitleDisplayModeModifier())
       .toolbar {
         ToolbarItem(placement: .automatic) {
           Button("Done") {
@@ -280,12 +261,24 @@ struct RepositoryRawDataSheet: ViewModifier {
   }
 }
 
-private struct InlineToolbarTitleDisplayModeModifier: ViewModifier {
+// MARK: - Cross-Platform Navigation Modifiers
+
+struct RepositoryInlineTitleDisplayModeModifier: ViewModifier {
   func body(content: Content) -> some View {
     #if os(iOS)
     content.toolbarTitleDisplayMode(.inline)
     #else
     content
+    #endif
+  }
+}
+
+struct RepositoryLargeTitleDisplayModeModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+      content.toolbarTitleDisplayMode(.large)
+    #else
+      content
     #endif
   }
 }

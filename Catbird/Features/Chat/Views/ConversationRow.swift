@@ -6,6 +6,8 @@ import Petrel
 struct ConversationRow: View {
   let convo: ChatBskyConvoDefs.ConvoView
   let currentUserDID: String  // Current user's DID to identify the other member
+  var isPinned: Bool = false
+  var isManuallyUnread: Bool = false
 
   @Environment(AppState.self) private var appState
 
@@ -53,6 +55,8 @@ struct ConversationRow: View {
       isEncrypted: false,
       isMuted: convo.muted,
       unreadCount: convo.unreadCount,
+      isPinned: isPinned,
+      isManuallyUnread: isManuallyUnread,
       date: lastMessageDate(convo.lastMessage),
       draftText: draftText,
       hasFailedSend: hasFailedSend,

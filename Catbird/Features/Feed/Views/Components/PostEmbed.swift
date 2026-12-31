@@ -27,6 +27,7 @@ struct PostVideoEmbedContent: View {
   let postID: String
   @Environment(\.isReadOnlyPostPreview) private var isReadOnly
   @Environment(\.embedCornerRadius) private var embedCornerRadius
+  @Environment(\.catbirdTheme) private var theme
 
   private var aspectRatio: CGFloat {
     guard let ratio = video.aspectRatio, ratio.width > 0, ratio.height > 0 else { return 16.0 / 9.0 }
@@ -46,17 +47,17 @@ struct PostVideoEmbedContent: View {
         if let thumbnail = video.thumbnail?.url {
           VideoThumbnailView(thumbnailURL: thumbnail, aspectRatio: aspectRatio)
         } else {
-          Rectangle().fill(Color.secondary.opacity(0.12))
+          Rectangle().fill(theme.surface(.card))
             .aspectRatio(aspectRatio, contentMode: .fit)
         }
       }
       .overlay(alignment: .bottomLeading) {
         Label("Video preview", systemImage: "video")
           .appFont(AppTextRole.caption)
-          .foregroundStyle(.white)
+          .foregroundStyle(CatbirdScrim.inkPrimary)
           .padding(.horizontal, Space.sm)
           .padding(.vertical, Space.xs)
-          .background(Color.black.opacity(0.7), in: previewBadgeRadius.shape)
+          .background(CatbirdScrim.statusBackdrop, in: previewBadgeRadius.shape)
           .padding(ConcentricCornerRadius.mediaOverlayInset)
       }
       .accessibilityElement(children: .ignore)
@@ -82,6 +83,7 @@ struct PostExternalEmbedContent: View {
   var enclosingAuthorDID: String? = nil
   var presentationMode: TilePresentationMode = .inlineWithSheetExpand
   @Environment(\.isReadOnlyPostPreview) private var isReadOnly
+  @Environment(\.catbirdTheme) private var theme
 
   var body: some View {
     if let atmosphereData {
@@ -97,7 +99,7 @@ struct PostExternalEmbedContent: View {
                 if let image = state.image {
                   image.resizable().scaledToFill()
                 } else {
-                  Color.secondary.opacity(0.12)
+                  theme.surface(.card)
                 }
               }
               .pipeline(ImageLoadingManager.shared.pipeline)

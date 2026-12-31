@@ -10,6 +10,9 @@
 import NukeUI
 import Petrel
 import SwiftUI
+#if os(iOS)
+  import UIKit
+#endif
 
 struct GalleryEmbedView: View {
   let gallery: AppBskyEmbedGallery.View
@@ -45,6 +48,10 @@ struct GalleryEmbedView: View {
   @Namespace private var imageTransition
   #endif
   @Environment(\.embedCornerRadius) private var embedCornerRadius
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
+  @State private var scrolledIndex: Int? = 0
 
   // MARK: - Constants
   private static let itemSpacing: CGFloat = Space.sm
@@ -130,16 +137,51 @@ struct GalleryEmbedView: View {
   private func carousel(images: [AppBskyEmbedImages.ViewImage]) -> some View {
     let height = carouselHeight
 
-    ScrollView(.horizontal, showsIndicators: false) {
-      LazyHStack(spacing: Self.itemSpacing) {
-        ForEach(Array(images.enumerated()), id: \.element.id) { index, image in
-          carouselItem(image: image, index: index, allImages: images, height: height)
+    ScrollViewReader { proxy in
+      ScrollView(.horizontal, showsIndicators: false) {
+        LazyHStack(spacing: Self.itemSpacing) {
+          ForEach(Array(images.enumerated()), id: \.element.id) { index, image in
+            carouselItem(image: image, index: index, allImages: images, height: height)
+              .id(index)
+          }
+        }
+        .scrollTargetLayout()
+      }
+      .scrollPosition(id: $scrolledIndex)
+      .frame(height: height)
+      .fixedSize(horizontal: false, vertical: true)
+      .overlay(alignment: .bottomTrailing) {
+        if images.count > 1 {
+          GalleryScrubberCapsule(
+            currentIndex: clampedCarouselIndex(count: images.count),
+            totalCount: images.count
+          ) { targetIndex in
+            scrollCarousel(to: targetIndex, count: images.count, proxy: proxy)
+          }
+          .padding(Space.sm)
         }
       }
     }
-    .frame(height: height)
-    .fixedSize(horizontal: false, vertical: true)
     .modifier(macOSGallerySheetModifier(images: images))
+  }
+
+  private func clampedCarouselIndex(count: Int) -> Int {
+    guard count > 0 else { return 0 }
+    return min(max(scrolledIndex ?? 0, 0), count - 1)
+  }
+
+  private func scrollCarousel(to index: Int, count: Int, proxy: ScrollViewProxy) {
+    guard count > 0 else { return }
+    let clamped = min(max(index, 0), count - 1)
+    guard clamped != clampedCarouselIndex(count: count) else { return }
+    let reduceMotion = AccessibilityAccommodationPolicy.isEnabled(
+      system: systemReduceMotion,
+      app: accessibilityPolicy.reduceMotion
+    )
+    Motion.withAnimation(MotionIntent.gesture, reduceMotion: reduceMotion) {
+      scrolledIndex = clamped
+      proxy.scrollTo(clamped, anchor: .leading)
+    }
   }
 
   private func macOSGallerySheetModifier(images: [AppBskyEmbedImages.ViewImage]) -> some ViewModifier {
@@ -242,136 +284,43 @@ struct GalleryEmbedView: View {
     image: AppBskyEmbedImages.ViewImage, index: Int, allImages: [AppBskyEmbedImages.ViewImage], height: CGFloat
   ) -> some View {
     let total = allImages.count
-    let rawAspectRatio: CGFloat = {
-      guard let ratio = image.aspectRatio, ratio.height > 0 else { return 1 }
-      return CGFloat(ratio.width) / CGFloat(ratio.height)
-    }()
-    let aspectRatio = min(max(rawAspectRatio, Self.minItemAspectRatio), Self.maxItemAspectRatio)
-    let width = height * aspectRatio
+    let itemSize = carouselItemSize(for: image, height: height)
     let accessibility = Self.accessibilityPresentation(shouldBlur: shouldBlur, isBlurred: isBlurred)
 
-    ZStack(alignment: .topTrailing) {
-      embedCornerRadius.shape
-        .fill(Color.gray.opacity(0.1))
-        .frame(width: width, height: height)
-
-      let thumbURL = URL(string: image.thumb.uriString()) ?? URL(string: "about:blank")!
-      let request = ImageLoadingManager.thumbnailRequest(for: thumbURL, targetSize: CGSize(width: width, height: height))
-
-      if case .circle(let circle) = visibilityContext {
-        CircleMediaView(
-          viewImage: image,
-          circle: circle,
-          authorDID: authorDID,
-          cornerRadius: ConcentricCornerRadius.flushInnerCorner,
-          shouldBlur: isBlurred
+    carouselItemMedia(image: image, index: index, size: itemSize)
+      .frame(width: itemSize.width, height: itemSize.height)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(carouselItemAccessibilityLabel(image: image, index: index, total: total))
+      .accessibilityAddTraits([.isImage, .isButton])
+      .accessibilityValue(accessibility.stateValue ?? "")
+      .accessibilityHint(accessibility.hint)
+      .accessibilityAction {
+        activateCarouselItem(images: allImages, image: image, index: index, itemSize: itemSize)
+      }
+      .accessibilityAction(
+        named: Text(
+          isBlurred
+            ? CatbirdAccessibilityCopy.revealImageAction
+            : CatbirdAccessibilityCopy.openFullscreenAction
         )
-        .frame(width: width, height: height)
-        .catbirdClip(embedCornerRadius)
-      } else {
-        Group {
-          if let cached = ImageLoadingManager.shared.pipeline.cache[request]?.image {
-            Image(platformImage: cached)
-              .resizable()
-              .scaledToFill()
-              .frame(width: width, height: height)
-              .catbirdClip(embedCornerRadius)
-              .modifier(StrongBlurOverlayModifier(isBlurred: isBlurred, cornerRadius: embedCornerRadius))
-              .contentShape(embedCornerRadius.shape)
-          } else {
-            LazyImage(request: request) { state in
-              if let loadedImage = state.image {
-                loadedImage
-                  .resizable()
-                  .scaledToFill()
-                  .frame(width: width, height: height)
-                  .catbirdClip(embedCornerRadius)
-                  .modifier(StrongBlurOverlayModifier(isBlurred: isBlurred, cornerRadius: embedCornerRadius))
-                  .contentShape(embedCornerRadius.shape)
-              } else if state.error != nil {
-                Image(systemName: "photo")
-                  .scaledToFit()
-                  .frame(width: width * 0.3, height: height * 0.3)
-                  .foregroundStyle(.secondary)
-              } else {
-                ProgressView()
-                  .scaleEffect(0.7)
-              }
-            }
-            .pipeline(ImageLoadingManager.shared.pipeline)
-          }
-        }
-        .frame(width: width, height: height)
-        .modifier(carouselZoomSourceModifier(forIndex: index))
+      ) {
+        activateCarouselItem(images: allImages, image: image, index: index, itemSize: itemSize)
       }
-      if total > 1 {
-        Text(verbatim: "\(index + 1)/\(total)")
-          .appFont(AppTextRole.caption2.weight(.medium))
-          .foregroundStyle(.white)
-          .padding(.horizontal, Space.sm)
-          .padding(.vertical, Space.hairline)
-          .background(Color.black.opacity(0.55), in: Radius.capsule)
-          .padding(Space.xs)
-          .allowsHitTesting(false)
-      }
-    }
-    .frame(width: width, height: height)
-    .accessibilityElement(children: .ignore)
-    .accessibilityLabel(
-      image.alt.isEmpty
-        ? String(
-          localized: "Image \(index + 1) of \(total)",
-          comment: "Fallback accessibility label for a gallery image without alt text — first variable is current image number, second is total images"
+      .modifier(
+        GalleryHideImageActionModifier(
+          isEnabled: shouldBlur && !isBlurred,
+          action: { isBlurred = true }
         )
-        : image.alt
-    )
-    .accessibilityAddTraits([.isImage, .isButton])
-    .accessibilityValue(accessibility.stateValue ?? "")
-    .accessibilityHint(accessibility.hint)
-    .accessibilityAction {
-      activateCarouselItem(
-        images: allImages, image: image, index: index, itemSize: CGSize(width: width, height: height)
       )
-    }
-    .accessibilityAction(
-      named: Text(
-        isBlurred
-          ? CatbirdAccessibilityCopy.revealImageAction
-          : CatbirdAccessibilityCopy.openFullscreenAction
-      )
-    ) {
-      activateCarouselItem(
-        images: allImages, image: image, index: index, itemSize: CGSize(width: width, height: height)
-      )
-    }
-    .modifier(
-      GalleryHideImageActionModifier(
-        isEnabled: shouldBlur && !isBlurred,
-        action: { isBlurred = true }
-      )
-    )
-    .imagePreviewContextMenu(image, isEnabled: !isBlurred && visibilityContext == .public) {
-      openCarouselViewer(
-        images: allImages, image: image, index: index, itemSize: CGSize(width: width, height: height)
-      )
-    }
-    .onTapGesture {
-      activateCarouselItem(
-        images: allImages, image: image, index: index, itemSize: CGSize(width: width, height: height)
-      )
-    }
-    .onAppear {
-      let nextIndices = [index + 1, index + 2]
-      let urlsToPrefetch = nextIndices.compactMap { idx -> URL? in
-        guard let nextImage = allImages[safe: idx] else { return nil }
-        return URL(string: nextImage.thumb.uriString())
+      .imagePreviewContextMenu(image, isEnabled: !isBlurred && visibilityContext == .public) {
+        openCarouselViewer(images: allImages, image: image, index: index, itemSize: itemSize)
       }
-      if !urlsToPrefetch.isEmpty {
-        Task {
-          await ImageLoadingManager.shared.startPrefetching(urls: urlsToPrefetch)
-        }
+      .onTapGesture {
+        activateCarouselItem(images: allImages, image: image, index: index, itemSize: itemSize)
       }
-    }
+      .onAppear {
+        prefetchUpcomingImages(after: index, in: allImages)
+      }
   }
 
   // MARK: - Circle Grid
@@ -403,6 +352,264 @@ struct GalleryEmbedView: View {
       }
     }
     .catbirdClip(embedCornerRadius)
+  }
+}
+
+/// Locks the initial drag direction on the gallery scrubber so vertical feed scrolling
+/// starting on the capsule is never swallowed or turned into a horizontal scrub.
+enum GalleryScrubberDrag: Equatable, Sendable {
+  static let threshold: CGFloat = 8
+  static let pointsPerStep: CGFloat = 18
+
+  case undecided
+  case scrolling
+  case scrubbing(originIndex: Int)
+
+  var isScrubbing: Bool {
+    if case .scrubbing = self { return true }
+    return false
+  }
+
+  mutating func begin(translation: CGSize, originIndex: Int) {
+    guard self == .undecided else { return }
+    let horizontal = abs(translation.width)
+    let vertical = abs(translation.height)
+    guard max(horizontal, vertical) >= Self.threshold else { return }
+    self = horizontal > vertical * 1.2 ? .scrubbing(originIndex: originIndex) : .scrolling
+  }
+
+  func targetIndex(translationWidth: CGFloat, totalCount: Int) -> Int? {
+    guard case .scrubbing(let originIndex) = self, totalCount > 0 else { return nil }
+    let stepDelta = Int((translationWidth / Self.pointsPerStep).rounded())
+    return min(max(originIndex + stepDelta, 0), totalCount - 1)
+  }
+
+  mutating func reset() {
+    self = .undecided
+  }
+}
+
+private struct GalleryScrubberCapsule: View {
+  let currentIndex: Int
+  let totalCount: Int
+  let onSelectIndex: (Int) -> Void
+
+  @Environment(\.catbirdTheme) private var theme
+  @State private var dragState = GalleryScrubberDrag.undecided
+  @GestureState private var trackingDrag = false
+
+  var body: some View {
+    HStack(spacing: Space.xs) {
+      Image(systemName: "chevron.left")
+        .appFont(AppTextRole.caption2.weight(.semibold))
+        .foregroundStyle(theme.text(.secondary))
+        .accessibilityHidden(true)
+
+      Text(verbatim: "\(currentIndex + 1) / \(totalCount)")
+        .appFont(AppTextRole.caption2.weight(.semibold))
+        .monospacedDigit()
+        .foregroundStyle(theme.text(.primary))
+
+      Image(systemName: "chevron.right")
+        .appFont(AppTextRole.caption2.weight(.semibold))
+        .foregroundStyle(theme.text(.secondary))
+        .accessibilityHidden(true)
+    }
+    .padding(.horizontal, Space.sm)
+    .padding(.vertical, Space.xs)
+    .catbirdGlass(.regular, interactive: true)
+    .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+    .contentShape(Rectangle())
+    .simultaneousGesture(interactionGesture)
+    .onChange(of: trackingDrag) { _, active in
+      // SwiftUI resets GestureState without calling onEnded when vertical feed scrolling wins.
+      if !active { dragState.reset() }
+    }
+    .onDisappear {
+      dragState.reset()
+    }
+    .accessibilityElement(children: .ignore)
+    .accessibilityAddTraits(.isButton)
+    .accessibilityLabel(
+      String(
+        localized: "Gallery scrubber",
+        comment: "Accessibility label for the interactive photo gallery scrubber"
+      )
+    )
+    .accessibilityValue(
+      String(
+        localized: "Image \(currentIndex + 1) of \(totalCount)",
+        comment: "Current image position announced by the gallery scrubber"
+      )
+    )
+    .accessibilityHint(
+      String(
+        localized: "Double-tap to advance, or swipe up or down to scrub between photos.",
+        comment: "Accessibility hint for the interactive photo gallery scrubber"
+      )
+    )
+    .accessibilityAction {
+      advanceToNext()
+    }
+    .accessibilityAdjustableAction { direction in
+      switch direction {
+      case .increment:
+        selectIndex(currentIndex + 1)
+      case .decrement:
+        selectIndex(currentIndex - 1)
+      @unknown default:
+        break
+      }
+    }
+  }
+
+  private var interactionGesture: some Gesture {
+    let scrub = DragGesture(minimumDistance: GalleryScrubberDrag.threshold)
+      .updating($trackingDrag) { _, active, _ in active = true }
+      .onChanged { value in
+        if dragState == .undecided {
+          dragState.begin(translation: value.translation, originIndex: currentIndex)
+        }
+        guard dragState.isScrubbing,
+          let target = dragState.targetIndex(
+            translationWidth: value.translation.width,
+            totalCount: totalCount
+          )
+        else {
+          return
+        }
+        if target != currentIndex {
+          selectIndex(target)
+        }
+      }
+      .onEnded { _ in
+        dragState.reset()
+      }
+
+    let tap = TapGesture().onEnded {
+      advanceToNext()
+    }
+
+    return scrub.exclusively(before: tap)
+  }
+
+  private func advanceToNext() {
+    guard totalCount > 1 else { return }
+    let next = (currentIndex + 1) % totalCount
+    selectIndex(next)
+  }
+
+  private func selectIndex(_ index: Int) {
+    guard totalCount > 0 else { return }
+    let clamped = min(max(index, 0), totalCount - 1)
+    guard clamped != currentIndex else { return }
+    triggerSelectionHaptic()
+    onSelectIndex(clamped)
+  }
+
+  private func triggerSelectionHaptic() {
+    #if os(iOS)
+      PlatformHaptics.selection()
+    #endif
+  }
+}
+
+extension GalleryEmbedView {
+  fileprivate func carouselItemSize(for image: AppBskyEmbedImages.ViewImage, height: CGFloat) -> CGSize {
+    let rawAspectRatio: CGFloat = {
+      guard let ratio = image.aspectRatio, ratio.height > 0 else { return 1 }
+      return CGFloat(ratio.width) / CGFloat(ratio.height)
+    }()
+    let aspectRatio = min(max(rawAspectRatio, Self.minItemAspectRatio), Self.maxItemAspectRatio)
+    return CGSize(width: height * aspectRatio, height: height)
+  }
+
+  fileprivate func carouselItemAccessibilityLabel(
+    image: AppBskyEmbedImages.ViewImage,
+    index: Int,
+    total: Int
+  ) -> String {
+    guard image.alt.isEmpty else { return image.alt }
+    return String(
+      localized: "Image \(index + 1) of \(total)",
+      comment: "Fallback label for a gallery image without alt text (current index, total)"
+    )
+  }
+
+  @ViewBuilder
+  fileprivate func carouselItemMedia(
+    image: AppBskyEmbedImages.ViewImage,
+    index: Int,
+    size: CGSize
+  ) -> some View {
+    ZStack(alignment: .topTrailing) {
+      embedCornerRadius.shape
+        .fill(theme.surface(.card))
+        .frame(width: size.width, height: size.height)
+
+      if case .circle(let circle) = visibilityContext {
+        CircleMediaView(
+          viewImage: image,
+          circle: circle,
+          authorDID: authorDID,
+          cornerRadius: ConcentricCornerRadius.flushInnerCorner,
+          shouldBlur: isBlurred
+        )
+        .frame(width: size.width, height: size.height)
+        .catbirdClip(embedCornerRadius)
+      } else {
+        let thumbURL = URL(string: image.thumb.uriString()) ?? URL(string: "about:blank")!
+        carouselImageContent(thumbURL: thumbURL, size: size)
+          .frame(width: size.width, height: size.height)
+          .modifier(carouselZoomSourceModifier(forIndex: index))
+      }
+    }
+  }
+
+  @ViewBuilder
+  fileprivate func carouselImageContent(thumbURL: URL, size: CGSize) -> some View {
+    let request = ImageLoadingManager.thumbnailRequest(for: thumbURL, targetSize: size)
+    if let cached = ImageLoadingManager.shared.pipeline.cache[request]?.image {
+      Image(platformImage: cached)
+        .resizable()
+        .scaledToFill()
+        .frame(width: size.width, height: size.height)
+        .catbirdClip(embedCornerRadius)
+        .modifier(StrongBlurOverlayModifier(isBlurred: isBlurred, cornerRadius: embedCornerRadius))
+        .contentShape(embedCornerRadius.shape)
+    } else {
+      LazyImage(request: request) { state in
+        if let loadedImage = state.image {
+          loadedImage
+            .resizable()
+            .scaledToFill()
+            .frame(width: size.width, height: size.height)
+            .catbirdClip(embedCornerRadius)
+            .modifier(StrongBlurOverlayModifier(isBlurred: isBlurred, cornerRadius: embedCornerRadius))
+            .contentShape(embedCornerRadius.shape)
+        } else if state.error != nil {
+          Image(systemName: "photo")
+            .scaledToFit()
+            .frame(width: size.width * 0.3, height: size.height * 0.3)
+            .foregroundStyle(.secondary)
+        } else {
+          ProgressView()
+            .scaleEffect(0.7)
+        }
+      }
+      .pipeline(ImageLoadingManager.shared.pipeline)
+    }
+  }
+
+  fileprivate func prefetchUpcomingImages(after index: Int, in allImages: [AppBskyEmbedImages.ViewImage]) {
+    let urlsToPrefetch = [index + 1, index + 2].compactMap { idx -> URL? in
+      guard let nextImage = allImages[safe: idx] else { return nil }
+      return URL(string: nextImage.thumb.uriString())
+    }
+    guard !urlsToPrefetch.isEmpty else { return }
+    Task {
+      await ImageLoadingManager.shared.startPrefetching(urls: urlsToPrefetch)
+    }
   }
 }
 

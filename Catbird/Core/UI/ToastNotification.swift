@@ -228,7 +228,7 @@ struct ToastContainerModifier: ViewModifier {
           }
           .padding(.horizontal, Space.screenMargin)
           .padding(.top, Space.sm)
-          .transition(.move(edge: .top).combined(with: .opacity))
+          .catbirdTransition(.move(edge: .top).combined(with: .opacity))
           .id(toast.id)
         }
       }

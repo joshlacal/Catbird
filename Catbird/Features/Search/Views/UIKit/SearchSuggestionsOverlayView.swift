@@ -12,6 +12,7 @@
     let canUseAskCatbird: Bool
     let onBrowseCommunities: @MainActor () -> Void
     let onCommitSearch: @MainActor () -> Void
+    let onOpenATProtoURI: @MainActor () -> Void
     let onAskCatbird: @MainActor (String) -> Void
     let onApplyRecentSearch: @MainActor (RecentSearchEntry) -> Void
     let onFillRecentSearch: @MainActor (RecentSearchEntry) -> Void
@@ -265,7 +266,7 @@
     fileprivate func submitAndAskCatbirdRows(trimmed: String, hasMoreRows: Bool) -> some View {
       VStack(spacing: 0) {
         if let parsedATProto = ATProtoURIResolver.parse(trimmed) {
-          ATProtoURISuggestionRow(parsed: parsedATProto, onActivate: onCommitSearch)
+          ATProtoURISuggestionRow(parsed: parsedATProto, onActivate: onOpenATProtoURI)
           CatbirdHairline(extent: .leadingInset(Space.screenMargin))
         }
 
