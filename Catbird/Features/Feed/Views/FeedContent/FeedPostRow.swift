@@ -12,50 +12,6 @@ import Petrel
 
 extension EnvironmentValues {
     @Entry var invalidateFeedRowHeight: (() -> Void)? = nil
-  /// A translation the reader already asked for in the native feed row. `Post` starts it.
-  @Entry var requestedPostTranslation: PostTranslationRequest?
-  /// A player the reader already tapped in the native feed row. `ExternalEmbedView` opens it.
-  @Entry var requestedExternalMedia: ExternalMediaRequest?
-}
-
-/// One tap on a playable link card in a native feed row, for the SwiftUI row that replaces it. A row can
-/// hold several cards, so the request names the link and the post's author, and it is used up once.
-@MainActor
-final class ExternalMediaRequest {
-  private let url: URL
-  private let authorDID: String
-  private var isPending = true
-
-  init(url: URL, authorDID: String) {
-    self.url = url
-    self.authorDID = authorDID
-  }
-
-  func consume(url: URL, authorDID: String?) -> Bool {
-    guard isPending, self.url == url, self.authorDID == authorDID else { return false }
-    isPending = false
-    return true
-  }
-}
-
-/// One tap on "Translate from" in a native feed row, for the SwiftUI row that replaces it. The row can
-/// show two posts, so the request names the post, and only that post's `Post` view starts it, once.
-@MainActor
-final class PostTranslationRequest {
-  private let post: AppBskyFeedPost
-  private var isPending = true
-
-  init(post: AppBskyFeedPost) {
-    self.post = post
-  }
-
-  /// Whether `post` should start translating now. Answers `true` only the first time, so scrolling
-  /// the row away and back does not undo "Show original".
-  func consume(for post: AppBskyFeedPost) -> Bool {
-    guard isPending, post == self.post else { return false }
-    isPending = false
-    return true
-  }
 }
 
 /// A feed post row that works with FeedPostViewModel for persistent state management
@@ -93,10 +49,7 @@ struct FeedPostRow: View, Identifiable {
 
   private var smartFilterAuthorName: String {
     guard let author = (try? viewModel.post.feedViewPost)?.post.author else { return "" }
-    if let displayName = author.displayName, !displayName.isEmpty {
-      return displayName
-    }
-    return "@\(author.handle.description)"
+    return SmartFilterCollapsedCard.authorName(for: author)
   }
 
     init(
@@ -180,10 +133,18 @@ struct FeedPostRow: View, Identifiable {
     }
 }
 
-private struct SmartFilterCollapsedCard: View {
+/// Stands in for a post that one of the reader's Smart Filters collapsed.
+struct SmartFilterCollapsedCard: View {
   let ruleID: String
   let authorName: String
   let onReveal: () -> Void
+
+  static func authorName(for author: AppBskyActorDefs.ProfileViewBasic) -> String {
+    if let displayName = author.displayName, !displayName.isEmpty {
+      return displayName
+    }
+    return "@\(author.handle.description)"
+  }
 
   @Environment(AppState.self) private var appState
   @Environment(\.catbirdTheme) private var theme
