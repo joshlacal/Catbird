@@ -33,6 +33,7 @@ final class QRDeviceRendezvousInitiatorController {
     let expiresAt: Date
     let initiator: QrRendezvousInitiatorHandle
     let stagedDeviceID: String
+    let stagedSignaturePublicKey: Data
     var lastETag: String
     var acceptedKemReply: Bool = false
   }
@@ -100,6 +101,7 @@ final class QRDeviceRendezvousInitiatorController {
         expiresAt: expiresAt,
         initiator: initiator,
         stagedDeviceID: stagedIdentity.deviceIdentity.deviceId,
+        stagedSignaturePublicKey: stagedIdentity.deviceIdentity.signaturePublicKey,
         lastETag: created.etag
       )
       startPolling(session)
@@ -241,6 +243,7 @@ final class QRDeviceRendezvousInitiatorController {
       PendingPartridgeHandoffStore.shared.store(
         appHandoff,
         deviceId: session.stagedDeviceID,
+        approvedSignaturePublicKey: session.stagedSignaturePublicKey,
         forDID: bundle.did
       )
       hasEncryptedChatHandoff = true

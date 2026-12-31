@@ -109,17 +109,15 @@ extension PartridgeAlertsAndQRLoginTests {
     #expect(PendingPartridgeHandoffStore.shared.take(forDID: "did:plc:alice") == nil)
   }
 
-  @Test("PartridgeHandoffProofApplier re-stages handoff and records retryable notice on proof storage failure")
+  @Test("PartridgeHandoffProofApplier re-stages handoff and succeeds on retry when approved and enrolled keys match")
   @MainActor
   func partridgeHandoffProofApplierReStagesAndRecoversOnRetry() async {
     PendingPartridgeHandoffStore.shared.clearAll()
-    PartridgeHandoffRecoveryNoticeStore.shared.clearAll()
-    defer {
-      PendingPartridgeHandoffStore.shared.clearAll()
-      PartridgeHandoffRecoveryNoticeStore.shared.clearAll()
-    }
+    defer { PendingPartridgeHandoffStore.shared.clearAll() }
 
     let did = "did:plc:alice"
+    let stagedIdentity = QRDeviceRendezvousPreStagedIdentity.generate()
+    let enrolledKey = stagedIdentity.deviceIdentity.signaturePublicKey
     let handoff = PartridgeAppHandoff(
       partridgeEpochRoot: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
       siblingApproveSig: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
@@ -129,24 +127,81 @@ extension PartridgeAlertsAndQRLoginTests {
 
     let firstAttempt = await PartridgeHandoffProofApplier.apply(
       handoff,
+      keyBinding: .init(
+        approvedPublicKey: stagedIdentity.deviceIdentity.signaturePublicKey,
+        enrolledPublicKey: enrolledKey
+      ),
       forDID: did,
       accountDidHash: didHash
     ) { _ in
       throw QRDeviceRendezvousError.handoffBuildFailed("disk busy")
     }
     #expect(!firstAttempt)
-    #expect(PartridgeHandoffRecoveryNoticeStore.shared.notice(forDID: did) != nil)
 
     let reStaged = PendingPartridgeHandoffStore.shared.take(forDID: did)
+    let reStagedKey = PendingPartridgeHandoffStore.shared.takeApprovedSignaturePublicKey(forDID: did)
     #expect(reStaged == handoff)
+    #expect(reStagedKey == enrolledKey)
 
     let retryAttempt = await PartridgeHandoffProofApplier.apply(
       handoff,
+      keyBinding: .init(approvedPublicKey: reStagedKey, enrolledPublicKey: enrolledKey),
       forDID: did,
       accountDidHash: didHash
     ) { _ in }
     #expect(retryAttempt)
-    #expect(PartridgeHandoffRecoveryNoticeStore.shared.notice(forDID: did) == nil)
+  }
+
+  @Test("PartridgeHandoffProofApplier requires approved signing key to match enrolled key and rejects mismatches")
+  @MainActor
+  func partridgeHandoffProofRequiresMatchingEnrolledSigningKey() async throws {
+    PendingPartridgeHandoffStore.shared.clearAll()
+    defer { PendingPartridgeHandoffStore.shared.clearAll() }
+
+    let did = "did:plc:alice"
+    let didHash = String(repeating: "a", count: 64)
+    let staged = QRDeviceRendezvousPreStagedIdentity.generate(deviceId: "12345678-1234-4123-8123-123456789abc")
+    let handoff = makeSampleHandoff(deviceId: staged.deviceIdentity.deviceId)
+    PendingPartridgeHandoffStore.shared.store(
+      handoff,
+      deviceId: staged.deviceIdentity.deviceId,
+      approvedSignaturePublicKey: staged.deviceIdentity.signaturePublicKey,
+      forDID: did
+    )
+    let approvedKey = try #require(PendingPartridgeHandoffStore.shared.approvedSignaturePublicKey(forDID: did))
+    #expect(approvedKey == staged.deviceIdentity.signaturePublicKey)
+
+    let differentKey = QRDeviceRendezvousPreStagedIdentity.generate().deviceIdentity.signaturePublicKey
+    #expect(differentKey != approvedKey)
+
+    var storedProofs: [String] = []
+    let mismatched = await PartridgeHandoffProofApplier.apply(
+      handoff,
+      keyBinding: .init(approvedPublicKey: approvedKey, enrolledPublicKey: differentKey),
+      forDID: did,
+      accountDidHash: didHash
+    ) { storedProofs.append($0) }
+    #expect(!mismatched)
+    #expect(storedProofs.isEmpty)
+    #expect(PendingPartridgeHandoffStore.shared.stagedDeviceID(forDID: did) == nil)
+
+    let missingEnrolled = await PartridgeHandoffProofApplier.apply(
+      handoff,
+      keyBinding: .init(approvedPublicKey: approvedKey, enrolledPublicKey: nil),
+      forDID: did,
+      accountDidHash: didHash
+    ) { storedProofs.append($0) }
+    #expect(!missingEnrolled)
+    #expect(storedProofs.isEmpty)
+
+    let matched = await PartridgeHandoffProofApplier.apply(
+      handoff,
+      keyBinding: .init(approvedPublicKey: approvedKey, enrolledPublicKey: staged.deviceIdentity.signaturePublicKey),
+      forDID: did,
+      accountDidHash: didHash
+    ) { storedProofs.append($0) }
+    #expect(matched)
+    #expect(storedProofs == [handoff.siblingLeafCertJson])
   }
 
   @Test("QRDeviceRendezvousInitiatorController maps post-Stage-2 notFound to cancelledOrRejected")

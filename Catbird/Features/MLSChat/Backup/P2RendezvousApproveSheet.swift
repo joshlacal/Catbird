@@ -87,12 +87,13 @@ struct P2RendezvousApproveSheet: View {
       if coordinator == nil {
         CatbirdNotice(
           tone: .warning,
-          title: Text(String(localized: "Encrypted Chat Isn’t Active")),
+          title: Text(String(localized: "Sign-In Only (Encrypted Chat Inactive)")),
           message: Text(
             String(
               localized:
-                "Open Messages to initialize encrypted chat on this device before approving another device with encrypted chat handoff.",
-              comment: "Warning shown in QR approval sheet when no active MLS coordinator is available"
+                "Encrypted chat isn’t active on this device. Approving will approve sign-in only on your new device.",
+              comment:
+                "Warning shown in QR approval sheet when no active MLS coordinator is available and approval is sign-in only"
             )
           )
         )
@@ -107,7 +108,7 @@ struct P2RendezvousApproveSheet: View {
           await approve(code: code)
         }
       } label: {
-        Label(String(localized: "Approve Device"), systemImage: "faceid")
+        Label(String(localized: "Approve Sign-In"), systemImage: "faceid")
       }
       .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
       .disabled(normalizedCheckCode == nil || accountDID.isEmpty)
@@ -131,7 +132,7 @@ struct P2RendezvousApproveSheet: View {
       Text(
         String(
           localized:
-            "After approving, this device will sign an encrypted chat handoff so your new device unlocks encrypted chats on sign-in."
+            "This approves sign-in only for your new device. You can link encrypted chat after sign-in from Settings > Account > Chat Backup & Recovery."
         )
       )
       .appFont(AppTextRole.footnote)
@@ -177,24 +178,12 @@ struct P2RendezvousApproveSheet: View {
   }
 
   private func approve(code: String) async {
-    let activeCoordinator = coordinator
-    await approver.confirmAndSeal(
+    // Use the sign-in-only path when encrypted chat is inactive and until CatbirdMLSCore supports
+    // enrolling the new device with the pre-staged Ed25519 signing key covered by sibling approval.
+    await approver.confirmAndSealDIDOnly(
       enteredCheckCode: code,
       accountDID: accountDID
-    ) { targetIdentity in
-      guard let activeCoordinator, !activeCoordinator.isHandleClosed else {
-        throw QRDeviceRendezvousError.encryptedChatUnavailable
-      }
-      guard let targetIdentity else {
-        throw QRDeviceRendezvousError.missingTargetDeviceIdentity
-      }
-      let approval = try await activeCoordinator.buildPartridgeSiblingLeafApproval(for: targetIdentity)
-      return PartridgeAppHandoff(
-        partridgeEpochRoot: "",
-        siblingApproveSig: approval.siblingApproveSig,
-        siblingLeafCertJson: approval.siblingLeafCertJson
-      )
-    }
+    )
     if case .completed(let message) = approver.phase {
       onCompleted(message)
       dismiss()

@@ -33,12 +33,9 @@ struct QRDeviceLoginSheet: View {
           case .showingCheckCode(let checkCode, let expiresAt):
             showingCheckCodeContent(checkCode: checkCode, expiresAt: expiresAt)
           case .completingHandoff:
-            loadingCard(message: String(localized: "Receiving encrypted chat handoff…"))
-          case .readyForStandardSignIn(let did, let hasEncryptedChatHandoff):
-            readyForStandardSignInContent(
-              did: did,
-              hasEncryptedChatHandoff: hasEncryptedChatHandoff
-            )
+            loadingCard(message: String(localized: "Completing sign-in approval…"))
+          case .readyForStandardSignIn(let did, _):
+            readyForStandardSignInContent(did: did)
           case .cancelledOrRejected:
             cancelledOrRejectedContent
           case .expired:
@@ -239,13 +236,9 @@ struct QRDeviceLoginSheet: View {
     }
   }
 
-  private func readyForStandardSignInContent(
-    did: String,
-    hasEncryptedChatHandoff: Bool
-  ) -> some View {
+  private func readyForStandardSignInContent(did: String) -> some View {
     QRDeviceApprovalReadyView(
       did: did,
-      hasEncryptedChatHandoff: hasEncryptedChatHandoff,
       onContinueSignIn: {
         onContinueWithStandardSignIn(did)
         dismiss()

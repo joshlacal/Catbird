@@ -148,6 +148,7 @@ final class QRDeviceRendezvousApprover {
     }
   }
 
+  // periphery:ignore - Used by QR rendezvous unit tests and future pre-staged key handoff
   /// Verifies OS biometrics and the 2-digit check code, then invokes `handoffBuilder` to sign a
   /// `PartridgeAppHandoff` and seals Stage 3. Fails closed if `handoffBuilder` throws.
   func confirmAndSeal(
@@ -178,6 +179,7 @@ final class QRDeviceRendezvousApprover {
     }
   }
 
+  // periphery:ignore - Used by QR rendezvous unit tests
   /// Verifies OS biometrics and the 2-digit check code, then seals Stage 3 with a pre-built
   /// non-nil `PartridgeAppHandoff`.
   func confirmAndSeal(

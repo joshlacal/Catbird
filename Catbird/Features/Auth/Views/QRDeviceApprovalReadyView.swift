@@ -4,7 +4,6 @@ import SwiftUI
 @MainActor
 struct QRDeviceApprovalReadyView: View {
   let did: String
-  let hasEncryptedChatHandoff: Bool
   var onContinueSignIn: () -> Void
   var onStartOver: () -> Void
 
@@ -19,45 +18,24 @@ struct QRDeviceApprovalReadyView: View {
     }
   }
 
-  @ViewBuilder
   private var approvalBanner: some View {
-    if hasEncryptedChatHandoff {
-      CatbirdNotice(
-        tone: .success,
-        title: Text(String(localized: "Device & Encrypted Chat Approved")),
-        message: Text(
-          String(
-            localized:
-              "Your existing device approved this device and staged your encrypted chat handoff for \(did).",
-            comment:
-              "Message shown after an existing device approves hybrid-PQ QR handoff with encrypted chat handoff staged"
-          )
+    CatbirdNotice(
+      tone: .success,
+      title: Text(String(localized: "Sign-In Approved")),
+      message: Text(
+        String(
+          localized:
+            "Your existing device approved sign-in for \(did). Encrypted chat is linked separately after you sign in.",
+          comment:
+            "Message shown on the new device after an existing device approves QR sign-in"
         )
       )
-      .accessibilityIdentifier("qr-login-oauth-continue-notice")
-    } else {
-      CatbirdNotice(
-        tone: .warning,
-        title: Text(String(localized: "Sign-In Approved Without Encrypted Chat")),
-        message: Text(
-          String(
-            localized:
-              "Your existing device approved sign-in for \(did), but didn’t include an encrypted chat handoff. Start over with a new QR code to link encrypted chat, or continue signing in now.",
-            comment:
-              "Warning shown when an existing device approves QR sign-in without staging PartridgeAppHandoff"
-          )
-        ),
-        actionTitle: Text(String(localized: "Start Over with New QR")),
-        action: onStartOver
-      )
-      .accessibilityIdentifier("qr-login-handoff-missing-notice")
-    }
+    )
+    .accessibilityIdentifier("qr-login-oauth-continue-notice")
   }
 
   private var summaryCard: some View {
-    let handoffTone: CatbirdTone = hasEncryptedChatHandoff ? .success : .warning
-    let handoffColor = handoffTone.color(in: catbirdTheme)
-    return VStack(spacing: 0) {
+    VStack(spacing: 0) {
       summaryRow(
         systemImage: "person.badge.shield.checkmark.fill",
         iconColor: catbirdTheme.accentText,
@@ -73,17 +51,13 @@ struct QRDeviceApprovalReadyView: View {
       CatbirdHairline(extent: .contentInset(Space.md))
 
       summaryRow(
-        systemImage: hasEncryptedChatHandoff ? "checkmark.shield.fill" : "exclamationmark.shield.fill",
-        iconColor: handoffColor,
-        title: String(localized: "Encrypted Chat Handoff")
+        systemImage: "lock.shield",
+        iconColor: catbirdTheme.text(.secondary),
+        title: String(localized: "Encrypted Chat")
       ) {
-        Text(
-          hasEncryptedChatHandoff
-            ? String(localized: "Verified & Staged")
-            : String(localized: "Not Included")
-        )
-        .appFont(AppTextRole.footnote.weight(.semibold))
-        .foregroundStyle(handoffColor)
+        Text(String(localized: "Link After Sign-In"))
+          .appFont(AppTextRole.footnote.weight(.semibold))
+          .foregroundStyle(catbirdTheme.text(.secondary))
       }
     }
     .catbirdCard(.embed, radius: .lg)
@@ -115,15 +89,10 @@ struct QRDeviceApprovalReadyView: View {
 
   private var guidanceCopy: some View {
     Text(
-      hasEncryptedChatHandoff
-        ? String(
-          localized:
-            "Continue to sign in with your account server. Your encrypted chats will unlock automatically after sign-in."
-        )
-        : String(
-          localized:
-            "Continue to sign in with your account server, then approve encrypted chat from Settings > Account > Chat Backup & Recovery."
-        )
+      String(
+        localized:
+          "Continue to sign in with your account server. After signing in, open Settings > Account > Chat Backup & Recovery to link encrypted chat."
+      )
     )
     .appFont(AppTextRole.footnote)
     .foregroundStyle(catbirdTheme.text(.secondary))

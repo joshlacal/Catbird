@@ -217,7 +217,9 @@ extension PartridgeAlertsAndQRLoginTests {
     let deleted = await relay.deletedURLs
     #expect(deleted.contains(channelURL))
     let stagedDeviceID = PendingPartridgeHandoffStore.shared.stagedDeviceID(forDID: "did:plc:alice")
+    let stagedKey = PendingPartridgeHandoffStore.shared.approvedSignaturePublicKey(forDID: "did:plc:alice")
     #expect(stagedDeviceID == stagedIdentity.deviceIdentity.deviceId)
+    #expect(stagedKey == stagedIdentity.deviceIdentity.signaturePublicKey)
     #expect(PendingPartridgeHandoffStore.shared.take(forDID: "did:plc:alice") == expectedHandoff)
   }
 }

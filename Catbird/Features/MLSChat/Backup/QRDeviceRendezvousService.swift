@@ -26,8 +26,8 @@ enum QRDeviceRendezvousError: UserFacingLocalizedError, Equatable, Sendable {
   case expired
   case cancelled
   case missingSession
+  // periphery:ignore - Used by QR rendezvous handoff unit tests
   case encryptedChatUnavailable
-  case missingTargetDeviceIdentity
   case invalidOfferIntegrity
   case handoffBuildFailed(String)
 
@@ -66,12 +66,6 @@ enum QRDeviceRendezvousError: UserFacingLocalizedError, Equatable, Sendable {
         localized:
           "Encrypted chat isn’t active on this device. Open Messages to finish setting up encrypted chat before approving another device.",
         comment: "Error when an existing device lacks an active MLS coordinator during QR device approval"
-      )
-    case .missingTargetDeviceIdentity:
-      return String(
-        localized:
-          "Your new device didn’t send its encrypted chat identity. Update Catbird on your new device and generate a fresh QR code.",
-        comment: "Error when a scanned QR rendezvous offer omits the new device identity"
       )
     case .invalidOfferIntegrity:
       return String(
@@ -278,10 +272,12 @@ final class PendingPartridgeHandoffStore {
 
   private var pendingByCanonicalDID: [String: PartridgeAppHandoff] = [:]
   private var stagedDeviceIDByCanonicalDID: [String: String] = [:]
+  private var approvedSignaturePublicKeyByCanonicalDID: [String: Data] = [:]
 
   func store(
     _ handoff: PartridgeAppHandoff,
     deviceId: String? = nil,
+    approvedSignaturePublicKey: Data? = nil,
     forDID did: String
   ) {
     let key = canonicalKey(for: did)
@@ -293,11 +289,27 @@ final class PendingPartridgeHandoffStore {
         stagedDeviceIDByCanonicalDID[key] = trimmedDeviceID
       }
     }
+    if let approvedSignaturePublicKey, approvedSignaturePublicKey.count == 32 {
+      approvedSignaturePublicKeyByCanonicalDID[key] = approvedSignaturePublicKey
+    } else {
+      approvedSignaturePublicKeyByCanonicalDID.removeValue(forKey: key)
+    }
   }
 
   func stagedDeviceID(forDID did: String) -> String? {
     let key = canonicalKey(for: did)
     return stagedDeviceIDByCanonicalDID[key]
+  }
+
+  // periphery:ignore - Inspected by QR rendezvous unit tests
+  func approvedSignaturePublicKey(forDID did: String) -> Data? {
+    let key = canonicalKey(for: did)
+    return approvedSignaturePublicKeyByCanonicalDID[key]
+  }
+
+  func takeApprovedSignaturePublicKey(forDID did: String) -> Data? {
+    let key = canonicalKey(for: did)
+    return approvedSignaturePublicKeyByCanonicalDID.removeValue(forKey: key)
   }
 
   func take(forDID did: String) -> PartridgeAppHandoff? {
@@ -308,42 +320,13 @@ final class PendingPartridgeHandoffStore {
   func clearStagedDeviceID(forDID did: String) {
     let key = canonicalKey(for: did)
     stagedDeviceIDByCanonicalDID.removeValue(forKey: key)
+    approvedSignaturePublicKeyByCanonicalDID.removeValue(forKey: key)
   }
 
   func clearAll() {
     pendingByCanonicalDID.removeAll()
     stagedDeviceIDByCanonicalDID.removeAll()
-  }
-
-  private func canonicalKey(for did: String) -> String {
-    did.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-  }
-}
-
-/// In-memory retryable notice store for post-OAuth `PartridgeAppHandoff` admission proof failures.
-@MainActor
-@Observable
-final class PartridgeHandoffRecoveryNoticeStore {
-  static let shared = PartridgeHandoffRecoveryNoticeStore()
-
-  private var noticesByCanonicalDID: [String: String] = [:]
-
-  func notice(forDID did: String) -> String? {
-    noticesByCanonicalDID[canonicalKey(for: did)]
-  }
-
-  func recordFailure(message: String, forDID did: String) {
-    let key = canonicalKey(for: did)
-    guard !key.isEmpty else { return }
-    noticesByCanonicalDID[key] = message
-  }
-
-  func clear(forDID did: String) {
-    noticesByCanonicalDID.removeValue(forKey: canonicalKey(for: did))
-  }
-
-  func clearAll() {
-    noticesByCanonicalDID.removeAll()
+    approvedSignaturePublicKeyByCanonicalDID.removeAll()
   }
 
   private func canonicalKey(for did: String) -> String {
