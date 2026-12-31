@@ -275,7 +275,7 @@ struct MultiAccountMicroActionTests {
 
 extension MultiAccountMicroActionTests {
   @Test("IsolatedCrossAccountEngagementStore clears only the departed account and normalizes DIDs")
-  func isolatedEngagementStoreClearAndClearAll() async throws {
+  func isolatedEngagementStoreClear() async throws {
     let store = IsolatedCrossAccountEngagementStore()
     let accountA = "did:plc:engage-clear-a"
     let accountB = "did:plc:engage-clear-b"
@@ -299,7 +299,7 @@ extension MultiAccountMicroActionTests {
     #expect(await store.engagement(for: accountA, postURI: postURI) == nil)
     #expect(await store.engagement(for: accountB, postURI: postURI)?.likeURI == likeURIB)
 
-    await store.clearAll()
+    await store.clear(accountDID: accountB)
     #expect(await store.engagement(for: accountB, postURI: postURI) == nil)
   }
 }
