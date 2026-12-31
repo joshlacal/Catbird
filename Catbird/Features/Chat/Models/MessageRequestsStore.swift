@@ -687,7 +687,6 @@ extension LiveMessageRequestsStore {
     case .encrypted(let conversationID):
       return await sendAcceptedEncryptedReply(
         conversationID: conversationID,
-        acceptance: acceptance,
         item: item,
         text: text,
         messageID: messageID,
@@ -736,12 +735,12 @@ extension LiveMessageRequestsStore {
 
   private func sendAcceptedEncryptedReply(
     conversationID: String,
-    acceptance: MessageRequestAcceptance,
     item: MessageRequestItem,
     text: String,
     messageID: String?,
     generation: UUID
   ) async -> MessageRequestAcceptAndReplyResult {
+    let acceptance: MessageRequestAcceptance = .encrypted(conversationID: conversationID)
     let resolvedMessageID = messageID ?? UUID().uuidString.lowercased()
     do {
       if let sendOverride = replyHooks?.sendEncryptedReply {
