@@ -1,23 +1,5 @@
 import SwiftUI
 
-/// Section header that labels where a group of settings is stored, using a badge
-/// instead of a text suffix.
-struct FeedSettingsSourceHeader: View {
-  enum Source { case synced, thisDevice }
-  let title: LocalizedStringKey
-  let source: Source
-
-  var body: some View {
-    HStack(spacing: Space.sm) {
-      Text(title)
-      switch source {
-      case .synced: CatbirdBadge("Synced", tone: .info)
-      case .thisDevice: CatbirdBadge("This Device", tone: .neutral)
-      }
-    }
-  }
-}
-
 struct FeedsDiscoverySettingsView: View {
   @Environment(AppState.self) private var appState
   var initialFocus: SettingsControlID? = nil
@@ -118,6 +100,25 @@ struct DiscoverySettingsView: View {
         Toggle("Show Trending Topics", isOn: Binding(
           get: { appState.appSettings.showTrendingTopics }, set: { appState.appSettings.showTrendingTopics = $0 }
         )).settingsControl(.init(rawValue: "feed.trendingTopics"))
+        Menu {
+          Picker(
+            "Trending Topics Source",
+            selection: Binding(
+              get: { appState.appSettings.resolvedTrendingTopicsSource },
+              set: { appState.appSettings.resolvedTrendingTopicsSource = $0 }
+            )
+          ) {
+            Text("Your Communities").tag(TrendingTopicsSource.communities)
+            Text("Global").tag(TrendingTopicsSource.global)
+          }
+        } label: {
+          TrendingSourceLabel(source: appState.appSettings.resolvedTrendingTopicsSource)
+        }
+        .menuIndicator(.hidden)
+        .accessibilityLabel("Trending Topics Source")
+        .accessibilityValue(TrendingSourceLabel.value(for: appState.appSettings.resolvedTrendingTopicsSource))
+        .disabled(!appState.appSettings.showTrendingTopics || !appState.appSettings.canEditPersistedSettings)
+        .settingsControl(.init(rawValue: "feed.trendingTopicsSource"))
         Toggle("Show Trending Videos", isOn: Binding(
           get: { appState.appSettings.showTrendingVideos }, set: { appState.appSettings.showTrendingVideos = $0 }
         )).settingsControl(.init(rawValue: "feed.trendingVideos"))
@@ -186,12 +187,18 @@ struct ThreadSettingsView: View {
   @Environment(AppState.self) private var appState
   var initialFocus: SettingsControlID? = nil
   @State private var sort = "top"
+  @State private var prioritizeFollowedUsers = true
   @State private var pendingSort: String?
+  @State private var pendingPrioritizeFollowedUsers: Bool?
   @State private var isLoading = true
   @State private var hasLoaded = false
   @State private var isSaving = false
   @State private var error: String?
   @State private var editorContext: SettingsFeedRefreshContext?
+
+  private var hasPendingChange: Bool {
+    pendingSort != nil || pendingPrioritizeFollowedUsers != nil
+  }
 
   var body: some View {
     SettingsFocusedForm(initialFocus: initialFocus, isReady: !isLoading) {
@@ -199,18 +206,44 @@ struct ThreadSettingsView: View {
       SettingsPersistenceStatusSection(settings: appState.appSettings)
       Section {
         if hasLoaded {
-          Picker("Reply Order", selection: Binding(
-            get: { sort },
-            set: { value in pendingSort = value; saveSort() }
-          )) {
+          Picker(
+            "Reply Order",
+            selection: Binding(
+              get: { sort },
+              set: { value in
+                pendingSort = value
+                savePreferences()
+              }
+            )
+          ) {
             Text("Top").tag("top")
             Text("Latest").tag("newest")
             Text("Oldest").tag("oldest")
-          }.disabled(isSaving || pendingSort != nil)
+          }.disabled(isSaving || hasPendingChange)
             .settingsControl(.init(rawValue: "feed.threadSort"))
-        } else if isLoading { ProgressView("Loading Bluesky preferences…") }
-        else { Button("Retry Loading") { Task { await loadSort() } } }
-      } header: { FeedSettingsSourceHeader(title: "Reply Order", source: .synced) }
+
+          Toggle(
+            "Prioritize Followed Accounts",
+            isOn: Binding(
+              get: { prioritizeFollowedUsers },
+              set: { value in
+                pendingPrioritizeFollowedUsers = value
+                savePreferences()
+              }
+            )
+          )
+          .disabled(isSaving || hasPendingChange)
+          .settingsControl(.init(rawValue: "feed.prioritizeFollowedUsers"))
+        } else if isLoading {
+          ProgressView("Loading Bluesky preferences…")
+        } else {
+          Button("Retry Loading") { Task { await loadPreferences() } }
+        }
+      } header: {
+        FeedSettingsSourceHeader(title: "Reply Order", source: .synced)
+      } footer: {
+        Text("When Prioritize Followed Accounts is on, replies from people you follow appear first in threads.")
+      }
       Section {
         Toggle("Threaded Reply Layout", isOn: Binding(
           get: { appState.appSettings.threadedReplies }, set: { appState.appSettings.threadedReplies = $0 }
@@ -221,14 +254,21 @@ struct ThreadSettingsView: View {
       } header: { FeedSettingsSourceHeader(title: "Display", source: .thisDevice) } footer: {
         Text("Author-hidden replies are replies the thread’s author chose to hide. When automatic loading is off, Show More Replies remains available. This doesn’t change muted words or moderation rules.")
       }.disabled(!appState.appSettings.canEditPersistedSettings)
-      if isSaving { Section { ProgressView("Saving reply order…") } }
+      if isSaving { Section { ProgressView("Saving thread preferences…") } }
       if let error {
         Section {
           CatbirdNotice(tone: .danger, message: Text(error))
-          if let pendingSort {
-            Text("Selected order: \(sortLabel(pendingSort)). It hasn’t been confirmed by Bluesky.").foregroundStyle(.secondary)
-            Button("Retry Saving") { saveSort() }.disabled(isSaving)
-            Button("Discard Attempt", role: .cancel) { self.pendingSort = nil; self.error = nil }.disabled(isSaving)
+          if let summary = Self.pendingChangeSummary(
+            sort: pendingSort,
+            prioritizeFollowedUsers: pendingPrioritizeFollowedUsers
+          ) {
+            Text(summary).foregroundStyle(.secondary)
+            Button("Retry Saving") { savePreferences() }.disabled(isSaving)
+            Button("Discard Attempt", role: .cancel) {
+              self.pendingSort = nil
+              self.pendingPrioritizeFollowedUsers = nil
+              self.error = nil
+            }.disabled(isSaving)
           }
         }
       }
@@ -237,11 +277,11 @@ struct ThreadSettingsView: View {
     #if os(iOS)
     .toolbarTitleDisplayMode(.inline)
     #endif
-    .task(id: appState.userDID) { await loadSort() }
+    .task(id: appState.userDID) { await loadPreferences() }
   }
 
-  private func loadSort() async {
-    guard !isSaving, pendingSort == nil else { return }
+  private func loadPreferences() async {
+    guard !isSaving, !hasPendingChange else { return }
     let context = SettingsFeedRefreshContext(accountDID: appState.userDID,
       accountRevision: AppStateManager.shared.settingsAccountContextRevision,
       clientIdentity: appState.atProtoClient.map(ObjectIdentifier.init))
@@ -253,41 +293,92 @@ struct ThreadSettingsView: View {
     do {
       let preferences = try await appState.preferencesManager.refreshSettingsPreferences()
       guard !Task.isCancelled, isCurrent(context) else { return }
-      // Match the official app: anything other than oldest or newest (hotness, most-likes, random) reads as Top.
-      let raw = preferences.threadViewPref?.sort ?? "top"
-      sort = (raw == "oldest" || raw == "newest") ? raw : "top"
+      sort = Self.resolvedSort(from: preferences.threadViewPref?.sort)
+      prioritizeFollowedUsers = Self.resolvedPrioritizeFollowedUsers(
+        from: preferences.threadViewPref?.prioritizeFollowedUsers
+      )
       hasLoaded = true
       error = nil
     } catch {
       guard !Task.isCancelled, isCurrent(context) else { return }
-      self.error = UserFacingError.message(for: error, action: "load reply order") ?? "Couldn’t load reply order. Try again."
+      self.error =
+        UserFacingError.message(for: error, action: "load thread preferences")
+        ?? "Couldn’t load thread preferences. Try again."
     }
   }
 
-  private func saveSort() {
-    guard hasLoaded, !isSaving, let pendingSort, let context = editorContext, isCurrent(context) else { return }
+  private func savePreferences() {
+    guard hasLoaded, !isSaving, hasPendingChange, let context = editorContext, isCurrent(context) else { return }
+    let targetSort = pendingSort ?? sort
+    let targetPrioritize = pendingPrioritizeFollowedUsers ?? prioritizeFollowedUsers
     isSaving = true
     Task { @MainActor in
       defer { isSaving = false }
       do {
-        try await appState.preferencesManager.setThreadViewPreferences(sort: pendingSort, expectedAccountDID: context.accountDID)
+        try await appState.preferencesManager.setThreadViewPreferences(
+          sort: targetSort,
+          prioritizeFollowedUsers: targetPrioritize,
+          expectedAccountDID: context.accountDID
+        )
         guard !Task.isCancelled, isCurrent(context) else { return }
-        sort = pendingSort
-        appState.appSettings.threadSortOrder = pendingSort
+        sort = targetSort
+        prioritizeFollowedUsers = targetPrioritize
+        appState.appSettings.threadSortOrder = targetSort
+        appState.appSettings.prioritizeFollowedUsers = targetPrioritize
         self.pendingSort = nil
+        self.pendingPrioritizeFollowedUsers = nil
         error = nil
       } catch {
         guard !Task.isCancelled, isCurrent(context) else { return }
-        self.error = UserFacingError.message(for: error, action: "save reply order") ?? "Couldn’t save reply order. Try again."
+        self.error =
+          UserFacingError.message(for: error, action: "save thread preferences")
+          ?? "Couldn’t save thread preferences. Try again."
       }
     }
   }
 
-  private func sortLabel(_ value: String) -> String {
+  static func resolvedSort(from raw: String?) -> String {
+    // Match the official app: anything other than oldest or newest (hotness, most-likes, random) reads as Top.
+    let value = raw ?? "top"
+    return (value == "oldest" || value == "newest") ? value : "top"
+  }
+
+  static func resolvedPrioritizeFollowedUsers(from raw: Bool?) -> Bool {
+    raw ?? true
+  }
+
+  static func pendingChangeSummary(sort: String?, prioritizeFollowedUsers: Bool?) -> String? {
+    var parts: [String] = []
+    if let sort {
+      parts.append(
+        String(
+          localized: "Selected order: \(sortLabel(sort))",
+          comment: "Pending thread reply order summary."
+        )
+      )
+    }
+    if let prioritizeFollowedUsers {
+      let state = prioritizeFollowedUsers ? String(localized: "On") : String(localized: "Off")
+      parts.append(
+        String(
+          localized: "Prioritize Followed Accounts: \(state)",
+          comment: "Pending prioritize followed accounts summary."
+        )
+      )
+    }
+    guard !parts.isEmpty else { return nil }
+    let joined = parts.joined(separator: ". ")
+    return String(
+      localized: "\(joined). It hasn’t been confirmed by Bluesky.",
+      comment: "Unconfirmed pending thread preference change notice."
+    )
+  }
+
+  private static func sortLabel(_ value: String) -> String {
     switch value {
-    case "newest": "Latest"
-    case "oldest": "Oldest"
-    default: "Top"
+    case "newest": String(localized: "Latest")
+    case "oldest": String(localized: "Oldest")
+    default: String(localized: "Top")
     }
   }
 
