@@ -5,6 +5,8 @@ import PetrelCatbird
 import SwiftUI
 
 extension CircleReportView {
+  private static let safetyLogger = Logger(subsystem: "blue.catbird", category: "CircleReport")
+
   var authorLabel: String {
     let handle = author.handle.description.trimmingCharacters(in: .whitespacesAndNewlines)
     if !handle.isEmpty {
@@ -44,18 +46,10 @@ extension CircleReportView {
     let options = safetyOptions
     guard options.hasAnyAction else { return [] }
     var items: [PrivateReportSafetyAction] = []
-    if options.canMuteAuthor {
-      items.append(muteAuthorAction)
-    }
-    if options.canBlockAuthor {
-      items.append(blockAuthorAction)
-    }
-    if options.canMuteCircle {
-      items.append(muteCircleAction)
-    }
-    if options.canRemoveMember {
-      items.append(removeMemberAction)
-    }
+    if options.canMuteAuthor { items.append(muteAuthorAction) }
+    if options.canBlockAuthor { items.append(blockAuthorAction) }
+    if options.canMuteCircle { items.append(muteCircleAction) }
+    if options.canRemoveMember { items.append(removeMemberAction) }
     return items
   }
 
@@ -100,11 +94,14 @@ extension CircleReportView {
       isLoading: isBlockingAuthor,
       isCompleted: didBlockAuthor,
       accessibilityHint: String(
-        localized: "Blocks this account and declines pending encrypted chat requests",
+        localized: """
+          Blocks this account, declines pending encrypted chat requests, and lets you review and leave shared \
+          encrypted chats
+          """,
         comment: "VoiceOver hint for blocking a reported Circle author"
       )
     ) {
-      showingBlockConfirmation = true
+      showingBlockSheet = true
     }
   }
 
@@ -179,8 +176,7 @@ extension CircleReportView {
         )
       }
     } catch {
-      Logger(subsystem: "blue.catbird", category: "CircleReport")
-        .error("Failed to mute Circle author: \(error.localizedDescription, privacy: .public)")
+      Self.safetyLogger.error("Failed to mute Circle author: \(error.localizedDescription, privacy: .public)")
       followUpError =
         UserFacingError.message(
           for: error,
@@ -197,29 +193,25 @@ extension CircleReportView {
   }
 
   @MainActor
-  func blockAuthor() async {
-    guard !isBlockingAuthor, !didBlockAuthor else { return }
+  func blockAuthor() async -> Bool {
+    guard !isBlockingAuthor, !didBlockAuthor else { return didBlockAuthor }
     isBlockingAuthor = true
     followUpError = nil
     defer { isBlockingAuthor = false }
 
     let targetDID = author.did.didString()
     do {
-      if let coordinator = appState.mlsBlockCoordinator {
-        try await coordinator.block(did: targetDID)
-      } else {
-        guard try await appState.graphManager.block(did: targetDID) else {
-          followUpError = String(
-            localized: "Couldn’t block \(authorLabel). Try again.",
-            comment: "Error when blocking a reported Circle author fails"
-          )
-          return
-        }
+      guard try await appState.blockAccountWithMLS(did: targetDID) else {
+        followUpError = String(
+          localized: "Couldn’t block \(authorLabel). Try again.",
+          comment: "Error when blocking a reported Circle author fails"
+        )
+        return false
       }
       didBlockAuthor = true
+      return true
     } catch {
-      Logger(subsystem: "blue.catbird", category: "CircleReport")
-        .error("Failed to block Circle author: \(error.localizedDescription, privacy: .public)")
+      Self.safetyLogger.error("Failed to block Circle author: \(error.localizedDescription, privacy: .public)")
       followUpError =
         UserFacingError.message(
           for: error,
@@ -232,6 +224,7 @@ extension CircleReportView {
           localized: "Couldn’t block \(authorLabel). Try again.",
           comment: "Fallback error when blocking a reported Circle author fails"
         )
+      return false
     }
   }
 
@@ -264,8 +257,7 @@ extension CircleReportView {
         )
       }
     } catch {
-      Logger(subsystem: "blue.catbird", category: "CircleReport")
-        .error("Failed to mute Circle: \(error.localizedDescription, privacy: .public)")
+      Self.safetyLogger.error("Failed to mute Circle: \(error.localizedDescription, privacy: .public)")
       followUpError =
         UserFacingError.message(
           for: error,
@@ -281,6 +273,48 @@ extension CircleReportView {
     }
   }
 
+  enum MemberRemovalOutcome: Equatable, Sendable {
+    case removed
+    case cancelled
+    case authorizationFailed(String)
+    case removalFailed(String)
+  }
+
+  struct MemberRemovalDependencies {
+    let isEncrypted: Bool
+    let ensureEncryptedPermission: @MainActor () async throws -> Void
+    let removeMember: @MainActor () async throws -> Void
+    let refreshAttention: @MainActor () async -> Void
+    let authorizationFailureMessage: @MainActor (Error) -> String?
+    let removalFailureMessage: @MainActor (Error) -> String
+  }
+
+  @MainActor
+  static func executeMemberRemoval(_ dependencies: MemberRemovalDependencies) async -> MemberRemovalOutcome {
+    if dependencies.isEncrypted {
+      do {
+        try await dependencies.ensureEncryptedPermission()
+      } catch is CancellationError, GatewayPermissionError.cancelled, GatewayPermissionError.stateChanged {
+        return .cancelled
+      } catch {
+        let fallback = String(
+          localized: "Couldn’t authorize Circles. Try again.",
+          comment: "Fallback error when authorizing encrypted Circle permissions fails"
+        )
+        return .authorizationFailed(dependencies.authorizationFailureMessage(error) ?? fallback)
+      }
+    }
+
+    do {
+      try await dependencies.removeMember()
+      if dependencies.isEncrypted { await dependencies.refreshAttention() }
+      return .removed
+    } catch {
+      if dependencies.isEncrypted { await dependencies.refreshAttention() }
+      return .removalFailed(dependencies.removalFailureMessage(error))
+    }
+  }
+
   @MainActor
   func removeAuthorFromCircle() async {
     guard !isRemovingMember, !didRemoveMember else { return }
@@ -288,24 +322,67 @@ extension CircleReportView {
     followUpError = nil
     defer { isRemovingMember = false }
 
-    do {
-      try await appState.circleService.removeMember(circle: circle, did: author.did)
+    let outcome = await Self.executeMemberRemoval(makeMemberRemovalDependencies(accountDID: appState.userDID))
+    switch outcome {
+    case .removed:
       didRemoveMember = true
-    } catch {
-      Logger(subsystem: "blue.catbird", category: "CircleReport")
-        .error("Failed to remove Circle member: \(error.localizedDescription, privacy: .public)")
-      followUpError =
-        UserFacingError.message(
-          for: error,
-          action: String(
-            localized: "remove this member from the Circle",
-            comment: "Action phrase when removing a reported member from a Circle fails"
-          )
+    case .cancelled:
+      break
+    case .authorizationFailed(let message), .removalFailed(let message):
+      followUpError = message
+    }
+  }
+
+  @MainActor
+  private func makeMemberRemovalDependencies(accountDID: String) -> MemberRemovalDependencies {
+    MemberRemovalDependencies(
+      isEncrypted: circle.isEncrypted,
+      ensureEncryptedPermission: {
+        try await CircleEnablement.ensurePermission(
+          encrypted: true,
+          accountDID: accountDID,
+          appState: appState,
+          manager: AppStateManager.shared,
+          using: webAuthenticationSession
         )
-        ?? String(
-          localized: "Couldn’t remove \(authorLabel) from the Circle. Try again.",
-          comment: "Fallback error when removing a reported member from a Circle fails"
-        )
+      },
+      removeMember: { try await appState.circleService.removeMember(circle: circle, did: author.did) },
+      refreshAttention: { await refreshEncryptedCircleAttention(accountDID: accountDID) },
+      authorizationFailureMessage: { memberRemovalAuthorizationFailureMessage(for: $0) },
+      removalFailureMessage: { memberRemovalFailureMessage(for: $0) }
+    )
+  }
+
+  private func memberRemovalAuthorizationFailureMessage(for error: Error) -> String? {
+    Self.safetyLogger.error(
+      "Failed to authorize encrypted Circle member removal: \(error.localizedDescription, privacy: .public)"
+    )
+    return UserFacingError.message(for: error, action: String(localized: "authorize Circles"))
+  }
+
+  private func memberRemovalFailureMessage(for error: Error) -> String {
+    Self.safetyLogger.error("Failed to remove Circle member: \(error.localizedDescription, privacy: .public)")
+    let action = String(
+      localized: "remove this member from the Circle",
+      comment: "Action phrase when removing a reported member from a Circle fails"
+    )
+    let fallback = String(
+      localized: "Couldn’t remove \(authorLabel) from the Circle. Try again.",
+      comment: "Fallback error when removing a reported member from a Circle fails"
+    )
+    return UserFacingError.message(for: error, action: action) ?? fallback
+  }
+
+  @MainActor
+  private func refreshEncryptedCircleAttention(accountDID: String) async {
+    guard circle.isEncrypted, appState.userDID == accountDID else { return }
+    guard let memberList = try? await appState.circleService.memberListState(circle: circle) else { return }
+    guard appState.userDID == accountDID else { return }
+    switch memberList {
+    case .verified(let roster), .needsConfirmation(let roster):
+      appState.noteCircleAttention(CircleAttention(circle: circle, roster: roster))
+    case .unverifiable:
+      break
     }
   }
 }
