@@ -198,13 +198,13 @@ public final class SceneOnboardingViewModel {
   public static let maxExcludedAuthors = 500
   public static let maxSeedFollows = 100
   /// Per-group quick-select chip size (`"Select top 3"`). Default auto-follows = 0.
-  public static let quickSelectPerScene = 3
+  public nonisolated static let quickSelectPerScene = 3
 
   public static let maxTasteDuels: Int = 3
   public static let warmStartFollowThreshold: Int = 10
   public let mode: ExperienceMode
   public let initialInterests: [String]
-  @ObservationIgnored private let service: any CatbirdIntelligenceServicing
+  @ObservationIgnored let service: any CatbirdIntelligenceServicing
   @ObservationIgnored private let logger = Logger(subsystem: "blue.catbird", category: "SceneOnboardingVM")
   @ObservationIgnored private var searchDebounceTask: Task<Void, Never>?
   @ObservationIgnored private var searchGeneration: UInt64 = 0
@@ -212,7 +212,7 @@ public final class SceneOnboardingViewModel {
   @ObservationIgnored var queryExpander: @Sendable (String) async -> [String] = { query in
     await OnboardingQueryExpander.expand(query)
   }
-  /// Counts lineup solves, so a slower earlier solve cannot overwrite a newer one.
+  /// A newer restore, solve or dismissal invalidates outstanding setup lookups.
   @ObservationIgnored private var solveGeneration: UInt64 = 0
   private var orderedPinnedDIDs: [String] = []
   private var orderedExcludedDIDs: [String] = []
@@ -220,19 +220,22 @@ public final class SceneOnboardingViewModel {
   private var explicitlyDisabledDIDs: Set<String> = []
   private var originalsOnlyOverrides: [String: Bool] = [:]
   @ObservationIgnored private var explicitlyDeselectedFeedURIs: Set<String> = []
-  @ObservationIgnored private var introducedDefaultFeedURIs: Set<String> = []
   @ObservationIgnored private var visitedIntermediateBeat: Bool = false
 
   // MARK: - Navigation & Service Availability
 
   public var currentBeat: Beat = .explorer
   public private(set) var isLoadingCatalog: Bool = false
-  public private(set) var shouldFallbackToLegacySuggested: Bool = false
+  public private(set) var searchErrorMessage: String?
   public var errorBannerMessage: String?
 
   // MARK: - Step 1: Unified Topic, Lens & Scene Explorer State
 
   public private(set) var catalogVersion: String = ""
+  private var expiredCatalogVersion: String?
+  var catalogNeedsRefresh: Bool { expiredCatalogVersion != nil }
+  private var canEditChoices: Bool { !catalogNeedsRefresh && !isLoadingCatalog }
+  let setupPages = CommunitySetupPagination()
   public private(set) var totalCommunitiesCount: Int = 0
   public private(set) var scenes: [BlueCatbirdIntelDefs.SceneGroup] = []
   public private(set) var featuredCommunities: [BlueCatbirdIntelDefs.CommunitySummary] = []
@@ -255,7 +258,6 @@ public final class SceneOnboardingViewModel {
   private var knownTopicFeedsByURI: [String: OnboardingTopicFeed] = [:]
   /// Feed names from `app.bsky.feed.getFeedGenerators`, by URI.
   private var topicFeedNames: [String: String] = [:]
-  private var topicFeedNameRequests = Set<String>()
   /// Dynamic popular topic feeds returned from AppView search for typed queries.
   private var searchedPopularFeedsByQuery: [String: [OnboardingTopicFeed]] = [:]
   /// Dynamic topic suggestions fetched from AppView trending/declared topics.
@@ -282,8 +284,6 @@ public final class SceneOnboardingViewModel {
   public let sceneProfiles: SceneProfileStore
 
   // MARK: - Optional Taste Calibration & Rhythm Controls
-
-  public private(set) var didAutoSeedDefaultScenes: Bool = false
 
   public private(set) var isLoadingSwipes: Bool = false
   public private(set) var calibrationCards: [BlueCatbirdOnboardingDefs.CalibrationSwipeCard] = []
@@ -318,9 +318,7 @@ public final class SceneOnboardingViewModel {
   }
 
   public var hasUnsavedCalibrationChanges: Bool {
-    orderedSelectedCommunityIds.count >= 2
-      || !swipeAnswers.isEmpty
-      || detectedOrbitClusters.contains(where: { $0.disposition != .keep })
+    !orderedSelectedCommunityIds.isEmpty || activeFollowCount > 0 || activePinnedFeedCount > 0
   }
 
   // MARK: - Optional Live Future Timeline Preview
@@ -342,6 +340,7 @@ public final class SceneOnboardingViewModel {
   /// Accounts in the lineup's scenes that the viewer already follows.
   public private(set) var alreadyFollowedInLineupScenes: Int = 0
   public private(set) var hydratedFeeds: [HydratedFeedOption] = []
+  private var lineupFeedSources: [String: Int] = [:]
   public private(set) var hydratedStarterPacks: [HydratedStarterPackOption] = []
 
   public private(set) var pinnedDIDs: Set<String> = []
@@ -350,10 +349,6 @@ public final class SceneOnboardingViewModel {
   public private(set) var originalsOnlyDIDs: Set<String> = []
   public private(set) var selectedFeedURIs: Set<String> = []
   public private(set) var isFeedsOnlyMode: Bool = false
-
-  // MARK: - Commit State
-
-  public private(set) var isCommitting: Bool = false
 
   // MARK: - Init
 
@@ -402,17 +397,9 @@ public final class SceneOnboardingViewModel {
   }
 
   public var canAdvanceFromExplorer: Bool {
-    !orderedSelectedCommunityIds.isEmpty
-      || !selectedTopicFeedURIs.isEmpty
-      || !customTopics.isEmpty
-      || !selectedBlueskyInterests.isEmpty
-      || individuallySelectedAccountCount > 0
-      || hasInterestChanges
-  }
-
-  var canCommitSetup: Bool {
-    hasPreparedSetup && !isSolvingBundle && !isCommitting
-      && (activeFollowCount > 0 || activePinnedFeedCount > 0 || hasInterestChanges)
+    guard canEditChoices else { return false }
+    return !orderedSelectedCommunityIds.isEmpty || !selectedTopicFeedURIs.isEmpty
+      || individuallySelectedAccountCount > 0 || hasInterestChanges
   }
 
   /// Topic feeds matching the current search: catalog-linked feeds followed by dynamic popular feeds.
@@ -502,7 +489,11 @@ public final class SceneOnboardingViewModel {
     return !customTopics.contains { $0.caseInsensitiveCompare(trimmed) == .orderedSame }
   }
 
-  /// Topic feed URIs to pin: explicit picks, feeds that matched an added topic, then feeds of
+  private var independentTopicFeedURIs: [String] {
+    selectedTopicFeedURIs.sorted() + customTopics.flatMap { customTopicFeedURIs[$0.lowercased()] ?? [] }
+  }
+
+  /// Topic feed suggestions: explicit picks, feeds that matched an added topic, then feeds of
   /// picked groups, each once and in that order.
   public var activeTopicFeedURIs: [String] {
     var ordered: [String] = []
@@ -510,10 +501,7 @@ public final class SceneOnboardingViewModel {
     func append(_ uri: String) {
       if seen.insert(uri).inserted { ordered.append(uri) }
     }
-    for uri in selectedTopicFeedURIs.sorted() { append(uri) }
-    for topic in customTopics {
-      for uri in customTopicFeedURIs[topic.lowercased()] ?? [] { append(uri) }
-    }
+    for uri in independentTopicFeedURIs { append(uri) }
     for feed in OnboardingTopicFeed.collect(from: selectedCommunities, names: topicFeedNames) {
       append(feed.uri)
     }
@@ -782,7 +770,6 @@ public final class SceneOnboardingViewModel {
     } else {
       selectedTopicFeedURIs.insert(feed.uri)
       explicitlyDeselectedFeedURIs.remove(feed.uri)
-      introducedDefaultFeedURIs.remove(feed.uri)
     }
   }
 
@@ -810,7 +797,6 @@ public final class SceneOnboardingViewModel {
     )
     for feed in matched {
       explicitlyDeselectedFeedURIs.remove(feed.uri)
-      introducedDefaultFeedURIs.remove(feed.uri)
     }
   }
 
@@ -847,99 +833,86 @@ public final class SceneOnboardingViewModel {
     }
   }
 
-  /// Remembers the topic feeds attached to `communities` and fetches their real names once.
+  /// Browsing needs only catalog metadata. Defer profile and feed requests until preview or setup.
   private func noteTopicFeeds(in communities: [BlueCatbirdIntelDefs.CommunitySummary]) {
-    let feeds = OnboardingTopicFeed.collect(
-      from: communities,
-      names: topicFeedNames,
-      includeExternalGenerators: true
-    )
-    rememberTopicFeeds(feeds)
-    let missing = feeds.map(\.uri).filter { topicFeedNames[$0] == nil && topicFeedNameRequests.insert($0).inserted }
-    guard !missing.isEmpty else { return }
-    let recommended = missing.compactMap { uri -> BlueCatbirdOnboardingDefs.RecommendedFeed? in
-      guard let atURI = try? ATProtocolURI(uriString: uri) else { return nil }
-      return BlueCatbirdOnboardingDefs.RecommendedFeed(
-        uri: atURI,
-        communityId: 0,
-        communityTitle: knownTopicFeedsByURI[uri]?.communityTitle ?? ""
-      )
-    }
-    Task { @MainActor [weak self] in
-      guard let self else { return }
-      let hydrated = await self.service.hydrateFeeds(recommended: recommended)
-      for feed in hydrated where !feed.displayName.isEmpty {
-        self.topicFeedNames[feed.uri] = feed.displayName
-      }
-    }
+    rememberTopicFeeds(
+      OnboardingTopicFeed.collect(
+        from: communities, names: topicFeedNames, includeExternalGenerators: true
+      ))
   }
 
-  // MARK: - Explorer Actions: Load, Filter, Search, Pick, Boost, Peek
+  // MARK: - Explorer
 
-  public func startEntry(_ entryPoint: EntryPoint) async {
+  /// All entry points start in browse mode. A rerun is not consent to select a community.
+  public func startEntry(_: EntryPoint) async {
     await loadInitialCatalog()
-    guard !shouldFallbackToLegacySuggested, !catalogVersion.isEmpty else { return }
-    switch entryPoint {
-    case .explorer:
-      break
-    case .quickCalibrate:
-      seedDefaultScenesForQuickRerun(limit: 4)
-      if canAdvanceFromExplorer {
-        await advanceFromExplorerToCalibration()
-      }
-    case .lineup:
-      seedDefaultScenesForQuickRerun(limit: 4)
-      if canAdvanceFromExplorer {
-        await advanceToStartingLineup()
-      }
-    }
   }
 
-  private func seedDefaultScenesForQuickRerun(limit: Int) {
-    guard orderedSelectedCommunityIds.isEmpty else { return }
-    let candidates = warmStartCommunities.isEmpty ? featuredCommunities : warmStartCommunities
-    let seeded = Array(candidates.prefix(limit))
-    guard !seeded.isEmpty else { return }
-    for community in seeded {
-      toggleCommunity(community)
-    }
-    didAutoSeedDefaultScenes = !orderedSelectedCommunityIds.isEmpty
+  func rejectStalePreview(_ id: CommunityIdentity, viewerDID: String) {
+    guard canEditChoices, currentBeat == .explorer, id.isValid, id.viewerDID == viewerDID,
+      id.catalogVersion == catalogVersion
+    else { return }
+    discardStaleDraft()
   }
 
-  public func removeAutoSeededSceneAndRefresh(communityId: Int) async {
-    removeSelection(communityId: communityId)
-    if orderedSelectedCommunityIds.isEmpty {
-      didAutoSeedDefaultScenes = false
-      currentBeat = .explorer
-      return
-    }
-    if currentBeat == .calibration {
-      await loadCalibrationSwipes()
-    } else if currentBeat == .lineup {
-      await solveStartingLineup()
-    }
+  private func discardStaleDraft() {
+    resetChoices()
+    requireFreshCatalog()
+    errorBannerMessage = String(localized: "The community list changed. Reload and choose again.")
   }
 
-  public func openTopicExplorerToAdjustSeededScenes() {
-    didAutoSeedDefaultScenes = false
-    currentBeat = .explorer
+  /// Block retries of a rejected generation even after the recommendations sheet closes.
+  private func requireFreshCatalog() {
+    expiredCatalogVersion = catalogVersion
+    setupPages.reset()
+    searchDebounceTask?.cancel()
+    searchGeneration &+= 1
+    isSearching = false
+    displayedCommunities = []
+    solveGeneration &+= 1
+    isSolvingBundle = false
+    clearSetupResults()
+    errorBannerMessage = String(localized: "The community list changed. Reload to clear your choices and choose again.")
   }
 
-  public func reloadInitialCatalog() async {
-    catalogVersion = ""
-    errorBannerMessage = nil
-    shouldFallbackToLegacySuggested = false
-    await loadInitialCatalog()
+  public func reloadInitialCatalog(ifCurrent: @MainActor () -> Bool = { true }) async {
+    guard !isLoadingCatalog, !Task.isCancelled, ifCurrent() else { return }
+    guard catalogNeedsRefresh || catalogVersion.isEmpty else { return }
+    searchErrorMessage = nil
+    if catalogNeedsRefresh {
+      // IDs can be reused between catalogs. Never carry a draft into a fresh catalog.
+      resetChoices()
+      catalogVersion = ""
+      totalCommunitiesCount = 0
+      scenes = []
+      featuredCommunities = []
+      warmStartCommunities = []
+      displayedCommunities = []
+      knownCommunitiesById = [:]
+      knownTopicFeedsByURI = [:]
+      topicFeedNames = [:]
+      isLiveEngine = false
+    }
+    await loadCatalog(using: seedFollowDIDs, ifCurrent: ifCurrent)
   }
 
   public func resetSession() async {
+    resetChoices()
+    if catalogVersion.isEmpty {
+      await loadInitialCatalog()
+    } else {
+      showFeaturedCommunities()
+    }
+  }
+
+  private func resetChoices() {
+    setupPages.reset()
     searchDebounceTask?.cancel()
     searchGeneration &+= 1
-    currentBeat = .explorer
+    closeSetup()
     visitedIntermediateBeat = false
-    didAutoSeedDefaultScenes = false
     errorBannerMessage = nil
-    shouldFallbackToLegacySuggested = false
+    searchErrorMessage = nil
     searchQuery = ""
     selectedMacroCategory = .all
     selectedSceneSlug = nil
@@ -961,14 +934,6 @@ public final class SceneOnboardingViewModel {
     duelPostsByURI = [:]
     previewPosts = []
     previewEstimatedDailyPosts = 0
-    hasPreparedSetup = false
-    solvedBundle = nil
-    lineupFollows = []
-    lineupProfilesByDID = [:]
-    lineupSamplePostsByDID = [:]
-    alreadyFollowedInLineupScenes = 0
-    hydratedFeeds = []
-    hydratedStarterPacks = []
     pinnedDIDs = []
     orderedPinnedDIDs = []
     excludedDIDs = []
@@ -977,25 +942,38 @@ public final class SceneOnboardingViewModel {
     explicitlyDisabledDIDs = []
     originalsOnlyOverrides = [:]
     explicitlyDeselectedFeedURIs = []
-    introducedDefaultFeedURIs = []
     enabledFollowDIDs = []
     originalsOnlyDIDs = []
     selectedFeedURIs = []
     isFeedsOnlyMode = false
-    if catalogVersion.isEmpty {
-      await loadInitialCatalog()
-    } else {
-      displayedCommunities = featuredCommunities
+  }
+
+  private var browseCommunities: [BlueCatbirdIntelDefs.CommunitySummary] {
+    var seen = Set<Int>()
+    return (featuredCommunities + warmStartCommunities).filter {
+      $0.communityId >= 0 && seen.insert($0.communityId).inserted
     }
   }
 
-  public func loadInitialCatalog() async {
+  /// Welcome can reuse its first follow lookup, including an empty or unavailable result.
+  public func loadInitialCatalog(using initialSeeds: [String]? = nil) async {
+    guard !catalogNeedsRefresh else { return }
+    await loadCatalog(using: initialSeeds, ifCurrent: { true })
+  }
+
+  private func loadCatalog(using initialSeeds: [String]?, ifCurrent: @MainActor () -> Bool) async {
     guard catalogVersion.isEmpty, !isLoadingCatalog else { return }
     isLoadingCatalog = true
     errorBannerMessage = nil
     defer { isLoadingCatalog = false }
 
-    let seeds = Array(await service.fetchSeedFollowDIDs(limit: 50).prefix(Self.maxSeedFollows))
+    let seeds: [String]
+    if let initialSeeds {
+      seeds = Array(initialSeeds.prefix(Self.maxSeedFollows))
+    } else {
+      seeds = Array(await service.fetchSeedFollowDIDs(limit: 50).prefix(Self.maxSeedFollows))
+    }
+    guard !Task.isCancelled, ifCurrent() else { return }
     self.seedFollowDIDs = seeds
 
     do {
@@ -1005,39 +983,27 @@ public final class SceneOnboardingViewModel {
         macroCategory: nil,
         limit: 60
       )
+      guard !Task.isCancelled, ifCurrent() else { return }
+      guard !output.catalogVersion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        output.catalogVersion != expiredCatalogVersion
+      else { throw CatbirdIntelligenceError.serviceUnavailable }
+      expiredCatalogVersion = nil
       self.catalogVersion = output.catalogVersion
       self.totalCommunitiesCount = output.totalCommunities
       self.scenes = output.scenes
       self.featuredCommunities = output.featuredCommunities
       self.warmStartCommunities = output.warmStartCommunities
       if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-          && selectedMacroCategory == .all
-          && selectedSceneSlug == nil {
-        self.displayedCommunities = output.featuredCommunities
+        && selectedMacroCategory == .all
+        && selectedSceneSlug == nil
+      {
+        showFeaturedCommunities()
       }
       indexCommunities(output.featuredCommunities)
       indexCommunities(output.warmStartCommunities)
-      let fetchedTopics = await service.fetchSuggestedTopics(limit: 8)
-      if !fetchedTopics.isEmpty {
-        self.dynamicTopicSuggestions = fetchedTopics
-      }
-    } catch CatbirdIntelligenceError.serviceUnavailable {
-      logger.info("Community Intelligence XRPC unavailable (503); falling back to legacy suggestions.")
-      if mode == .newAccountOnboarding {
-        self.shouldFallbackToLegacySuggested = true
-      } else {
-        self.errorBannerMessage = CatbirdIntelligenceError.serviceUnavailable.errorDescription
-      }
     } catch {
-      logger.error("Failed to load scene catalog: \(error.localizedDescription)")
-      if mode == .newAccountOnboarding {
-        self.shouldFallbackToLegacySuggested = true
-      } else {
-        self.errorBannerMessage = String(
-          localized: "Couldn’t load community scenes right now. Try again.",
-          comment: "Error banner when community scene catalog fails to load."
-        )
-      }
+      guard !Task.isCancelled, ifCurrent() else { return }
+      errorBannerMessage = String(localized: "Couldn’t load communities. Try again or close setup for now.")
     }
   }
 
@@ -1061,9 +1027,7 @@ public final class SceneOnboardingViewModel {
 
   /// Toggles between 0 (unpicked) and 1 (picked). If boosted (2), tapping card body unpicks cleanly.
   public func toggleCommunity(_ community: BlueCatbirdIntelDefs.CommunitySummary) {
-    if currentBeat == .explorer {
-      didAutoSeedDefaultScenes = false
-    }
+    guard canEditChoices else { return }
     rememberCommunity(community)
     let cid = community.communityId
     if selectionWeights[cid] != nil {
@@ -1084,9 +1048,7 @@ public final class SceneOnboardingViewModel {
 
   /// Cycles Heart-Boost: unpicked -> 2x boosted; 1x picked -> 2x boosted; 2x boosted -> 1x picked.
   public func toggleHeartBoost(for community: BlueCatbirdIntelDefs.CommunitySummary) {
-    if currentBeat == .explorer {
-      didAutoSeedDefaultScenes = false
-    }
+    guard canEditChoices else { return }
     rememberCommunity(community)
     let cid = community.communityId
     let current = selectionWeights[cid] ?? 0
@@ -1105,9 +1067,6 @@ public final class SceneOnboardingViewModel {
   }
 
   public func removeSelection(communityId: Int) {
-    if currentBeat == .explorer {
-      didAutoSeedDefaultScenes = false
-    }
     selectionWeights.removeValue(forKey: communityId)
     orderedSelectedCommunityIds.removeAll { $0 == communityId }
     if errorBannerMessage == Self.maxScenesBannerMessage {
@@ -1124,7 +1083,7 @@ public final class SceneOnboardingViewModel {
         return .init(communityId: cid, weight: weight)
       }
     let lensSlugs = selectedTopicFeedURIs.sorted().map { OnboardingFirstPartyFeeds.slug(for: $0) ?? $0 }
-    return OnboardingManager.ExplorerSelectionSnapshot(
+    var snapshot = OnboardingManager.ExplorerSelectionSnapshot(
       communities: communities,
       topicLensSlugs: lensSlugs,
       customTopics: customTopics,
@@ -1142,17 +1101,49 @@ public final class SceneOnboardingViewModel {
       feedChoices: .init(
         selectedURIs: selectedFeedURIs.sorted(),
         deselectedURIs: explicitlyDeselectedFeedURIs.sorted(),
-        introducedDefaultURIs: introducedDefaultFeedURIs.sorted()
+        introducedDefaultURIs: []
       ),
       tasteControls: .init(
         pace: pace.rawValue,
         originalsOnlyForHeavyReposters: originalsOnlyForHeavyReposters
       )
     )
+    snapshot.catalogVersion = catalogVersion
+    return snapshot
   }
 
-  /// Restores the saved choices before solving a resumed setup lineup.
+  /// Old drafts could include automatically selected groups and pins. Never replay them.
   func restoreExplorerSnapshot(_ snapshot: OnboardingManager.ExplorerSelectionSnapshot) async {
+    guard canEditChoices, !isSolvingBundle, !Task.isCancelled else { return }
+    solveGeneration &+= 1
+    let generation = solveGeneration
+    guard snapshot.catalogVersion == catalogVersion else {
+      if !snapshot.communities.isEmpty {
+        errorBannerMessage = String(localized: "Communities changed. Choose again to see current suggestions.")
+      }
+      return
+    }
+    let validPicks = snapshot.communities
+      .prefix(Self.maxSelectedCommunities)
+      .filter { $0.communityId >= 0 }
+
+    var seenUncached = Set<Int>()
+    let uncachedIds = validPicks.compactMap { pick -> Int? in
+      let cid = pick.communityId
+      guard knownCommunitiesById[cid] == nil, seenUncached.insert(cid).inserted else {
+        return nil
+      }
+      return cid
+    }
+
+    let fetched = await restoreCommunities(uncachedIds, generation: generation)
+    guard !Task.isCancelled, generation == solveGeneration, canEditChoices, snapshot.catalogVersion == catalogVersion
+    else { return }
+    guard let fetchedById = fetched else {
+      discardStaleDraft()
+      return
+    }
+
     if let controls = snapshot.tasteControls {
       pace = BlueCatbirdOnboardingDefs.BundleControlsPace(rawValue: controls.pace) ?? .value_balanced
       originalsOnlyForHeavyReposters = controls.originalsOnlyForHeavyReposters
@@ -1173,7 +1164,6 @@ public final class SceneOnboardingViewModel {
       let uri = slug.hasPrefix("at://") ? slug : OnboardingFirstPartyFeeds.uri(forSlug: slug)
       selectedTopicFeedURIs.insert(uri)
       explicitlyDeselectedFeedURIs.remove(uri)
-      introducedDefaultFeedURIs.remove(uri)
     }
     customTopicFeedURIs = [:]
     for topic in snapshot.customTopics {
@@ -1189,62 +1179,14 @@ public final class SceneOnboardingViewModel {
     if let choices = snapshot.feedChoices {
       selectedFeedURIs = Set(choices.selectedURIs)
       explicitlyDeselectedFeedURIs = Set(choices.deselectedURIs)
-      introducedDefaultFeedURIs = Set(choices.introducedDefaultURIs)
+      selectedFeedURIs.subtract(choices.introducedDefaultURIs)
     }
-    let validPicks = snapshot.communities
-      .prefix(Self.maxSelectedCommunities)
-      .filter { $0.communityId > 0 }
-
-    var seenUncached = Set<Int>()
-    let uncachedIds = validPicks.compactMap { pick -> Int? in
-      let cid = pick.communityId
-      guard knownCommunitiesById[cid] == nil, seenUncached.insert(cid).inserted else {
-        return nil
-      }
-      return cid
-    }
-
-    let fetchedById: [Int: BlueCatbirdIntelDefs.CommunitySummary]
-    if uncachedIds.isEmpty {
-      fetchedById = [:]
-    } else {
-      let service = self.service
-      let maxConcurrent = Self.maxConcurrentRestoreCommunityFetches
-      fetchedById = await withTaskGroup(of: (Int, BlueCatbirdIntelDefs.CommunitySummary?).self) { group in
-        var nextIndex = 0
-        let initialCount = min(maxConcurrent, uncachedIds.count)
-        for _ in 0..<initialCount {
-          let cid = uncachedIds[nextIndex]
-          nextIndex += 1
-          group.addTask {
-            let fetched = try? await service.getCommunity(communityId: cid).community
-            return (cid, fetched)
-          }
-        }
-        var collected: [Int: BlueCatbirdIntelDefs.CommunitySummary] = [:]
-        collected.reserveCapacity(uncachedIds.count)
-        while let (cid, community) = await group.next() {
-          if let community {
-            collected[cid] = community
-          }
-          if nextIndex < uncachedIds.count {
-            let nextCid = uncachedIds[nextIndex]
-            nextIndex += 1
-            group.addTask {
-              let fetched = try? await service.getCommunity(communityId: nextCid).community
-              return (nextCid, fetched)
-            }
-          }
-        }
-        return collected
-      }
-    }
-
     for pick in validPicks {
       let cid = pick.communityId
       if let fetched = fetchedById[cid] {
         rememberCommunity(fetched)
       }
+      guard knownCommunitiesById[cid] != nil else { continue }
       let clampedWeight = max(1, min(2, pick.weight))
       selectionWeights[cid] = clampedWeight
       if !orderedSelectedCommunityIds.contains(cid) {
@@ -1259,13 +1201,58 @@ public final class SceneOnboardingViewModel {
     }
   }
 
-  public func selectMacroCategory(_ category: OnboardingMacroCategory) async {
+  /// A missing lookup drops just that pick. A known generation change also invalidates cached picks.
+  private func restoreCommunities(
+    _ ids: [Int], generation: UInt64
+  ) async -> [Int: BlueCatbirdIntelDefs.CommunitySummary]? {
+    guard !ids.isEmpty, !catalogVersion.isEmpty else { return [:] }
+    let service = self.service
+    let version = catalogVersion
+    return await withTaskGroup(of: (Int, BlueCatbirdIntelGetCommunity.Output?).self) { group in
+      var collected: [Int: BlueCatbirdIntelDefs.CommunitySummary] = [:]
+      var remaining = ids.makeIterator()
+      var pending = 0
+      while !Task.isCancelled, generation == solveGeneration {
+        while pending < Self.maxConcurrentRestoreCommunityFetches, let cid = remaining.next() {
+          group.addTask { (cid, try? await service.getCommunity(communityId: cid)) }
+          pending += 1
+        }
+        guard let (cid, detail) = await group.next() else { return collected }
+        pending -= 1
+        guard let detail, !detail.catalogVersion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { continue }
+        guard detail.catalogVersion == version else { break }
+        if detail.community.communityId == cid { collected[cid] = detail.community }
+      }
+      group.cancelAll()
+      return nil
+    }
+  }
+
+  private var listingScope: CommunitySetupPagination.Scope {
+    let query = trimmedSearchQuery
+    return .init(
+      version: catalogVersion, query: query.isEmpty ? nil : query,
+      category: selectedMacroCategory.queryValue, scene: selectedSceneSlug
+    )
+  }
+
+  private func showFeaturedCommunities() {
+    displayedCommunities = browseCommunities
+    setupPages.reset(for: displayedCommunities.count < totalCommunitiesCount ? listingScope : nil)
+  }
+
+  public func selectMacroCategory(
+    _ category: OnboardingMacroCategory, ifCurrent: @MainActor () -> Bool = { true }
+  ) async {
+    guard canEditChoices, ifCurrent(), !Task.isCancelled else { return }
     selectedMacroCategory = category
     selectedSceneSlug = nil
-    await performSearchNow()
+    await performSearchNow(ifCurrent: ifCurrent)
   }
 
   public func selectSceneFilter(slug: String?) async {
+    guard canEditChoices else { return }
     if selectedSceneSlug == slug {
       selectedSceneSlug = nil
     } else {
@@ -1274,96 +1261,132 @@ public final class SceneOnboardingViewModel {
     await performSearchNow()
   }
 
-  public func updateSearchQuery(_ query: String) {
-    searchQuery = query
+  func cancelExplorerRequests() {
+    setupPages.cancel()
+    guard isSearching else { return }
     searchDebounceTask?.cancel()
     searchGeneration &+= 1
-    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    if trimmed.isEmpty && selectedMacroCategory == .all && selectedSceneSlug == nil {
-      displayedCommunities = featuredCommunities
-      isSearching = false
-      return
+    isSearching = false
+    displayedCommunities = []
+    searchErrorMessage = String(localized: "Search paused. Try again.")
+  }
+
+  var searchGuidance: String? {
+    let query = trimmedSearchQuery
+    guard !CommunityDirectoryModel.isCatalogQuery(query) else { return nil }
+    if query.utf8.count > 160 {
+      return String(localized: "Try a shorter community name or topic.")
     }
+    return String(localized: "Search by community name or topic. Leave out links, handles and search operators.")
+  }
+
+  /// Invalidate pending pages before validating a replacement, including pasted text.
+  private func prepareCommunitySearch() -> CommunitySetupPagination.Scope? {
+    searchDebounceTask?.cancel()
+    searchErrorMessage = nil
+    searchGeneration &+= 1
+    setupPages.reset()
+    guard searchGuidance == nil else {
+      displayedCommunities = []
+      isSearching = false
+      return nil
+    }
+    let scope = listingScope
+    if scope.unfiltered {
+      showFeaturedCommunities()
+      isSearching = false
+      return nil
+    }
+    isSearching = true
+    return scope
+  }
+
+  public func updateSearchQuery(
+    _ query: String, ifCurrent: @escaping @MainActor () -> Bool = { true }
+  ) {
+    guard canEditChoices, ifCurrent() else { return }
+    searchQuery = query
+    guard prepareCommunitySearch() != nil else { return }
     let scheduledGeneration = searchGeneration
     searchDebounceTask = Task { @MainActor [weak self] in
       try? await Task.sleep(for: .milliseconds(180))
       guard !Task.isCancelled, let self, self.searchGeneration == scheduledGeneration else { return }
-      await self.performSearchNow()
+      self.searchDebounceTask = nil
+      await self.performSearchNow(ifCurrent: ifCurrent)
     }
   }
 
-  public func performSearchNow() async {
-    searchDebounceTask?.cancel()
-    searchGeneration &+= 1
+  public func performSearchNow(ifCurrent: @MainActor () -> Bool = { true }) async {
+    guard canEditChoices, !Task.isCancelled, ifCurrent() else { return }
+    guard let scope = prepareCommunitySearch() else { return }
     let generation = searchGeneration
-    let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-    if trimmed.isEmpty && selectedMacroCategory == .all && selectedSceneSlug == nil {
-      displayedCommunities = featuredCommunities
-      isSearching = false
-      return
-    }
-
-    isSearching = true
     defer {
-      if self.searchGeneration == generation {
-        isSearching = false
-      }
+      if self.searchGeneration == generation { isSearching = false }
     }
-
-    do {
-      async let popularTask: [HydratedFeedOption] =
-        trimmed.count >= 2
-        ? service.searchPopularFeeds(query: trimmed, limit: 6)
-        : []
-      let out = try await service.listCommunities(
-        query: trimmed.isEmpty ? nil : trimmed,
-        macroCategory: selectedMacroCategory.queryValue,
-        sceneSlug: selectedSceneSlug,
-        limit: 48,
-        cursor: nil
-      )
-      guard !Task.isCancelled, self.searchGeneration == generation else { return }
-      indexCommunities(out.communities)
-      displayedCommunities = out.communities
-      if !trimmed.isEmpty && out.communities.count < Self.expansionThreshold {
-        await expandSearch(trimmed, generation: generation)
-      }
-      let popularFeeds = await popularTask
-      guard !Task.isCancelled, self.searchGeneration == generation else { return }
-      if !trimmed.isEmpty && !popularFeeds.isEmpty {
-        rememberSearchedPopularFeeds(popularFeeds, for: trimmed)
-      }
-    } catch {
-      guard !Task.isCancelled, self.searchGeneration == generation else { return }
-      logger.error("Community search failed: \(error.localizedDescription)")
+    displayedCommunities = []
+    setupPages.reset(for: scope)
+    await fetchCommunityPage(scope, ifCurrent: ifCurrent)
+    guard !Task.isCancelled, generation == searchGeneration, listingScope == scope, ifCurrent() else { return }
+    if setupPages.phase == .failed {
+      searchErrorMessage = String(localized: "Couldn’t search communities. Try again.")
+    } else if setupPages.phase == .exhausted, let query = scope.query,
+      displayedCommunities.count < Self.expansionThreshold
+    {
+      await expandSearch(query, generation: generation, ifCurrent: ifCurrent)
     }
   }
 
-  private func rememberSearchedPopularFeeds(_ popularFeeds: [HydratedFeedOption], for query: String) {
-    let converted = popularFeeds.map { option in
-      topicFeedNames[option.uri] = option.displayName
-      return OnboardingTopicFeed(
-        uri: option.uri,
-        title: option.displayName,
-        symbolName: "sparkles",
-        communityTitle: option.communityTitle
-      )
-    }
-    rememberTopicFeeds(converted)
-    searchedPopularFeedsByQuery[query.lowercased()] = converted
+  func loadMoreCommunities(ifCurrent: @MainActor () -> Bool = { true }) async {
+    guard canEditChoices, !catalogVersion.isEmpty, currentBeat == .explorer,
+      !isSearching, searchErrorMessage == nil, searchGuidance == nil, !Task.isCancelled, ifCurrent()
+    else { return }
+    await fetchCommunityPage(listingScope, ifCurrent: ifCurrent)
   }
 
-  /// Searches with fewer matches than this also try the on-device rewrites of the query.
+  func refreshCommunityResults(ifCurrent: @MainActor () -> Bool = { true }) async {
+    guard setupPages.phase == .repeatedCursor, ifCurrent() else { return }
+    let scope = listingScope
+    await performSearchNow(ifCurrent: ifCurrent)
+    if scope.unfiltered && listingScope == scope {
+      await loadMoreCommunities(ifCurrent: ifCurrent)
+    }
+  }
+
+  private func fetchCommunityPage(
+    _ scope: CommunitySetupPagination.Scope, ifCurrent: @MainActor () -> Bool
+  ) async {
+    let generation = searchGeneration
+    let visibleIDs = Set(displayedCommunities.map(\.communityId))
+    let outcome = await setupPages.load(for: scope, excluding: visibleIDs, service: service) {
+      self.searchGeneration == generation && self.listingScope == scope && ifCurrent()
+    }
+    guard !Task.isCancelled, generation == searchGeneration, scope == listingScope, ifCurrent() else { return }
+    switch outcome {
+    case .received(let added):
+      indexCommunities(added)
+      displayedCommunities.append(contentsOf: added)
+    case .catalogChanged:
+      requireFreshCatalog()
+    case .cancelled, .failed:
+      break
+    }
+  }
+
   static let expansionThreshold = 4
 
   /// Adds groups found by the on-device rewrites of `query` after the direct matches.
-  private func expandSearch(_ query: String, generation: UInt64) async {
-    let phrases = await queryExpander(query)
-    guard !phrases.isEmpty, !Task.isCancelled, searchGeneration == generation else { return }
+  private func expandSearch(
+    _ query: String, generation: UInt64, ifCurrent: @MainActor () -> Bool
+  ) async {
+    let suggestions = await queryExpander(query)
+    let phrases = suggestions.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty && CommunityDirectoryModel.isCatalogQuery($0) }
+    guard !phrases.isEmpty, !Task.isCancelled, searchGeneration == generation, ifCurrent() else { return }
     let macroCategory = selectedMacroCategory.queryValue
     let sceneSlug = selectedSceneSlug
     let service = self.service
-    let results = await withTaskGroup(of: (Int, [BlueCatbirdIntelDefs.CommunitySummary]).self) { group in
+    let version = catalogVersion
+    let results = await withTaskGroup(of: (Int, BlueCatbirdIntelListCommunities.Output?).self) { group in
       for (index, phrase) in phrases.enumerated() {
         group.addTask {
           let out = try? await service.listCommunities(
@@ -1373,18 +1396,23 @@ public final class SceneOnboardingViewModel {
             limit: 12,
             cursor: nil
           )
-          return (index, out?.communities ?? [])
+          return (index, out)
         }
       }
-      var collected: [(Int, [BlueCatbirdIntelDefs.CommunitySummary])] = []
+      var collected: [(Int, BlueCatbirdIntelListCommunities.Output?)] = []
       for await item in group { collected.append(item) }
-      return collected.sorted { $0.0 < $1.0 }.map(\.1)
+      return collected.sorted { $0.0 < $1.0 }.compactMap(\.1)
     }
-    guard !Task.isCancelled, searchGeneration == generation else { return }
+    guard !Task.isCancelled, searchGeneration == generation, ifCurrent() else { return }
+    guard version.isEmpty || results.allSatisfy({ $0.catalogVersion == version }) else {
+      requireFreshCatalog()
+      return
+    }
     var merged = displayedCommunities
     var seen = Set(merged.map(\.communityId))
-    for communities in results {
-      for community in communities where seen.insert(community.communityId).inserted {
+    for result in results {
+      for community in result.communities
+      where community.communityId >= 0 && seen.insert(community.communityId).inserted {
         merged.append(community)
       }
     }
@@ -1395,6 +1423,8 @@ public final class SceneOnboardingViewModel {
   }
 
   public func openPeek(for summary: BlueCatbirdIntelDefs.CommunitySummary) async {
+    guard canEditChoices else { return }
+    let version = catalogVersion
     rememberCommunity(summary)
     activePeek = PeekSheetState(
       community: summary,
@@ -1408,6 +1438,17 @@ public final class SceneOnboardingViewModel {
 
     do {
       let detail = try await service.getCommunity(communityId: summary.communityId)
+      guard !Task.isCancelled, !catalogNeedsRefresh, catalogVersion == version,
+        activePeek?.community.communityId == summary.communityId
+      else { return }
+      guard detail.community.communityId == summary.communityId else {
+        throw CatbirdIntelligenceError.serviceUnavailable
+      }
+      guard version.isEmpty || detail.catalogVersion == version else {
+        closePeek()
+        requireFreshCatalog()
+        return
+      }
       if detail.defaultLineupCount != nil {
         isLiveEngine = true
       }
@@ -1431,7 +1472,9 @@ public final class SceneOnboardingViewModel {
       await sceneProfiles.load(firstMemberBatch)
       let hydratedPosts = await postsTask
 
-      guard activePeek?.community.communityId == summary.communityId else { return }
+      guard !Task.isCancelled, !catalogNeedsRefresh, catalogVersion == version,
+        activePeek?.community.communityId == summary.communityId
+      else { return }
       activePeek = PeekSheetState(
         community: detail.community,
         members: detail.members,
@@ -1443,7 +1486,7 @@ public final class SceneOnboardingViewModel {
       )
     } catch {
       logger.error("Failed to load peek for community \(summary.communityId): \(error.localizedDescription)")
-      if activePeek?.community.communityId == summary.communityId {
+      if catalogVersion == version, activePeek?.community.communityId == summary.communityId {
         activePeek?.isLoading = false
       }
     }
@@ -1458,7 +1501,8 @@ public final class SceneOnboardingViewModel {
   /// Fast 2-step primary transition: jumps straight from Choose Topics to
   /// Feeds & Accounts without forcing mandatory comparisons or intermediate screens.
   public func advanceFromExplorerToSetup() async {
-    guard canAdvanceFromExplorer else { return }
+    guard currentBeat == .explorer, canAdvanceFromExplorer else { return }
+    cancelExplorerRequests()
     visitedIntermediateBeat = false
     await advanceToStartingLineup()
   }
@@ -1606,23 +1650,6 @@ public final class SceneOnboardingViewModel {
     rerankPreviewPostsLocally()
   }
 
-  /// Pre-seeds lens calibration controls from Pillar 1's 3-detent Optical Focus slider
-  /// (`0 = Unfiltered`, `1 = Balanced`, `2 = Crisp Originals`).
-  public func applyPrimerFocusDetent(_ detent: Int) {
-    switch detent {
-    case 0:
-      selectedTemperature = .unfiltered
-      originalsOnlyForHeavyReposters = false
-    case 1:
-      selectedTemperature = .warm
-      originalsOnlyForHeavyReposters = true
-    default:
-      selectedTemperature = .cool
-      originalsOnlyForHeavyReposters = true
-    }
-    rerankPreviewPostsLocally()
-  }
-
   public func setSmartRepostTamer(_ enabled: Bool) async {
     guard originalsOnlyForHeavyReposters != enabled else { return }
     originalsOnlyForHeavyReposters = enabled
@@ -1636,6 +1663,7 @@ public final class SceneOnboardingViewModel {
   }
 
   public func togglePinAuthor(did: String) {
+    guard canEditChoices else { return }
     guard !did.isEmpty else { return }
     if isAccountSelected(did) {
       pinnedDIDs.remove(did)
@@ -1670,6 +1698,7 @@ public final class SceneOnboardingViewModel {
   }
 
   public func advanceToStartingLineup() async {
+    guard canEditChoices else { return }
     currentBeat = .lineup
     await solveStartingLineup()
   }
@@ -1699,66 +1728,117 @@ public final class SceneOnboardingViewModel {
 
   // MARK: - Feeds & Opt-In Suggested Accounts Solve & Controls
 
-  private func buildFirstPartyRecommendedFeeds() -> [BlueCatbirdOnboardingDefs.RecommendedFeed] {
-    var feeds: [BlueCatbirdOnboardingDefs.RecommendedFeed] = []
-    if let discoverURI = try? ATProtocolURI(uriString: OnboardingFirstPartyFeeds.discoverFeedURI) {
-      feeds.append(
-        BlueCatbirdOnboardingDefs.RecommendedFeed(
-          uri: discoverURI,
-          communityId: 0,
-          communityTitle: String(localized: "Catbird Discovery", comment: "Attribution label for Catbird Discover feed.")
-        )
-      )
-    }
-    for uri in activeTopicFeedURIs {
-      if let atURI = try? ATProtocolURI(uriString: uri) {
-        feeds.append(
-          BlueCatbirdOnboardingDefs.RecommendedFeed(
-            uri: atURI,
-            communityId: 0,
-            communityTitle: knownTopicFeedsByURI[uri]?.communityTitle ?? ""
-          )
-        )
-      }
-    }
-    return feeds
+  /// A result is a source of options only. Selection and account writes belong to the review screen.
+  struct SetupOptions {
+    let people: [HydratedRecommendedProfile]
+    let feeds: [HydratedFeedOption]
+    let followSources: [String: Int]
+    let feedSources: [String: Int]
   }
 
-  private func mergeAndFallbackHydratedFeeds(
+  func setupOptions(for viewer: String) -> SetupOptions? {
+    guard !viewer.isEmpty, !catalogNeedsRefresh, !catalogVersion.isEmpty, currentBeat == .lineup,
+      hasPreparedSetup, !isSolvingBundle, errorBannerMessage == nil
+    else { return nil }
+    var sources: [String: Int] = [:]
+    var people: [HydratedRecommendedProfile] = []
+    for follow in lineupFollows {
+      let did = follow.did.didString()
+      guard did != viewer, sources[did] == nil,
+        orderedSelectedCommunityIds.contains(follow.communityId),
+        let profile = lineupProfilesByDID[did],
+        profile.did == did, !profile.alreadyFollowing, !profile.isBlockedOrMuted
+      else { continue }
+      sources[did] = follow.communityId
+      people.append(profile)
+    }
+    let independent = Set(independentTopicFeedURIs)
+    var feedSources: [String: Int] = [:]
+    let feeds = hydratedFeeds.filter { feed in
+      guard let source = lineupFeedSources[feed.uri] else { return independent.contains(feed.uri) }
+      guard source >= 0, orderedSelectedCommunityIds.contains(source) else { return false }
+      feedSources[feed.uri] = source
+      return true
+    }
+    guard !people.isEmpty || !feeds.isEmpty else { return nil }
+    return SetupOptions(people: people, feeds: feeds, followSources: sources, feedSources: feedSources)
+  }
+
+  /// Dismissal invalidates any outstanding reads without changing the explorer choices.
+  func closeSetup() {
+    solveGeneration &+= 1
+    isSolvingBundle = false
+    currentBeat = .explorer
+    clearSetupResults()
+    if !catalogNeedsRefresh { errorBannerMessage = nil }
+  }
+
+  private func clearSetupResults() {
+    hasPreparedSetup = false
+    solvedBundle = nil
+    lineupFollows = []
+    lineupProfilesByDID = [:]
+    lineupSamplePostsByDID = [:]
+    alreadyFollowedInLineupScenes = 0
+    hydratedFeeds = []
+    lineupFeedSources = [:]
+    hydratedStarterPacks = []
+  }
+
+  /// Keep the first selected community for a shared URI. A source of zero is valid.
+  private func catalogFeedSources(for selectedIDs: Set<Int>) -> [String: BlueCatbirdOnboardingDefs.RecommendedFeed] {
+    var sources: [String: BlueCatbirdOnboardingDefs.RecommendedFeed] = [:]
+    for community in selectedCommunities where selectedIDs.contains(community.communityId) {
+      for uri in community.feedGeneratorUris where sources[uri.uriString()] == nil {
+        sources[uri.uriString()] = .init(
+          uri: uri, communityId: community.communityId, communityTitle: community.title)
+      }
+    }
+    return sources
+  }
+
+  private func feedRecommendations(
+    topics: [BlueCatbirdOnboardingDefs.RecommendedFeed],
+    suggestions: [BlueCatbirdOnboardingDefs.RecommendedFeed],
+    catalogSources: [String: BlueCatbirdOnboardingDefs.RecommendedFeed]
+  ) -> (feeds: [BlueCatbirdOnboardingDefs.RecommendedFeed], sources: [String: Int]) {
+    var sources = catalogSources
+    for item in suggestions where sources[item.uri.uriString()] == nil {
+      sources[item.uri.uriString()] = item
+    }
+    // Keep the visible order. A community source takes precedence over an independent duplicate.
+    var seen = Set<String>()
+    let feeds = (topics + suggestions).compactMap { item -> BlueCatbirdOnboardingDefs.RecommendedFeed? in
+      let uri = item.uri.uriString()
+      guard seen.insert(uri).inserted else { return nil }
+      return sources[uri] ?? item
+    }
+    return (feeds, sources.mapValues(\.communityId))
+  }
+
+  private func topicFeedSuggestions() -> [BlueCatbirdOnboardingDefs.RecommendedFeed] {
+    activeTopicFeedURIs.compactMap { uri in
+      guard let atURI = try? ATProtocolURI(uriString: uri) else { return nil }
+      return .init(
+        uri: atURI,
+        communityId: 0,
+        communityTitle: knownTopicFeedsByURI[uri]?.communityTitle ?? ""
+      )
+    }
+  }
+
+  private func resolvedFeeds(
     recommended: [BlueCatbirdOnboardingDefs.RecommendedFeed],
     serviceHydrated: [HydratedFeedOption]
   ) -> [HydratedFeedOption] {
     var byURI: [String: HydratedFeedOption] = [:]
-    for item in serviceHydrated {
+    for item in serviceHydrated
+    where !item.displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      && !item.creatorHandle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    {
       byURI[item.uri] = item
     }
-    var ordered: [HydratedFeedOption] = []
-    var seen = Set<String>()
-    for rec in recommended {
-      let key = rec.uri.uriString()
-      guard seen.insert(key).inserted else { continue }
-      if let hydrated = byURI[key] {
-        ordered.append(hydrated)
-      } else if let builtIn = OnboardingFirstPartyFeeds.builtInHydratedFeed(
-        for: key,
-        preferredCommunityTitle: rec.communityTitle
-      ) {
-        ordered.append(builtIn)
-      } else if let feed = topicFeed(for: key) {
-        ordered.append(
-          HydratedFeedOption(
-            uri: feed.uri,
-            displayName: feed.title,
-            creatorHandle: OnboardingFirstPartyFeeds.creatorHandle,
-            description: "",
-            avatarURL: nil,
-            likeCount: 0,
-            communityTitle: feed.communityTitle
-          )
-        )
-      }
-    }
-    return ordered
+    return recommended.compactMap { byURI.removeValue(forKey: $0.uri.uriString()) }
   }
 
   /// Suggested accounts are strictly opt-in (`0` auto-follows by default): only accounts the
@@ -1780,31 +1860,44 @@ public final class SceneOnboardingViewModel {
     return enabled
   }
 
+  /// Missing or hidden records are normal. Offer Retry only when a lookup
+  /// failed and no eligible choice remains. Samples alone aren't choices.
+  private func acceptSetup(
+    _ result: CommunityVisibility.Resolved,
+    lineup: [BlueCatbirdOnboardingDefs.RecommendedFollow], feeds: [HydratedFeedOption]
+  ) -> Bool {
+    if lineup.isEmpty && feeds.isEmpty && (result.peopleFailed || result.feedsFailed) {
+      errorBannerMessage = String(localized: "Couldn’t load suggestions. Try again.")
+      return false
+    }
+    return true
+  }
+
   public func solveStartingLineup() async {
+    guard canEditChoices else { return }
+    solveGeneration &+= 1
+    let generation = solveGeneration
     let selections = currentSelectionsPayload
-    let firstPartyFeeds = buildFirstPartyRecommendedFeeds()
+    let topicFeeds = topicFeedSuggestions()
+    let selectedIDs = Set(selections.map(\.communityId))
+    let catalogSources = catalogFeedSources(for: selectedIDs)
+    clearSetupResults()
+    isSolvingBundle = true
+    errorBannerMessage = nil
+    defer { if generation == solveGeneration { isSolvingBundle = false } }
+
     let pinnedSource = orderedPinnedDIDs.isEmpty ? pinnedDIDs.sorted() : orderedPinnedDIDs
     let pinned = pinnedSource.prefix(Self.maxPinnedAuthors).compactMap { try? DID(didString: $0) }
 
-    // Topic-only / Feeds-First path (0 scenes picked, >= 1 topic lens or interest selected):
-    // Hydrate Discover + matched Topic Lenses immediately without requiring bulk follows.
     if selections.isEmpty {
-      solveGeneration &+= 1
-      let generation = solveGeneration
-      isSolvingBundle = true
-      errorBannerMessage = nil
-      defer { if generation == solveGeneration { isSolvingBundle = false } }
-
-      let individuallySelected = pinned + explicitlyEnabledDIDs.subtracting(pinnedDIDs).sorted()
+      let individuallySelected =
+        pinned
+        + explicitlyEnabledDIDs.subtracting(pinnedDIDs).sorted()
         .compactMap { try? DID(didString: $0) }
-      async let serviceFeeds = service.hydrateFeeds(recommended: firstPartyFeeds)
-      async let serviceProfiles = individuallySelected.isEmpty ? [:] : service.hydrateProfiles(dids: individuallySelected)
-      let (feeds, profiles) = await (serviceFeeds, serviceProfiles)
-      guard generation == solveGeneration else { return }
-      let mergedFeeds = mergeAndFallbackHydratedFeeds(
-        recommended: firstPartyFeeds,
-        serviceHydrated: feeds
-      )
+      let result = await service.hydrateSetup(.init(people: individuallySelected, feeds: topicFeeds))
+      guard generation == solveGeneration, !Task.isCancelled else { return }
+      let profiles = CommunityVisibility.indexed(result.people, by: \.did)
+      let mergedFeeds = resolvedFeeds(recommended: topicFeeds, serviceHydrated: result.feeds)
       let pinnedFollows = individuallySelected.map {
         BlueCatbirdOnboardingDefs.RecommendedFollow(
           did: $0,
@@ -1823,6 +1916,7 @@ public final class SceneOnboardingViewModel {
         profilesByDID: profiles,
         excludedDIDs: excludedDIDs
       )
+      guard acceptSetup(result, lineup: lineup, feeds: mergedFeeds) else { return }
       self.solvedBundle = nil
       self.hasPreparedSetup = true
       self.lineupFollows = lineup
@@ -1838,17 +1932,9 @@ public final class SceneOnboardingViewModel {
         explicitlyDisabledDIDs: explicitlyDisabledDIDs
       )
       self.originalsOnlyDIDs = resolveOriginalsOnlyDIDs(in: lineup)
-      let validURIs = Set(mergedFeeds.map(\.uri))
-      let defaultPinnedURIs = Set(firstPartyFeeds.map { $0.uri.uriString() }).intersection(validURIs)
-      applyDefaultFeedSelections(defaultPinnedURIs: defaultPinnedURIs, validURIs: validURIs)
+      selectedFeedURIs.formIntersection(mergedFeeds.map(\.uri))
       return
     }
-
-    solveGeneration &+= 1
-    let generation = solveGeneration
-    isSolvingBundle = true
-    errorBannerMessage = nil
-    defer { if generation == solveGeneration { isSolvingBundle = false } }
 
     let excludedSource = orderedExcludedDIDs.isEmpty ? excludedDIDs.sorted() : orderedExcludedDIDs
     let excluded = excludedSource.prefix(Self.maxExcludedAuthors).compactMap { try? DID(didString: $0) }
@@ -1865,24 +1951,22 @@ public final class SceneOnboardingViewModel {
         seedFollowDids: seeds.isEmpty ? nil : seeds
       )
       let output = try await service.solveBundle(input: input)
-      guard generation == solveGeneration else { return }
-      self.solvedBundle = output
-      self.hasPreparedSetup = true
-      indexCommunities(output.harmoniousNeighbors)
-
-      var combinedRecommendedFeeds: [BlueCatbirdOnboardingDefs.RecommendedFeed] = []
-      var seenFeedURIs = Set<String>()
-      for item in firstPartyFeeds + output.feeds {
-        if seenFeedURIs.insert(item.uri.uriString()).inserted {
-          combinedRecommendedFeeds.append(item)
-        }
+      guard generation == solveGeneration, !Task.isCancelled else { return }
+      guard output.catalogVersion == catalogVersion else {
+        requireFreshCatalog()
+        return
       }
 
-      let bench = output.bench ?? []
-      let followDIDObjects = (output.follows + bench).map(\.did)
+      let (recommended, feedSources) = feedRecommendations(
+        topics: topicFeeds, suggestions: output.feeds.filter { selectedIDs.contains($0.communityId) },
+        catalogSources: catalogSources)
+
+      let follows = output.follows.filter { selectedIDs.contains($0.communityId) }
+      let bench = (output.bench ?? []).filter { selectedIDs.contains($0.communityId) }
+      let followDIDObjects = (follows + bench).map(\.did)
       var postAttrByURI: [String: PostAttributionMetadata] = [:]
       var samplePostURIs: [ATProtocolURI] = []
-      for rec in output.follows.prefix(24) {
+      for rec in follows.prefix(24) {
         if let sampleURI = rec.samplePostUri {
           samplePostURIs.append(sampleURI)
           postAttrByURI[sampleURI.uriString()] = PostAttributionMetadata(
@@ -1893,43 +1977,40 @@ public final class SceneOnboardingViewModel {
         }
       }
 
-      async let profilesTask = service.hydrateProfiles(dids: followDIDObjects)
-      async let feedsTask = service.hydrateFeeds(recommended: combinedRecommendedFeeds)
-      async let packsTask = service.hydrateStarterPacks(recommended: output.starterPacks)
-      async let samplePostsTask = samplePostURIs.isEmpty
-        ? [HydratedSamplePost]()
-        : service.hydratePosts(uris: samplePostURIs, attributionByURI: postAttrByURI)
+      let result = await service.hydrateSetup(
+        .init(posts: samplePostURIs, people: followDIDObjects, feeds: recommended),
+        attributionByURI: postAttrByURI)
+      guard generation == solveGeneration, !Task.isCancelled else { return }
 
-      let (profiles, rawFeeds, packs, samplePosts) = await (
-        profilesTask, feedsTask, packsTask, samplePostsTask
-      )
-      guard generation == solveGeneration else { return }
-
-      let feeds = mergeAndFallbackHydratedFeeds(
-        recommended: combinedRecommendedFeeds,
-        serviceHydrated: rawFeeds
-      )
+      let profiles = CommunityVisibility.indexed(result.people, by: \.did)
+      let feeds = resolvedFeeds(recommended: recommended, serviceHydrated: result.feeds)
 
       var postsByDID: [String: HydratedSamplePost] = [:]
-      for post in samplePosts where postsByDID[post.authorDID] == nil {
+      for post in result.posts where postsByDID[post.authorDID] == nil {
         postsByDID[post.authorDID] = post
       }
 
       let lineup = Self.assembleLineup(
-        follows: output.follows,
+        follows: follows,
         bench: bench,
         profilesByDID: profiles,
         excludedDIDs: excludedDIDs,
         communitiesById: knownCommunitiesById,
         samplePostsByDID: postsByDID
       )
+      guard acceptSetup(result, lineup: lineup, feeds: feeds) else { return }
       self.lineupFollows = lineup
       self.lineupProfilesByDID = profiles
       self.lineupSamplePostsByDID = postsByDID
-      self.alreadyFollowedInLineupScenes = output.alreadyFollowingInScenes
-        ?? output.follows.filter { profiles[$0.did.didString()]?.alreadyFollowing == true }.count
+      self.alreadyFollowedInLineupScenes =
+        Set(follows.map { $0.did.didString() }).filter { did in
+          guard let profile = profiles[did], profile.did == did, !profile.isBlockedOrMuted else { return false }
+          return profile.alreadyFollowing
+        }.count
       self.hydratedFeeds = feeds
-      self.hydratedStarterPacks = packs
+      self.lineupFeedSources = feedSources
+      self.solvedBundle = output
+      self.hasPreparedSetup = true
 
       self.originalsOnlyDIDs = resolveOriginalsOnlyDIDs(in: lineup)
 
@@ -1944,18 +2025,10 @@ public final class SceneOnboardingViewModel {
         )
       }
 
-      let validURIs = Set(feeds.map(\.uri))
-      let defaultPinnedURIs = Set(
-        firstPartyFeeds.map { $0.uri.uriString() }
-          + output.feeds.prefix(2).map { $0.uri.uriString() }
-      ).intersection(validURIs)
-      applyDefaultFeedSelections(defaultPinnedURIs: defaultPinnedURIs, validURIs: validURIs)
+      selectedFeedURIs.formIntersection(feeds.map(\.uri))
     } catch {
-      logger.error("Failed to solve starting lineup: \(error.localizedDescription)")
-      errorBannerMessage = String(
-        localized: "Couldn’t assemble your starting lineup. Try again.",
-        comment: "Error banner when solving the onboarding starting lineup fails."
-      )
+      guard generation == solveGeneration, !Task.isCancelled else { return }
+      errorBannerMessage = String(localized: "Couldn’t load suggestions. Try again.")
     }
   }
 
@@ -2093,6 +2166,7 @@ public final class SceneOnboardingViewModel {
   }
 
   public func togglePinnedFeed(_ uri: String) {
+    guard hydratedFeeds.contains(where: { $0.uri == uri }) else { return }
     if selectedFeedURIs.contains(uri) {
       selectedFeedURIs.remove(uri)
       explicitlyDeselectedFeedURIs.insert(uri)
@@ -2100,23 +2174,6 @@ public final class SceneOnboardingViewModel {
       selectedFeedURIs.insert(uri)
       explicitlyDeselectedFeedURIs.remove(uri)
     }
-  }
-
-  private func applyDefaultFeedSelections(
-    defaultPinnedURIs: Set<String>,
-    validURIs: Set<String>
-  ) {
-    let clampedDefaults = defaultPinnedURIs.intersection(validURIs)
-    let newlyIntroducedDefaults = clampedDefaults
-      .subtracting(introducedDefaultFeedURIs)
-      .subtracting(explicitlyDeselectedFeedURIs)
-    introducedDefaultFeedURIs = introducedDefaultFeedURIs
-      .intersection(validURIs)
-      .union(clampedDefaults)
-    selectedFeedURIs = selectedFeedURIs
-      .intersection(validURIs)
-      .subtracting(explicitlyDeselectedFeedURIs)
-      .union(newlyIntroducedDefaults)
   }
 
   /// Builds the lineup from a solve: drops accounts the viewer already follows, and replaces a
@@ -2168,7 +2225,10 @@ public final class SceneOnboardingViewModel {
       guard seenDIDs.insert(did).inserted else { continue }
       let profile = profilesByDID[did]
       if profile?.alreadyFollowing == true { continue }
-      let needsReplacement = profile?.isBlockedOrMuted == true || isMismatchedForCommunity(follow, profile: profile)
+      let needsReplacement =
+        excludedDIDs.contains(did) || profile?.did != did
+        || profile?.handle.isEmpty != false || profile?.isBlockedOrMuted != false
+        || isMismatchedForCommunity(follow, profile: profile)
       guard needsReplacement else {
         lineup.append(follow)
         continue
@@ -2179,9 +2239,10 @@ public final class SceneOnboardingViewModel {
               !usedDIDs.contains(candidateDID),
               !excludedDIDs.contains(candidateDID)
         else { return false }
-        let candidateProfile = profilesByDID[candidateDID]
-        return candidateProfile?.alreadyFollowing != true
-          && candidateProfile?.isBlockedOrMuted != true
+        guard let candidateProfile = profilesByDID[candidateDID],
+          candidateProfile.did == candidateDID, !candidateProfile.handle.isEmpty
+        else { return false }
+        return !candidateProfile.alreadyFollowing && !candidateProfile.isBlockedOrMuted
           && !isMismatchedForCommunity(candidate, profile: candidateProfile)
       }
       if let replacement {
@@ -2225,8 +2286,8 @@ public final class SceneOnboardingViewModel {
     return affinities
   }
 
-  /// Prefetches neighborhood bundle in parallel with catalog hydration (<500ms budget) for existing accounts.
-  public func prefetchWarmStartIfEligible(userDID: String, followsCount: Int) async {
+  /// A follow count can choose a starting screen, but says nothing about any specific group.
+  public func prefetchWarmStartIfEligible(userDID: String, followsCount: Int, seeds: [String]? = nil) async {
     guard followsCount >= Self.warmStartFollowThreshold else {
       cohortBranch = .coldStart(cameFromStarterPack: StarterPackOnboardingManager.shared.pendingContext != nil)
       return
@@ -2237,12 +2298,7 @@ public final class SceneOnboardingViewModel {
     let started = clock.now
     let interval = OnboardingTelemetry.beginWarmBundleInterval()
 
-    await loadInitialCatalog()
-    // Orbit clusters come from the on-device catalog; there is no network neighborhood bundle on main.
-    if !warmStartCommunities.isEmpty || !featuredCommunities.isEmpty {
-      buildFallbackWarmOrbitFromCatalog()
-    }
-
+    await loadInitialCatalog(using: seeds)
     let elapsed = started.duration(to: clock.now)
     let elapsedMs = Double(elapsed.components.seconds) * 1_000.0
       + Double(elapsed.components.attoseconds) / 1_000_000_000_000_000.0
@@ -2251,55 +2307,6 @@ public final class SceneOnboardingViewModel {
       elapsedMs: elapsedMs,
       clusterCount: detectedOrbitClusters.count
     )
-
-    if !orderedSelectedCommunityIds.isEmpty && rawHydratedPreviewPosts.isEmpty {
-      await loadTimelinePreview()
-    }
-  }
-
-  private func buildFallbackWarmOrbitFromCatalog() {
-    let source = !warmStartCommunities.isEmpty ? warmStartCommunities : Array(featuredCommunities.prefix(6))
-    guard !source.isEmpty else { return }
-    let dim = 256
-    var userVec = [Float](repeating: 0, count: dim)
-    userVec[0] = 1.0
-    var flat: [Float] = []
-    flat.reserveCapacity(source.count * dim)
-    for (idx, _) in source.enumerated() {
-      var row = [Float](repeating: 0, count: dim)
-      row[0] = max(0.35, 0.92 - Float(idx) * 0.08)
-      row[(idx + 1) % dim] = sqrt(max(0, 1.0 - row[0] * row[0]))
-      flat.append(contentsOf: row)
-    }
-    let cosines = Self.computeOrbitAffinitiesVDSP(
-      userVector: userVec,
-      centroidsFlat: flat,
-      centroidCount: source.count
-    )
-
-    var clusters: [DetectedOrbitCluster] = []
-    var ids: [Int] = []
-    var weights: [Int: Int] = [:]
-    for (idx, comm) in source.enumerated() {
-      clusters.append(
-        DetectedOrbitCluster(
-          id: String(comm.communityId),
-          communityId: comm.communityId,
-          title: comm.title,
-          followedMemberCount: max(seedFollowDIDs.count / max(source.count, 1), 2),
-          discoveryAnchorCount: min(max(comm.eligibleCount / 6, 3), 18),
-          cosineAffinity: idx < cosines.count ? cosines[idx] : 0.75,
-          disposition: .keep
-        )
-      )
-      ids.append(comm.communityId)
-      weights[comm.communityId] = 1
-    }
-    self.detectedOrbitClusters = clusters
-    if orderedSelectedCommunityIds.isEmpty {
-      self.orderedSelectedCommunityIds = ids
-      self.selectionWeights = weights
-    }
   }
 
   public func setOrbitDisposition(_ disposition: OrbitClusterDisposition, for clusterID: String) {
@@ -2365,12 +2372,10 @@ public final class SceneOnboardingViewModel {
     }
 
     var dispositionByCommID: [Int: OrbitClusterDisposition] = [:]
-    var dispositionByTitle: [String: OrbitClusterDisposition] = [:]
     for cluster in detectedOrbitClusters {
       if let cid = cluster.communityId ?? Int(cluster.id) {
         dispositionByCommID[cid] = cluster.disposition
       }
-      dispositionByTitle[cluster.title.lowercased()] = cluster.disposition
     }
 
     let noisySet = Set(heavyReposterDIDs)
@@ -2398,7 +2403,6 @@ public final class SceneOnboardingViewModel {
     for (index, post) in source.enumerated() {
       let disp: OrbitClusterDisposition? = {
         if let cid = post.communityId, let d = dispositionByCommID[cid] { return d }
-        if let title = post.communityTitle?.lowercased(), let d = dispositionByTitle[title] { return d }
         return nil
       }()
       if disp == .quiet {
@@ -2475,14 +2479,8 @@ public final class SceneOnboardingViewModel {
 
   /// Builds the atomic `LensCalibrationCommitPayload` from current Cold-Start or Warm-Start state.
   public func makeCommitPayload(userDID: String) -> LensCalibrationCommitPayload {
-    let orderedFollows: [String]
-    if solvedBundle != nil {
-      orderedFollows = lineupFollows
-        .map { $0.did.didString() }
-        .filter { enabledFollowDIDs.contains($0) }
-    } else {
-      orderedFollows = Array(pinnedDIDs).sorted()
-    }
+    let orderedFollows = lineupFollows.map { $0.did.didString() }
+      .filter { enabledFollowDIDs.contains($0) }
 
     var effectiveOriginalsOnly = originalsOnlyDIDs.intersection(Set(orderedFollows))
     if originalsOnlyForHeavyReposters {
@@ -2505,74 +2503,5 @@ public final class SceneOnboardingViewModel {
       pace: pace,
       temperature: selectedTemperature
     )
-  }
-
-  /// Loads whatever the unified focus surface needs that the 2-step flow skipped (taste duels, sample
-  /// posts, lineup). Idempotent: already-loaded pieces are not fetched again.
-  public func prepareUnifiedFocusSurface() async {
-    let selections = currentSelectionsPayload
-    guard !selections.isEmpty else { return }
-    async let swipes: Void = loadCalibrationSwipesIfNeeded()
-    async let preview: Void = loadTimelinePreviewIfNeeded()
-    async let lineup: Void = solveStartingLineupIfNeeded()
-    _ = await (swipes, preview, lineup)
-  }
-
-  private func loadCalibrationSwipesIfNeeded() async {
-    guard calibrationCards.isEmpty else { return }
-    await loadCalibrationSwipes()
-  }
-
-  private func loadTimelinePreviewIfNeeded() async {
-    guard rawHydratedPreviewPosts.isEmpty, !isLoadingPreview else { return }
-    await loadTimelinePreview()
-  }
-
-  private func solveStartingLineupIfNeeded() async {
-    guard solvedBundle == nil, !isSolvingBundle else { return }
-    await solveStartingLineup()
-  }
-
-  /// Hands off atomic persistence + chunked `applyWrites` to `OnboardingManager` and dismisses.
-  /// Interests are saved first (when `persistInterests` is given); if that fails the commit is aborted and
-  /// `errorBannerMessage` explains why.
-  @discardableResult
-  func commitCalibrationAndDismiss(
-    appState: AppState? = nil,
-    onboardingManager: OnboardingManager? = nil,
-    userDID: String? = nil,
-    persistInterests: (@MainActor ([String]) async throws -> Void)? = nil,
-    onDismiss: (() -> Void)? = nil
-  ) async -> LensCalibrationCommitPayload? {
-    guard !isCommitting else { return nil }
-    if let persistInterests {
-      isCommitting = true
-      errorBannerMessage = nil
-      defer { isCommitting = false }
-      do {
-        try await persistInterests(interestsToPersist)
-      } catch {
-        logger.error("Failed to save onboarding interests: \(error.localizedDescription)")
-        errorBannerMessage = String(
-          localized: "Couldn’t save your interests. Try finishing again.",
-          comment: "Error shown when onboarding interests could not be saved."
-        )
-        return nil
-      }
-      guard !Task.isCancelled else { return nil }
-    }
-    let resolvedDID = userDID ?? appState?.userDID ?? onboardingManager?.accountDID ?? ""
-    let payload = makeCommitPayload(userDID: resolvedDID)
-    let manager = onboardingManager ?? appState?.onboardingManager
-    manager?.commitLensCalibration(
-      payload: payload,
-      preferencesManager: appState?.preferencesManager,
-      feedFilterSettings: appState?.feedFilterSettings,
-      atProtoClient: appState?.atProtoClient,
-      graphManager: appState?.graphManager,
-      feedLibraryActions: appState?.feedLibraryActions
-    )
-    onDismiss?()
-    return payload
   }
 }

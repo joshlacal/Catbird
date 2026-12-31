@@ -526,28 +526,37 @@ struct FilteredEmptyFeedStateView: View {
         .lineLimit(nil)
       }
 
-      VStack(spacing: Space.sm) {
-        Button {
-          onEditFilters()
-        } label: {
-          Text("Edit Filters", comment: "Primary button to open feed filter settings from a filtered-empty feed")
-        }
-        .buttonStyle(.catbird(.primary, size: .lg))
-        .accessibilityIdentifier("feed.filteredEmpty.editFilters")
-
-        Button {
-          onClearQuickFilters()
-        } label: {
-          Text("Clear Quick Filters", comment: "Secondary button to clear local quick filters from a filtered-empty feed")
-        }
-        .buttonStyle(.catbird(.tonal, size: .md))
-        .accessibilityIdentifier("feed.filteredEmpty.clearQuickFilters")
-      }
+      FeedFilterRecoveryActions(onEditFilters: onEditFilters, onClearQuickFilters: onClearQuickFilters)
     }
     .padding(Space.x3l)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(Color.clear)
     .accessibilityElement(children: .contain)
+  }
+}
+
+struct FeedFilterRecoveryActions: View {
+  let onEditFilters: () -> Void
+  let onClearQuickFilters: () -> Void
+
+  var body: some View {
+    VStack(spacing: Space.sm) {
+      Button {
+        onEditFilters()
+      } label: {
+        Text("Edit Filters", comment: "Primary button to open feed filter settings from a filtered-empty feed")
+      }
+      .buttonStyle(.catbird(.primary, size: .lg))
+      .accessibilityIdentifier("feed.filteredEmpty.editFilters")
+
+      Button {
+        onClearQuickFilters()
+      } label: {
+        Text("Clear Quick Filters", comment: "Secondary button to clear local quick filters from a filtered-empty feed")
+      }
+      .buttonStyle(.catbird(.tonal, size: .md))
+      .accessibilityIdentifier("feed.filteredEmpty.clearQuickFilters")
+    }
   }
 }
 

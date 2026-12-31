@@ -46,24 +46,10 @@
         }
         .safeAreaInset(edge: .top, spacing: 0) {
           VStack(spacing: 0) {
-            if let pendingRetry = appState.onboardingManager.pendingCommitRetry, !pendingRetry.isEmpty {
-              OnboardingCommitRetryBanner(
-                pendingState: pendingRetry,
-                isRetrying: appState.onboardingManager.isRetryingPendingCommit,
-                onRetry: {
-                  appState.onboardingManager.retryPendingCommit(
-                    for: appState.userDID,
-                    atProtoClient: appState.atProtoClient,
-                    graphManager: appState.graphManager,
-                    feedLibraryActions: appState.feedLibraryActions
-                  )
-                },
-                onDismiss: {
-                  appState.onboardingManager.clearPendingCommitRetry(for: appState.userDID)
-                }
-              )
-            }
-            if appState.onboardingManager.showResumableLensPill {
+            if let notice = appState.onboardingManager.previousSetupNotice {
+              PreviousSetupNoticeBanner(notice: notice, onOpen: { showingResumableLensTuner = true })
+                .id(notice.accountDID)
+            } else if appState.onboardingManager.showResumableLensPill {
               ResumableLensPill(
                 onOpen: { showingResumableLensTuner = true },
                 onDismiss: { appState.onboardingManager.dismissResumableLensPill(for: appState.userDID) }
