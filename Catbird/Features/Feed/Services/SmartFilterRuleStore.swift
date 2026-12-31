@@ -45,7 +45,6 @@ actor SmartFilterRuleStore {
 
   nonisolated(unsafe) private let defaults: UserDefaults
   private let encoder = JSONEncoder()
-  private let decoder = JSONDecoder()
   private let cacheLock = OSAllocatedUnfairLock(initialState: [String: CachedEntry]())
 
   init(defaults: UserDefaults = .standard) {
@@ -105,41 +104,6 @@ actor SmartFilterRuleStore {
     "smartFilters.v1.\(accountDID)"
   }
 
-  func applyOnboardingQuietClusters(
-    accountDID: String,
-    quietedClusterIDs: [String],
-    quietedClusterTitles: [String],
-    maxRageBaitPermille: Int
-  ) throws {
-    try Self.writeOnboardingQuietClusters(
-      to: defaults,
-      encoder: encoder,
-      decoder: decoder,
-      accountDID: accountDID,
-      quietedClusterIDs: quietedClusterIDs,
-      quietedClusterTitles: quietedClusterTitles,
-      maxRageBaitPermille: maxRageBaitPermille
-    )
-  }
-
-  nonisolated static func applyOnboardingQuietClustersSync(
-    defaults: UserDefaults = .standard,
-    accountDID: String,
-    quietedClusterIDs: [String],
-    quietedClusterTitles: [String],
-    maxRageBaitPermille: Int
-  ) {
-    try? writeOnboardingQuietClusters(
-      to: defaults,
-      encoder: JSONEncoder(),
-      decoder: JSONDecoder(),
-      accountDID: accountDID,
-      quietedClusterIDs: quietedClusterIDs,
-      quietedClusterTitles: quietedClusterTitles,
-      maxRageBaitPermille: maxRageBaitPermille
-    )
-  }
-
   /// Normalizes legacy onboarding rules that stored `targetActorDID == "*"` to `accountDID`.
   nonisolated private static func normalizeLegacyRules(
     _ rules: [FeedFilterRule],
@@ -163,91 +127,6 @@ actor SmartFilterRuleStore {
         createdAt: rule.createdAt
       )
     }
-  }
-
-  nonisolated private static func discourseRule(
-    for maxRageBaitPermille: Int,
-    accountDID: String
-  ) -> FeedFilterRule? {
-    if maxRageBaitPermille <= DiscourseTemperature.cool.rawValue {
-      return FeedFilterRule(
-        accountDID: accountDID,
-        rawText: "Onboarding Discourse: Cool Makers & Craft",
-        targetActorDID: accountDID,
-        actorRoles: [.contentAuthor, .repostActor],
-        postKinds: [.quote, .reply, .repost],
-        semanticGroups: [
-          SemanticPredicateGroup(alternatives: [.behavior(.hostility), .behavior(.activeConflict)])
-        ],
-        action: .collapse
-      )
-    }
-    if maxRageBaitPermille <= DiscourseTemperature.warm.rawValue {
-      return FeedFilterRule(
-        accountDID: accountDID,
-        rawText: "Onboarding Discourse: Warm — Skip Provocation",
-        targetActorDID: accountDID,
-        actorRoles: [.contentAuthor, .repostActor],
-        postKinds: Set(FeedFilterPostKind.allCases),
-        semanticGroups: [
-          SemanticPredicateGroup(alternatives: [.behavior(.hostility), .behavior(.personalInsult)])
-        ],
-        action: .collapse
-      )
-    }
-    return nil
-  }
-
-  nonisolated private static func writeOnboardingQuietClusters(
-    to defaults: UserDefaults,
-    encoder: JSONEncoder,
-    decoder: JSONDecoder,
-    accountDID: String,
-    quietedClusterIDs: [String],
-    quietedClusterTitles: [String],
-    maxRageBaitPermille: Int
-  ) throws {
-    guard !accountDID.isEmpty else { return }
-    let key = "smartFilters.v1.\(accountDID)"
-    var existing: [FeedFilterRule]
-    if let data = defaults.data(forKey: key),
-      let decoded = try? decoder.decode([FeedFilterRule].self, from: data)
-    {
-      existing = normalizeLegacyRules(decoded, accountDID: accountDID)
-    } else {
-      existing = []
-    }
-
-    // Replace previous onboarding-derived rules cleanly on re-tuning
-    existing.removeAll {
-      $0.rawText.hasPrefix("Onboarding Quiet:") || $0.rawText.hasPrefix("Onboarding Discourse:")
-    }
-
-    for (index, clusterID) in quietedClusterIDs.enumerated() where !clusterID.isEmpty {
-      let title =
-        index < quietedClusterTitles.count && !quietedClusterTitles[index].isEmpty
-        ? quietedClusterTitles[index]
-        : clusterID
-      let rule = FeedFilterRule(
-        accountDID: accountDID,
-        rawText: "Onboarding Quiet: \(title) [\(clusterID)]",
-        targetActorDID: accountDID,
-        actorRoles: [.contentAuthor, .repostActor],
-        postKinds: Set(FeedFilterPostKind.allCases),
-        semanticGroups: [
-          SemanticPredicateGroup(alternatives: [.topic(title.lowercased())])
-        ],
-        action: .hide
-      )
-      existing.append(rule)
-    }
-
-    if let discourseRule = discourseRule(for: maxRageBaitPermille, accountDID: accountDID) {
-      existing.append(discourseRule)
-    }
-
-    defaults.set(try encoder.encode(existing), forKey: key)
-    NotificationCenter.default.post(name: .smartFiltersDidChange, object: accountDID)
   }
 }
 

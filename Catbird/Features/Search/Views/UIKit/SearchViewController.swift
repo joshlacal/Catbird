@@ -17,6 +17,7 @@
     var isShowingAllSavedSearches = false
     var isShowingSuggestedProfiles = false
     var isShowingAddFeedSheet = false
+    let communitySearch = CommunitySearchSession()
   }
 
   // MARK: - SearchViewController
@@ -41,6 +42,9 @@
     let pathBinding: Binding<CatbirdNavigationPath>
 
     let viewModel: RefinedSearchViewModel
+    #if DEBUG
+      var communityFixtureService: (any CatbirdIntelligenceServicing)?
+    #endif
     let searchController: UISearchController
     var activePostListController: PostListCollectionController?
     var hostedContentController: CatbirdHostingController<AnyView>?
@@ -59,6 +63,7 @@
     var bridgeObserver: UIKitStateObserver<SearchUIKitBridgeState>?
 
     var isTabVisible = false
+    var restoreFocusAfterBrowsing = false
     var isApplyingPendingSearchRequest = false
     var isApplyingHistoryRefill: Bool { self.refillState.activeToken != nil }
     var isUpdatingSearchBarProgrammatically = false
@@ -117,6 +122,11 @@
       super.viewWillAppear(animated)
       self.isTabVisible = true
       self.configureShellNavigationItem(self.shellNavigationItem)
+      #if DEBUG
+        // The isolated fixture has already searched. Don't initialize Discovery,
+        // subscribe to account events, or load stored searches on this host.
+        if self.communityFixtureService != nil { return }
+      #endif
       self.initializeSearchDataIfNeeded()
       self.applyPendingSearchRequestIfNeeded()
     }
@@ -126,6 +136,15 @@
       self.isTabVisible = false
       self.cancelPendingRefill()
       self.viewModel.unsubscribeFromEvents()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+      super.viewDidAppear(animated)
+      guard self.restoreFocusAfterBrowsing else { return }
+      self.restoreFocusAfterBrowsing = false
+      if self.pathBinding.wrappedValue.isEmpty, self.trimmedSearchText.isEmpty {
+        self.activateSearchField()
+      }
     }
 
     // MARK: - CatbirdShellChildController

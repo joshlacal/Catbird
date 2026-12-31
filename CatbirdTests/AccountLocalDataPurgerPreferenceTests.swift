@@ -74,6 +74,79 @@ struct AccountLocalDataPurgerPreferenceTests {
     return settings
   }
 
+  @Test("Only full local data erasure removes an old setup record, and only for that account")
+  @MainActor
+  func previousSetupErasureIsScoped() async throws {
+    let fixture = try Fixture()
+    let firstKey = "onboarding.\(accountA).onboarding.pendingCommitRetry"
+    let secondKey = "onboarding.\(accountB).onboarding.pendingCommitRetry"
+    let bytes = Data(#"{"failedFollowDIDs":["did:plc:prior"],"failedPinnedFeedURIs":[]}"#.utf8)
+    fixture.defaults.set(bytes, forKey: firstKey)
+    fixture.defaults.set(bytes, forKey: secondKey)
+
+    await fixture.purge(accountA, scope: .rebuildableCachesOnly)
+    #expect(fixture.defaults.data(forKey: firstKey) == bytes)
+    await fixture.purge(accountA, scope: .allLocalData)
+    #expect(fixture.defaults.data(forKey: firstKey) == nil)
+    #expect(fixture.defaults.data(forKey: secondKey) == bytes)
+  }
+
+  @Test("Full erasure removes interrupted and legacy Welcome drafts only for that account", arguments: [false, true])
+  @MainActor
+  func eraseWelcomeDraft(versioned: Bool) async throws {
+    let fixture = try Fixture()
+    let defaults = fixture.defaults
+    let first = OnboardingManager(accountDID: accountA, userDefaults: defaults)
+    let second = OnboardingManager(accountDID: accountB, userDefaults: defaults)
+    let progress = WelcomeSetupProgress(manager: first, viewer: accountA, isReplay: false)
+    var draft = OnboardingManager.ExplorerSelectionSnapshot(
+      communities: [.init(communityId: 0, weight: 1)], customTopics: ["Birds"], pinnedDIDs: ["did:plc:author"])
+    if versioned {
+      draft.catalogVersion = "current"
+      #expect(first.beginOrResumeWelcome(for: accountA, isSignup: true))
+    }
+    progress.save(step: 2, snapshot: draft)
+    #expect(second.beginOrResumeWelcome(for: accountB, isSignup: true))
+    WelcomeSetupProgress(manager: second, viewer: accountB, isReplay: false).save(step: 2, snapshot: draft)
+
+    await fixture.purge(accountA, scope: .rebuildableCachesOnly)
+    #expect(progress.savedStep(requested: nil) == 2)
+    #expect(progress.snapshot == draft)
+    #expect(first.beginOrResumeWelcome(for: accountA, isSignup: false) == versioned)
+
+    await fixture.purge(accountA, scope: .allLocalData)
+    #expect(progress.savedStep(requested: nil) == 0)
+    #expect(progress.snapshot == nil)
+    first.configure(accountDID: accountA)
+    #expect(!first.beginOrResumeWelcome(for: accountA, isSignup: false))
+    let reopened = OnboardingManager(accountDID: accountA, userDefaults: defaults)
+    #expect(!reopened.beginOrResumeWelcome(for: accountA, isSignup: false))
+    #expect(reopened.savedExplorerSnapshot(for: accountA) == nil)
+    #expect(second.beginOrResumeWelcome(for: accountB, isSignup: false))
+    #expect(second.savedStep(for: accountB) == 2)
+    #expect(second.savedExplorerSnapshot(for: accountB) == draft)
+  }
+
+  @Test("Full erasure cancels pending replay but keeps completion, global tips and other accounts")
+  @MainActor
+  func eraseWelcomeReplay() async throws {
+    let fixture = try Fixture()
+    let defaults = fixture.defaults
+    let manager = OnboardingManager(accountDID: accountA, userDefaults: defaults)
+    manager.setCompletedWelcome(true, for: accountA)
+    for account in [accountA, accountB] {
+      defaults.set(true, forKey: manager.scopedKey("onboarding.pendingWelcomeReplay", for: account))
+    }
+    defaults.set(true, forKey: "onboarding.hasSeenSettingsTip")
+    await fixture.purge(accountA, scope: .rebuildableCachesOnly)
+    #expect(manager.hasPendingWelcomeReplay(for: accountA))
+    await fixture.purge(accountA, scope: .allLocalData)
+    #expect(!manager.hasPendingWelcomeReplay(for: accountA))
+    #expect(manager.hasPendingWelcomeReplay(for: accountB))
+    #expect(manager.hasCompletedWelcome(for: accountA))
+    #expect(defaults.bool(forKey: "onboarding.hasSeenSettingsTip"))
+  }
+
   @Test("A rebuildable-caches purge keeps scoped Smart Reply, Ask Catbird, and route preferences intact")
   @MainActor
   func rebuildableCachesPurgePreservesScopedPreferences() async throws {
@@ -115,5 +188,23 @@ struct AccountLocalDataPurgerPreferenceTests {
     #expect(!settings.showComposerWritingTools(for: accountB))
     #expect(settings.offerCatchUpAfterTimeAway(for: accountB))
     #expect(settings.lastFeedVisitDate(for: accountB) == visitDate)
+  }
+
+  @Test("Hidden examples survive cache cleanup and leave with the right account")
+  @MainActor
+  func purgeHiddenExamples() async throws {
+    let fixture = try Fixture()
+    let uri = "at://did:web:publisher.test/app.bsky.feed.post/one"
+    let first = CommunityExampleHideStore(
+      viewerDID: accountA, serviceDID: "did:web:intel.test", defaults: fixture.defaults)
+    let second = CommunityExampleHideStore(
+      viewerDID: accountB, serviceDID: "did:web:intel.test", defaults: fixture.defaults)
+    #expect(first.apply(.hide(uri)))
+    #expect(second.apply(.hide(uri)))
+    await fixture.purge(accountA, scope: .rebuildableCachesOnly)
+    #expect(first.read().contains(uri))
+    await fixture.purge(accountA, scope: .allLocalData)
+    #expect(first.read().isEmpty)
+    #expect(second.read().contains(uri))
   }
 }
