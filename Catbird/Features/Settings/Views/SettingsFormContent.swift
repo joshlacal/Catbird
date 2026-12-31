@@ -28,6 +28,7 @@ extension AskCatbirdSettingsView: SettingsFormContent {}
 extension AutomationLabelSettingsView: SettingsFormContent {}
 extension ChatSettingsView: SettingsFormContent {}
 extension ChatTroubleshootingSettingsView: SettingsFormContent {}
+extension CommunityExampleResetSection: SettingsFormContent {}
 extension DataBackupSettingsView: SettingsFormContent {}
 extension DefaultPostInteractionSettingsView: SettingsFormContent {}
 extension DeviceManagementView: SettingsFormContent {}

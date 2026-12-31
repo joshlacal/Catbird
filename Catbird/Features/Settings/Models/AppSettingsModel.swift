@@ -17,7 +17,14 @@ import Observation
         "letterSpacing",
     ],
     unscopedMigrationKeys: ["appLanguage"],
-    ignoredKeys: ["id", "externalMediaConsents"],
+  ignoredKeys: [
+    "id",
+    "externalMediaConsents",
+    "longPressDuration",
+    "shakeToUndo",
+    "showSavedFeedSamples",
+    "mlsMessageRetentionDays"
+  ],
     computedStringArrayDefaults: ["contentLanguages": ["en"]],
     hasCustomHooks: true
 )
@@ -114,26 +121,6 @@ final class AppSettingsModel {
         return defaults.double(forKey: baseKey)
     }
 
-    static func intValue(
-        for baseKey: String,
-        accountDID: String?,
-        defaults: UserDefaults = .standard,
-        includeLegacyFallback: Bool = true
-    )
-        -> Int?
-    {
-        if let accountDID, !accountDID.isEmpty {
-            let scopedKey = scopedKey(baseKey, accountDID: accountDID)
-            if defaults.object(forKey: scopedKey) != nil {
-                return defaults.integer(forKey: scopedKey)
-            }
-        }
-
-        guard includeLegacyFallback else { return nil }
-        guard defaults.object(forKey: baseKey) != nil else { return nil }
-        return defaults.integer(forKey: baseKey)
-    }
-
     static func hasPerAccountSettings(in modelContext: ModelContext) throws -> Bool {
         let legacyId = legacySharedId
         let descriptor = FetchDescriptor<AppSettingsModel>(
@@ -228,7 +215,9 @@ final class AppSettingsModel {
     
     // Interaction Settings
     var confirmBeforeActions: Bool = false
+  /// Deprecated: Retained in SwiftData schema for store compatibility; not tracked by `AppSettings`.
     var longPressDuration: Double = 0.5
+  /// Deprecated: Retained in SwiftData schema for store compatibility; shake honors Reduce Motion only.
     var shakeToUndo: Bool = true
     
     // Attribution Settings
@@ -249,6 +238,7 @@ final class AppSettingsModel {
     var showHiddenPosts: Bool = false  // Auto-load posts hidden by threadgate (otherwise shows button)
     
     // Local Feed Preferences (used in addition to server preferences)
+  /// Deprecated: Retained in SwiftData schema for store compatibility; not tracked by `AppSettings`.
     var showSavedFeedSamples: Bool = false
     
     // External Media Preferences (Tri-state consent per provider, default .undecided)
@@ -291,6 +281,7 @@ final class AppSettingsModel {
     var loggedOutVisibility: Bool = true
 
     // MLS Chat Settings
+  /// Deprecated: Retained in SwiftData schema for store compatibility; not tracked by `AppSettings`.
     var mlsMessageRetentionDays: Int = 30  // Default: 30 days (balanced policy)
 
     // Developer Settings
