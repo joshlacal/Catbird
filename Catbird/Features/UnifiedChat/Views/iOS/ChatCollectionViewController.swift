@@ -1744,6 +1744,10 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
 
   // MARK: - UICollectionViewDelegate
 
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+      pendingMessageScrollRequest = nil
+    }
+
   func scrollViewDidScroll(_ scrollView: UIScrollView) {
     let visibleTop = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
     let visibleBottom =

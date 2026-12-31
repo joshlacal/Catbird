@@ -98,6 +98,42 @@
       #expect(fixture.controller.pendingMessageScrollRequest == nil)
     }
 
+    @Test("Dragging the transcript clears a pending scroll request so a later snapshot does not scroll")
+    func draggingTranscriptClearsPendingScrollRequest() async throws {
+      let recentPage = makeMLSRows(range: 21...70)
+      let olderPage = makeMLSRows(range: 1...20)
+      let fixture = await makeFixture(pages: [recentPage])
+      defer { fixture.tearDown() }
+
+      await fixture.dataSource.loadMessages()
+      try await waitUntil("initial page snapshot applied") {
+        fixture.controller.hasPerformedInitialScroll
+          && fixture.controller.messageIndexPath(for: "msg-70") != nil
+      }
+
+      #expect(fixture.controller.messageIndexPath(for: "msg-1") == nil)
+      fixture.controller.scrollToMessageWithSearchHighlight(id: "msg-1")
+      #expect(
+        fixture.controller.pendingMessageScrollRequest
+          == ChatPendingMessageScrollRequest(id: "msg-1", highlight: true)
+      )
+
+      fixture.controller.scrollViewWillBeginDragging(fixture.controller.collectionView)
+      #expect(fixture.controller.pendingMessageScrollRequest == nil)
+
+      fixture.dataSource.applyWindowReloadForTesting(olderPage + recentPage)
+      try await waitUntil("older page snapshot applied") {
+        fixture.controller.messageIndexPath(for: "msg-1") != nil
+      }
+
+      try await Task.sleep(for: .milliseconds(50))
+      let olderIndexPath = try #require(fixture.controller.messageIndexPath(for: "msg-1"))
+      let latestIndexPath = try #require(fixture.controller.messageIndexPath(for: "msg-70"))
+      #expect(fixture.controller.pendingMessageScrollRequest == nil)
+      #expect(!fixture.isItemVisible(at: olderIndexPath))
+      #expect(fixture.isItemVisible(at: latestIndexPath))
+    }
+
     private func makeFixture(pages: [[MLSMessageRow]]) async -> ScrollTestFixture {
       let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
       let appState = AppState(userDID: userDID, client: client)
