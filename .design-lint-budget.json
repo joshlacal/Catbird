@@ -120,30 +120,6 @@
       "swiftlint.no_hardcoded_blue" : 2,
       "swiftlint.no_raw_text_style_font" : 4
     },
-    "Catbird/Features/Auth/Views/LoginView.swift" : {
-      "deprecated_foreground_color" : 2,
-      "off_grid_spacing" : 2,
-      "raw_color" : 8,
-      "raw_corner_radius" : 1,
-      "raw_font" : 2,
-      "raw_spacing" : 13,
-      "raw_transition" : 4,
-      "swiftlint.no_raw_corner_radius" : 1
-    },
-    "Catbird/Features/Auth/Views/SignupQueuedView.swift" : {
-      "raw_color" : 3,
-      "raw_corner_radius" : 1,
-      "raw_font" : 1,
-      "raw_spacing" : 18,
-      "swiftlint.no_raw_corner_radius" : 1,
-      "swiftlint.no_raw_system_font_size" : 1
-    },
-    "Catbird/Features/Auth/Views/StarterPackLandingView.swift" : {
-      "raw_color" : 6,
-      "raw_corner_radius" : 4,
-      "raw_spacing" : 32,
-      "swiftlint.no_raw_corner_radius" : 4
-    },
     "Catbird/Features/Chat/Models/MessageRequestsStore.swift" : {
       "raw_animation" : 4
     },
@@ -537,22 +513,22 @@
     }
   },
   "ruleTotals" : {
-    "deprecated_foreground_color" : 56,
-    "off_grid_spacing" : 26,
+    "deprecated_foreground_color" : 54,
+    "off_grid_spacing" : 24,
     "raw_animation" : 25,
-    "raw_color" : 177,
-    "raw_corner_radius" : 24,
-    "raw_font" : 82,
-    "raw_spacing" : 350,
+    "raw_color" : 160,
+    "raw_corner_radius" : 18,
+    "raw_font" : 79,
+    "raw_spacing" : 287,
     "raw_symbol_effect" : 3,
-    "raw_transition" : 16,
+    "raw_transition" : 12,
     "small_tap_target" : 1,
     "swiftlint.no_hardcoded_blue" : 6,
-    "swiftlint.no_raw_corner_radius" : 22,
-    "swiftlint.no_raw_system_font_size" : 7,
+    "swiftlint.no_raw_corner_radius" : 16,
+    "swiftlint.no_raw_system_font_size" : 6,
     "swiftlint.no_raw_system_text_style_font" : 2,
     "swiftlint.no_raw_text_style_font" : 33
   },
   "schemaVersion" : 1,
-  "totalViolations" : 830
+  "totalViolations" : 726
 }
