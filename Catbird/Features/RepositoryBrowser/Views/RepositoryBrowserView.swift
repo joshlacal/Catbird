@@ -313,9 +313,9 @@ struct RepositoryBrowserView: View {
         .foregroundStyle(theme.text(.primary))
 
             Text("No repository data found. Create backup CAR files from your account in Settings, or parse existing backup files to explore your data.")
-        .appFont(AppTextRole.subheadline)
+      .appFont(AppTextRole.subheadline)
                 .multilineTextAlignment(.center)
-        .foregroundStyle(theme.text(.secondary))
+      .foregroundStyle(theme.text(.secondary))
 
             if let docsURL = URL(string: "https://atproto.com/guides/data-repos") {
                 Link("Learn About Repositories", destination: docsURL)
