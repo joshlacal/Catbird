@@ -74,7 +74,7 @@ struct TrendingTopicRowLabel: View {
     }
   }
 
-  /// The topic's name with its numbers right below, so both are read before the description.
+  /// Show activity below the title only when the source supplies displayable counts.
   private func topicSummary(_ item: TrendingTopicDisplayItem) -> some View {
     VStack(alignment: .leading, spacing: Space.xs) {
       TrendingTopicHeading(
@@ -83,22 +83,24 @@ struct TrendingTopicRowLabel: View {
         eyebrowOverride: item.eyebrowText,
         showsMark: false
       )
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: Space.md) {
-          topicStatus(item)
-          topicNumbers(item)
+      if let count = item.postCount {
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: Space.md) {
+            topicStatus(item)
+            topicNumbers(item, count: count)
+          }
+          VStack(alignment: .leading, spacing: Space.xs) {
+            topicStatus(item)
+            HStack(spacing: Space.md) { topicNumbers(item, count: count) }
+          }
+          VStack(alignment: .leading, spacing: Space.xs) {
+            topicStatus(item)
+            topicNumbers(item, count: count)
+          }
         }
-        VStack(alignment: .leading, spacing: Space.xs) {
-          topicStatus(item)
-          HStack(spacing: Space.md) { topicNumbers(item) }
-        }
-        VStack(alignment: .leading, spacing: Space.xs) {
-          topicStatus(item)
-          topicNumbers(item)
-        }
+        .appFont(AppTextRole.caption)
+        .foregroundStyle(catbirdTheme.text(.secondary))
       }
-      .appFont(AppTextRole.caption)
-      .foregroundStyle(catbirdTheme.text(.secondary))
     }
   }
 
@@ -121,9 +123,9 @@ struct TrendingTopicRowLabel: View {
   }
 
   @ViewBuilder
-  private func topicNumbers(_ item: TrendingTopicDisplayItem) -> some View {
+  private func topicNumbers(_ item: TrendingTopicDisplayItem, count: Int) -> some View {
     if item.isCommunity {
-      Text(verbatim: ClusterTrendVelocityFormatter.postsLabel(count: item.postCount, locale: locale))
+      Text(verbatim: ClusterTrendVelocityFormatter.postsLabel(count: count, locale: locale))
         .fixedSize()
       if let authors = item.authorsCount {
         Text(verbatim: ClusterTrendVelocityFormatter.authorsLabel(count: authors, locale: locale))
@@ -142,7 +144,7 @@ struct TrendingTopicRowLabel: View {
         .fixedSize()
       }
     } else {
-      Text(formatPostCount(item.postCount)).fixedSize()
+      Text(formatPostCount(count)).fixedSize()
       if let startedAt = item.startedAt {
         Text(formatTimeSince(startedAt)).fixedSize()
       }

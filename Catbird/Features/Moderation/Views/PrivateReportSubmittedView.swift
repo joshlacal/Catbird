@@ -104,16 +104,16 @@ enum PrivateReportSafetyPolicy {
       if options.isEncryptedCircle {
         return String(
           localized: """
-            Blocking prevents all interaction and leaves shared encrypted chats. Removing a member rotates \
-            encryption keys.
+            Blocking prevents all interaction, declines pending encrypted chat requests, and lets you review and \
+            leave shared encrypted chats. Removing a member rotates encryption keys.
             """,
           comment: "Footer on Circle report confirmation explaining blocking and encrypted Circle member removal"
         )
       }
       return String(
         localized: """
-          Blocking prevents all interaction and leaves shared encrypted chats. Removing a member revokes their \
-          access to this Circle.
+          Blocking prevents all interaction, declines pending encrypted chat requests, and lets you review and \
+          leave shared encrypted chats. Removing a member revokes their access to this Circle.
           """,
         comment: "Footer on Circle report confirmation explaining blocking and Circle member removal"
       )
@@ -121,8 +121,8 @@ enum PrivateReportSafetyPolicy {
     if options.canBlockAuthor {
       return String(
         localized: """
-          Muting hides their posts from your feeds. Blocking prevents all interaction and leaves shared \
-          encrypted chats.
+          Muting hides their posts from your feeds. Blocking prevents all interaction, declines pending encrypted \
+          chat requests, and lets you review and leave shared encrypted chats.
           """,
         comment: "Footer on Circle report confirmation explaining muting and blocking"
       )
