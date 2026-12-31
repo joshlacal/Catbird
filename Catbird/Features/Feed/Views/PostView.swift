@@ -601,7 +601,7 @@ private struct PostContentLayout: View {
   @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
   @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.colorScheme) private var colorScheme
-  @Environment(\.feedInteractionTarget) private var feedInteractionTarget
+  @Environment(\.feedPreference) private var feedPreference
   @Environment(\.isReadOnlyPostPreview) private var isReadOnlyPreview
 
   /// The post as supplied to `PostView`, used for error detection and identity.
@@ -939,7 +939,8 @@ private struct PostContentLayout: View {
     private var optionsMenuContext: PostOptionsMenuContext {
       PostOptionsMenuContext(
         postState: postState, contextMenuViewModel: contextMenuViewModel, viewModel: viewModel,
-        appState: appState, feedInteractionTarget: feedInteractionTarget, visibilityContext: visibilityContext,
+        appState: appState, feedPreference: isReadOnlyPreview || isParentPost ? nil : feedPreference,
+        visibilityContext: visibilityContext,
         sceneContext: sceneContext
       )
     }
@@ -1014,20 +1015,14 @@ private struct PostContentLayout: View {
         Divider()
       }
 
-      // Show More / Show Less options, only inside a feed that accepts feedback
-      if let feedInteractionTarget {
-        Button {
-          contextMenuViewModel.sendShowMore(target: feedInteractionTarget)
-        } label: {
-          Label("Show More Like This", systemImage: "hand.thumbsup")
+      if visibilityContext == .public, !isReadOnlyPreview, !isParentPost, let feedPreference,
+        feedPreference.matches(displayed.value, in: appState)
+      {
+        ForEach(FeedRowPreference.Choice.allCases, id: \.self) { choice in
+          Button(choice.title, systemImage: choice.symbol) {
+            feedPreference.submit(choice)
+          }
         }
-
-        Button {
-          contextMenuViewModel.sendShowLess(target: feedInteractionTarget)
-        } label: {
-          Label("Show Less Like This", systemImage: "hand.thumbsdown")
-        }
-
         Divider()
       }
 

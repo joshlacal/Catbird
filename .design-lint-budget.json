@@ -1,505 +1,499 @@
 {
-  "files": {
-    "Catbird/App/CatbirdApp.swift": {
-      "deprecated_foreground_color": 10,
-      "off_grid_spacing": 1,
-      "raw_animation": 1,
-      "raw_color": 15,
-      "raw_font": 13,
-      "raw_spacing": 10,
-      "swiftlint.no_hardcoded_blue": 1,
-      "swiftlint.no_raw_system_font_size": 1,
-      "swiftlint.no_raw_text_style_font": 10
-    },
-    "Catbird/App/FeedPerformanceFixture.swift": {
-      "raw_color": 4,
-      "raw_font": 1
-    },
-    "Catbird/App/InlineReplyValidationFixture.swift": {
-      "raw_font": 2,
-      "raw_spacing": 1,
-      "swiftlint.no_raw_text_style_font": 2
-    },
-    "Catbird/App/MessagesNavigationFixture.swift": {
-      "raw_font": 1,
-      "raw_spacing": 3,
-      "swiftlint.no_raw_text_style_font": 1
-    },
-    "Catbird/App/MessagesViewportValidationFixture.swift": {
-      "raw_color": 9,
-      "raw_font": 1
-    },
-    "Catbird/App/ModerationUIFixture.swift": {
-      "off_grid_spacing": 2,
-      "raw_color": 5,
-      "raw_font": 3,
-      "raw_spacing": 2,
-      "swiftlint.no_raw_system_font_size": 2
-    },
-    "Catbird/App/SceneRuntimeFixture.swift": {
-      "raw_color": 1,
-      "raw_font": 2,
-      "raw_spacing": 2,
-      "swiftlint.no_raw_text_style_font": 2
-    },
-    "Catbird/Core/Extensions/PlatformColors.swift": {
-      "swiftlint.no_hardcoded_blue": 1
-    },
-    "Catbird/Core/Extensions/Typography.swift": {
-      "raw_color": 1,
-      "raw_spacing": 5
-    },
-    "Catbird/Core/Extensions/View+Extensions.swift": {
-      "raw_animation": 2,
-      "raw_color": 2,
-      "raw_transition": 1
-    },
-    "Catbird/Core/Onboarding/NuxAnnouncementView.swift": {
-      "raw_color": 2
-    },
-    "Catbird/Core/Onboarding/NuxNudge.swift": {
-      "raw_color": 2
-    },
-    "Catbird/Core/Onboarding/StarterPackJoinStatusBannerModifier.swift": {
-      "raw_transition": 1
-    },
-    "Catbird/Core/Onboarding/WelcomeOnboardingView.swift": {
-      "raw_transition": 3
-    },
-    "Catbird/Core/State/AppStateManager.swift": {
-      "raw_animation": 2
-    },
-    "Catbird/Core/State/ThemeManager.swift": {
-      "raw_color": 1
-    },
-    "Catbird/Core/UI/AdaptiveGlassEffect.swift": {
-      "raw_color": 1
-    },
-    "Catbird/Core/UI/Drag/DefaultFeedDropDelegate.swift": {
-      "raw_animation": 2
-    },
-    "Catbird/Core/UI/EmbeddedAuthorNameView.swift": {
-      "raw_font": 2,
-      "raw_spacing": 1,
-      "swiftlint.no_raw_text_style_font": 2
-    },
-    "Catbird/Core/UI/FAB.swift": {
-      "small_tap_target": 1
-    },
-    "Catbird/Core/UI/FlexibleHeaderGeometry.swift": {
-      "raw_corner_radius": 1
-    },
-    "Catbird/Core/UI/LabelChipFlow.swift": {
-      "off_grid_spacing": 2,
-      "raw_color": 2,
-      "raw_spacing": 1
-    },
-    "Catbird/Core/UI/MediaBadgeLabel.swift": {
-      "raw_color": 2
-    },
-    "Catbird/Core/UI/NetworkStatusIndicator.swift": {
-      "deprecated_foreground_color": 2,
-      "raw_color": 3,
-      "raw_spacing": 3
-    },
-    "Catbird/Core/UI/PlatformAgeAccessView.swift": {
-      "raw_font": 4,
-      "raw_spacing": 1,
-      "swiftlint.no_raw_text_style_font": 4
-    },
-    "Catbird/Core/UI/PlatformAgeSafetyToolsView.swift": {
-      "raw_color": 1,
-      "raw_font": 1,
-      "swiftlint.no_raw_text_style_font": 1
-    },
-    "Catbird/Core/UI/ToastNotification.swift": {
-      "raw_transition": 1
-    },
-    "Catbird/Core/UI/VerificationBadgeView.swift": {
-      "deprecated_foreground_color": 1,
-      "raw_color": 2,
-      "raw_font": 4,
-      "raw_spacing": 5,
-      "swiftlint.no_hardcoded_blue": 2,
-      "swiftlint.no_raw_text_style_font": 4
-    },
-    "Catbird/Features/Auth/Views/LoginView.swift": {
-      "deprecated_foreground_color": 2,
-      "off_grid_spacing": 2,
-      "raw_color": 8,
-      "raw_corner_radius": 1,
-      "raw_font": 2,
-      "raw_spacing": 13,
-      "raw_transition": 4,
-      "swiftlint.no_raw_corner_radius": 1
-    },
-    "Catbird/Features/Auth/Views/SignupQueuedView.swift": {
-      "raw_color": 3,
-      "raw_corner_radius": 1,
-      "raw_font": 1,
-      "raw_spacing": 18,
-      "swiftlint.no_raw_corner_radius": 1,
-      "swiftlint.no_raw_system_font_size": 1
-    },
-    "Catbird/Features/Auth/Views/StarterPackLandingView.swift": {
-      "raw_color": 6,
-      "raw_corner_radius": 4,
-      "raw_spacing": 32,
-      "swiftlint.no_raw_corner_radius": 4
-    },
-    "Catbird/Features/Chat/Models/MessageRequestsStore.swift": {
-      "raw_animation": 4
-    },
-    "Catbird/Features/Chat/Views/ChatModerationView.swift": {
-      "deprecated_foreground_color": 10,
-      "raw_color": 4,
-      "raw_corner_radius": 1,
-      "raw_font": 1,
-      "raw_spacing": 2,
-      "swiftlint.no_raw_corner_radius": 1
-    },
-    "Catbird/Features/Chat/Views/ChatSettingsView.swift": {
-      "raw_spacing": 2
-    },
-    "Catbird/Features/Chat/Views/Components/RequestRow.swift": {
-      "raw_color": 2
-    },
-    "Catbird/Features/Chat/Views/ContactSearchList.swift": {
-      "deprecated_foreground_color": 3,
-      "raw_spacing": 1
-    },
-    "Catbird/Features/Chat/Views/ConversationKindChooserView.swift": {
-      "off_grid_spacing": 3,
-      "raw_color": 1,
-      "raw_spacing": 3
-    },
-    "Catbird/Features/Chat/Views/ConversationManagementView.swift": {
-      "deprecated_foreground_color": 6,
-      "raw_color": 3
-    },
-    "Catbird/Features/Chat/Views/MessageRequestsView.swift": {
-      "raw_color": 1,
-      "raw_corner_radius": 1,
-      "raw_spacing": 1,
-      "swiftlint.no_raw_corner_radius": 1
-    },
-    "Catbird/Features/Chat/Views/ReportConversationView.swift": {
-      "raw_color": 2
-    },
-    "Catbird/Features/Circles/Views/CircleFeedItemRow.swift": {
-      "raw_spacing": 4
-    },
-    "Catbird/Features/Circles/Views/CircleMediaView.swift": {
-      "raw_color": 2,
-      "raw_corner_radius": 3
-    },
-    "Catbird/Features/Circles/Views/CircleNotificationsSection.swift": {
-      "deprecated_foreground_color": 3,
-      "raw_color": 1,
-      "raw_spacing": 6
-    },
-    "Catbird/Features/Circles/Views/CreateCircleView.swift": {
-      "raw_font": 2
-    },
-    "Catbird/Features/Feed/Services/PostHeightCalculator.swift": {
-      "raw_font": 2
-    },
-    "Catbird/Features/Feed/Views/BluemojiVisualTestView.swift": {
-      "raw_font": 7,
-      "raw_spacing": 1,
-      "swiftlint.no_raw_system_font_size": 1,
-      "swiftlint.no_raw_text_style_font": 5
-    },
-    "Catbird/Features/Feed/Views/Components/ContentLabelView.swift": {
-      "raw_animation": 2,
-      "raw_spacing": 3
-    },
-    "Catbird/Features/Feed/Views/Components/ImagePreviewContextMenu.swift": {
-      "raw_color": 2
-    },
-    "Catbird/Features/Feed/Views/Components/LabelerView.swift": {
-      "raw_color": 2,
-      "raw_spacing": 21,
-      "raw_symbol_effect": 2
-    },
-    "Catbird/Features/Feed/Views/Components/PostComposer/Components/LinkEditingOverlay.swift": {
-      "deprecated_foreground_color": 2,
-      "off_grid_spacing": 1,
-      "raw_animation": 4,
-      "raw_color": 3,
-      "raw_corner_radius": 2,
-      "raw_spacing": 2,
-      "swiftlint.no_raw_corner_radius": 2
-    },
-    "Catbird/Features/Feed/Views/Components/PostComposer/EnhancedTextEditor.swift": {
-      "deprecated_foreground_color": 3,
-      "raw_animation": 1,
-      "raw_color": 9,
-      "raw_spacing": 11,
-      "raw_transition": 1
-    },
-    "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerCore.swift": {
-      "raw_font": 3
-    },
-    "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerTextProcessing.swift": {
-      "raw_color": 1,
-      "raw_font": 1
-    },
-    "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerViewUIKit/PostComposerViewUIKit+Sheets.swift": {
-      "raw_spacing": 1
-    },
-    "Catbird/Features/Feed/Views/Components/PostComposer/Utils/RichTextFacetUtils.swift": {
-      "raw_color": 2,
-      "swiftlint.no_hardcoded_blue": 2
-    },
-    "Catbird/Features/Feed/Views/Components/RecordEmbedView.swift": {
-      "raw_spacing": 2
-    },
-    "Catbird/Features/Feed/Views/FeedBannerArtwork.swift": {
-      "raw_color": 1
-    },
-    "Catbird/Features/Feed/Views/FeedFilterSettingsView.swift": {
-      "raw_spacing": 1
-    },
-    "Catbird/Features/Feed/Views/FeedRemovalBadgeOverlay.swift": {
-      "raw_animation": 1,
-      "raw_color": 2,
-      "raw_font": 1,
-      "raw_transition": 1,
-      "swiftlint.no_raw_system_font_size": 1
-    },
-    "Catbird/Features/Feed/Views/FeedsStartPage.swift": {
-      "raw_symbol_effect": 1,
-      "raw_transition": 4
-    },
-    "Catbird/Features/Feed/Views/Interstitials/Native/TrendingInterstitialCell.swift": {
-      "swiftlint.no_raw_corner_radius": 1
-    },
-    "Catbird/Features/Feed/Views/Interstitials/Native/TrendingTopicCardView.swift": {
-      "raw_color": 1,
-      "raw_corner_radius": 2,
-      "swiftlint.no_raw_corner_radius": 2
-    },
-    "Catbird/Features/Feed/Views/Interstitials/Native/TrendingVideoCardView.swift": {
-      "raw_color": 2,
-      "raw_corner_radius": 1,
-      "swiftlint.no_raw_corner_radius": 2
-    },
-    "Catbird/Features/Feed/Views/MuteWordsSettingsView.swift": {
-      "raw_color": 5,
-      "raw_font": 1,
-      "swiftlint.no_raw_text_style_font": 1
-    },
-    "Catbird/Features/Feed/Views/PostHeaderView.swift": {
-      "raw_color": 1
-    },
-    "Catbird/Features/Feed/Views/SocialActionsUIFixture.swift": {
-      "raw_spacing": 1
-    },
-    "Catbird/Features/Feed/Views/TappableTextView.swift": {
-      "raw_spacing": 1
-    },
-    "Catbird/Features/Feed/Views/Thread/LikesView.swift": {
-      "deprecated_foreground_color": 1,
-      "raw_spacing": 1
-    },
-    "Catbird/Features/Feed/Views/Thread/LoadFailureViews.swift": {
-      "raw_spacing": 2
-    },
-    "Catbird/Features/Feed/Views/Thread/QuotesView.swift": {
-      "deprecated_foreground_color": 1
-    },
-    "Catbird/Features/Feed/Views/Thread/RepostsView.swift": {
-      "deprecated_foreground_color": 1,
-      "raw_spacing": 1
-    },
-    "Catbird/Features/Feed/Views/TopicFeedView.swift": {
-      "raw_font": 1,
-      "raw_spacing": 3,
-      "swiftlint.no_raw_system_font_size": 1
-    },
-    "Catbird/Features/Intelligence/Views/AskCatbirdMarkdown.swift": {
-      "raw_color": 2
-    },
-    "Catbird/Features/Lists/Views/AddToListSheet.swift": {
-      "raw_spacing": 1
-    },
-    "Catbird/Features/Lists/Views/ListDetailView.swift": {
-      "off_grid_spacing": 1
-    },
-    "Catbird/Features/Lists/Views/ListMemberManagementView.swift": {
-      "raw_animation": 2,
-      "raw_spacing": 1
-    },
-    "Catbird/Features/Lists/Views/ListSummaryComponents.swift": {
-      "off_grid_spacing": 2
-    },
-    "Catbird/Features/Media/Views/FullscreenVideoPlayerView.swift": {
-      "raw_color": 1
-    },
-    "Catbird/Features/Moderation/Views/DefaultPostInteractionSettingsView.swift": {
-      "raw_spacing": 1
-    },
-    "Catbird/Features/Moderation/Views/LabelerPickerView.swift": {
-      "deprecated_foreground_color": 1
-    },
-    "Catbird/Features/Notifications/Views/NotificationsActivityListView.swift": {
-      "raw_spacing": 2
-    },
-    "Catbird/Features/Notifications/Views/NotificationsView.swift": {
-      "deprecated_foreground_color": 1,
-      "raw_font": 3,
-      "raw_spacing": 1
-    },
-    "Catbird/Features/Profile/Views/Components/LabelerInfoTab.swift": {
-      "raw_color": 1,
-      "raw_corner_radius": 2,
-      "raw_spacing": 5,
-      "swiftlint.no_raw_corner_radius": 2
-    },
-    "Catbird/Features/Profile/Views/FollowersView.swift": {
-      "deprecated_foreground_color": 1
-    },
-    "Catbird/Features/Profile/Views/FollowingView.swift": {
-      "deprecated_foreground_color": 1
-    },
-    "Catbird/Features/Profile/Views/KnownFollowersView.swift": {
-      "deprecated_foreground_color": 1
-    },
-    "Catbird/Features/Profile/Views/Unified/ProfileImageViewerView.swift": {
-      "raw_color": 2
-    },
-    "Catbird/Features/Profile/Views/Unified/UnifiedProfileView.swift": {
-      "raw_spacing": 1
-    },
-    "Catbird/Features/RepositoryBrowser/Views/ConnectionsView.swift": {
-      "raw_color": 5,
-      "raw_font": 4,
-      "raw_spacing": 16
-    },
-    "Catbird/Features/RepositoryBrowser/Views/RepositoryBrowserView.swift": {
-      "raw_color": 1,
-      "raw_font": 1,
-      "raw_spacing": 15
-    },
-    "Catbird/Features/RepositoryBrowser/Views/RepositoryDetailView.swift": {
-      "raw_color": 4,
-      "raw_font": 2,
-      "raw_spacing": 16,
-      "swiftlint.no_raw_system_text_style_font": 2
-    },
-    "Catbird/Features/RepositoryBrowser/Views/RepositoryDiagnosticsView.swift": {
-      "raw_color": 1,
-      "raw_spacing": 14
-    },
-    "Catbird/Features/RepositoryBrowser/Views/RepositoryMediaGalleryView.swift": {
-      "raw_color": 7,
-      "raw_font": 5,
-      "raw_spacing": 24
-    },
-    "Catbird/Features/RepositoryBrowser/Views/TimelineView.swift": {
-      "raw_color": 5,
-      "raw_font": 3,
-      "raw_spacing": 13
-    },
-    "Catbird/Features/RepositoryBrowser/Views/UniversalSearchView.swift": {
-      "raw_color": 2,
-      "raw_font": 1,
-      "raw_spacing": 24
-    },
-    "Catbird/Features/Settings/Views/AboutSettingsView.swift": {
-      "off_grid_spacing": 2,
-      "raw_color": 1,
-      "raw_spacing": 3
-    },
-    "Catbird/Features/Settings/Views/AccountDeletionSheet.swift": {
-      "raw_color": 2,
-      "raw_spacing": 1
-    },
-    "Catbird/Features/Settings/Views/ActivityPrivacySettingsView.swift": {
-      "raw_spacing": 2
-    },
-    "Catbird/Features/Settings/Views/AppearanceSettingsView.swift": {
-      "raw_color": 1,
-      "raw_spacing": 1
-    },
-    "Catbird/Features/Settings/Views/AutomationLabelSettingsView.swift": {
-      "off_grid_spacing": 1,
-      "raw_spacing": 3
-    },
-    "Catbird/Features/Settings/Views/ConcentricLiquidGlassDrawer.swift": {
-      "raw_color": 1,
-      "raw_corner_radius": 2,
-      "swiftlint.no_raw_corner_radius": 2
-    },
-    "Catbird/Features/Settings/Views/DataBackupSettingsView.swift": {
-      "off_grid_spacing": 1,
-      "raw_spacing": 4
-    },
-    "Catbird/Features/Settings/Views/ExternalMediaPreferencesView.swift": {
-      "raw_spacing": 1
-    },
-    "Catbird/Features/Settings/Views/FeedLibrarySettingsView.swift": {
-      "off_grid_spacing": 1,
-      "raw_spacing": 1
-    },
-    "Catbird/Features/Settings/Views/LanguageSettingsView.swift": {
-      "raw_font": 1,
-      "raw_spacing": 5
-    },
-    "Catbird/Features/Settings/Views/NotificationSettingsView.swift": {
-      "raw_spacing": 1
-    },
-    "Catbird/Features/Settings/Views/OpenSourceLicensesView.swift": {
-      "raw_spacing": 2
-    },
-    "Catbird/Features/Settings/Views/SystemLogView.swift": {
-      "raw_color": 1,
-      "raw_spacing": 9
-    },
-    "Catbird/Features/UnifiedChat/Views/Components/UnifiedInputBar.swift": {
-      "raw_color": 3
-    },
-    "Catbird/Features/UnifiedChat/Views/Components/UnifiedMessageReactions.swift": {
-      "raw_transition": 1
-    },
-    "Catbird/Features/UnifiedChat/Views/Components/UnifiedSystemMessageView.swift": {
-      "off_grid_spacing": 1,
-      "raw_font": 3,
-      "raw_spacing": 2
-    },
-    "Catbird/Features/UnifiedChat/Views/iOS/ChatCollectionViewController.swift": {
-      "off_grid_spacing": 1,
-      "raw_color": 5,
-      "raw_corner_radius": 1,
-      "raw_spacing": 4,
-      "swiftlint.no_raw_corner_radius": 1
-    },
-    "Catbird/Features/UnifiedChat/Views/macOS/ChatListView.swift": {
-      "raw_animation": 1,
-      "raw_spacing": 7
-    },
-    "CatbirdFeedWidget/LockScreen/LockScreenWidgets.swift": {
-      "raw_color": 1
+  "files" : {
+    "Catbird/App/CatbirdApp.swift" : {
+      "deprecated_foreground_color" : 10,
+      "off_grid_spacing" : 1,
+      "raw_animation" : 1,
+      "raw_color" : 15,
+      "raw_font" : 13,
+      "raw_spacing" : 10,
+      "swiftlint.no_hardcoded_blue" : 1,
+      "swiftlint.no_raw_system_font_size" : 1,
+      "swiftlint.no_raw_text_style_font" : 10
+    },
+    "Catbird/App/FeedPerformanceFixture.swift" : {
+      "raw_color" : 4,
+      "raw_font" : 1
+    },
+    "Catbird/App/InlineReplyValidationFixture.swift" : {
+      "raw_font" : 2,
+      "raw_spacing" : 1,
+      "swiftlint.no_raw_text_style_font" : 2
+    },
+    "Catbird/App/MessagesNavigationFixture.swift" : {
+      "raw_font" : 1,
+      "raw_spacing" : 3,
+      "swiftlint.no_raw_text_style_font" : 1
+    },
+    "Catbird/App/MessagesViewportValidationFixture.swift" : {
+      "raw_color" : 9,
+      "raw_font" : 1
+    },
+    "Catbird/App/ModerationUIFixture.swift" : {
+      "off_grid_spacing" : 2,
+      "raw_color" : 5,
+      "raw_font" : 3,
+      "raw_spacing" : 2,
+      "swiftlint.no_raw_system_font_size" : 2
+    },
+    "Catbird/App/SceneRuntimeFixture.swift" : {
+      "raw_color" : 1,
+      "raw_font" : 2,
+      "raw_spacing" : 2,
+      "swiftlint.no_raw_text_style_font" : 2
+    },
+    "Catbird/Core/Extensions/PlatformColors.swift" : {
+      "swiftlint.no_hardcoded_blue" : 1
+    },
+    "Catbird/Core/Extensions/Typography.swift" : {
+      "raw_color" : 1,
+      "raw_spacing" : 5
+    },
+    "Catbird/Core/Extensions/View+Extensions.swift" : {
+      "raw_animation" : 2,
+      "raw_color" : 2,
+      "raw_transition" : 1
+    },
+    "Catbird/Core/Onboarding/NuxAnnouncementView.swift" : {
+      "raw_color" : 2
+    },
+    "Catbird/Core/Onboarding/NuxNudge.swift" : {
+      "raw_color" : 2
+    },
+    "Catbird/Core/Onboarding/StarterPackJoinStatusBannerModifier.swift" : {
+      "raw_transition" : 1
+    },
+    "Catbird/Core/State/AppStateManager.swift" : {
+      "raw_animation" : 2
+    },
+    "Catbird/Core/State/ThemeManager.swift" : {
+      "raw_color" : 1
+    },
+    "Catbird/Core/UI/AdaptiveGlassEffect.swift" : {
+      "raw_color" : 1
+    },
+    "Catbird/Core/UI/Drag/DefaultFeedDropDelegate.swift" : {
+      "raw_animation" : 2
+    },
+    "Catbird/Core/UI/EmbeddedAuthorNameView.swift" : {
+      "raw_font" : 2,
+      "raw_spacing" : 1,
+      "swiftlint.no_raw_text_style_font" : 2
+    },
+    "Catbird/Core/UI/FAB.swift" : {
+      "small_tap_target" : 1
+    },
+    "Catbird/Core/UI/FlexibleHeaderGeometry.swift" : {
+      "raw_corner_radius" : 1
+    },
+    "Catbird/Core/UI/LabelChipFlow.swift" : {
+      "off_grid_spacing" : 2,
+      "raw_color" : 2,
+      "raw_spacing" : 1
+    },
+    "Catbird/Core/UI/MediaBadgeLabel.swift" : {
+      "raw_color" : 2
+    },
+    "Catbird/Core/UI/NetworkStatusIndicator.swift" : {
+      "deprecated_foreground_color" : 2,
+      "raw_color" : 3,
+      "raw_spacing" : 3
+    },
+    "Catbird/Core/UI/PlatformAgeAccessView.swift" : {
+      "raw_font" : 4,
+      "raw_spacing" : 1,
+      "swiftlint.no_raw_text_style_font" : 4
+    },
+    "Catbird/Core/UI/PlatformAgeSafetyToolsView.swift" : {
+      "raw_color" : 1,
+      "raw_font" : 1,
+      "swiftlint.no_raw_text_style_font" : 1
+    },
+    "Catbird/Core/UI/ToastNotification.swift" : {
+      "raw_transition" : 1
+    },
+    "Catbird/Core/UI/VerificationBadgeView.swift" : {
+      "deprecated_foreground_color" : 1,
+      "raw_color" : 2,
+      "raw_font" : 4,
+      "raw_spacing" : 5,
+      "swiftlint.no_hardcoded_blue" : 2,
+      "swiftlint.no_raw_text_style_font" : 4
+    },
+    "Catbird/Features/Auth/Views/LoginView.swift" : {
+      "deprecated_foreground_color" : 2,
+      "off_grid_spacing" : 2,
+      "raw_color" : 8,
+      "raw_corner_radius" : 1,
+      "raw_font" : 2,
+      "raw_spacing" : 13,
+      "raw_transition" : 4,
+      "swiftlint.no_raw_corner_radius" : 1
+    },
+    "Catbird/Features/Auth/Views/SignupQueuedView.swift" : {
+      "raw_color" : 3,
+      "raw_corner_radius" : 1,
+      "raw_font" : 1,
+      "raw_spacing" : 18,
+      "swiftlint.no_raw_corner_radius" : 1,
+      "swiftlint.no_raw_system_font_size" : 1
+    },
+    "Catbird/Features/Auth/Views/StarterPackLandingView.swift" : {
+      "raw_color" : 6,
+      "raw_corner_radius" : 4,
+      "raw_spacing" : 32,
+      "swiftlint.no_raw_corner_radius" : 4
+    },
+    "Catbird/Features/Chat/Models/MessageRequestsStore.swift" : {
+      "raw_animation" : 4
+    },
+    "Catbird/Features/Chat/Views/ChatModerationView.swift" : {
+      "deprecated_foreground_color" : 10,
+      "raw_color" : 4,
+      "raw_corner_radius" : 1,
+      "raw_font" : 1,
+      "raw_spacing" : 2,
+      "swiftlint.no_raw_corner_radius" : 1
+    },
+    "Catbird/Features/Chat/Views/ChatSettingsView.swift" : {
+      "raw_spacing" : 2
+    },
+    "Catbird/Features/Chat/Views/Components/RequestRow.swift" : {
+      "raw_color" : 2
+    },
+    "Catbird/Features/Chat/Views/ContactSearchList.swift" : {
+      "deprecated_foreground_color" : 3,
+      "raw_spacing" : 1
+    },
+    "Catbird/Features/Chat/Views/ConversationKindChooserView.swift" : {
+      "off_grid_spacing" : 3,
+      "raw_color" : 1,
+      "raw_spacing" : 3
+    },
+    "Catbird/Features/Chat/Views/ConversationManagementView.swift" : {
+      "deprecated_foreground_color" : 6,
+      "raw_color" : 3
+    },
+    "Catbird/Features/Chat/Views/MessageRequestsView.swift" : {
+      "raw_color" : 1,
+      "raw_corner_radius" : 1,
+      "raw_spacing" : 1,
+      "swiftlint.no_raw_corner_radius" : 1
+    },
+    "Catbird/Features/Chat/Views/ReportConversationView.swift" : {
+      "raw_color" : 2
+    },
+    "Catbird/Features/Circles/Views/CircleFeedItemRow.swift" : {
+      "raw_spacing" : 4
+    },
+    "Catbird/Features/Circles/Views/CircleMediaView.swift" : {
+      "raw_color" : 2,
+      "raw_corner_radius" : 3
+    },
+    "Catbird/Features/Circles/Views/CircleNotificationsSection.swift" : {
+      "deprecated_foreground_color" : 3,
+      "raw_color" : 1,
+      "raw_spacing" : 6
+    },
+    "Catbird/Features/Circles/Views/CreateCircleView.swift" : {
+      "raw_font" : 2
+    },
+    "Catbird/Features/Feed/Services/PostHeightCalculator.swift" : {
+      "raw_font" : 2
+    },
+    "Catbird/Features/Feed/Views/BluemojiVisualTestView.swift" : {
+      "raw_font" : 7,
+      "raw_spacing" : 1,
+      "swiftlint.no_raw_system_font_size" : 1,
+      "swiftlint.no_raw_text_style_font" : 5
+    },
+    "Catbird/Features/Feed/Views/Components/ContentLabelView.swift" : {
+      "raw_animation" : 2,
+      "raw_spacing" : 3
+    },
+    "Catbird/Features/Feed/Views/Components/ImagePreviewContextMenu.swift" : {
+      "raw_color" : 2
+    },
+    "Catbird/Features/Feed/Views/Components/LabelerView.swift" : {
+      "raw_color" : 2,
+      "raw_spacing" : 21,
+      "raw_symbol_effect" : 2
+    },
+    "Catbird/Features/Feed/Views/Components/PostComposer/Components/LinkEditingOverlay.swift" : {
+      "deprecated_foreground_color" : 2,
+      "off_grid_spacing" : 1,
+      "raw_animation" : 4,
+      "raw_color" : 3,
+      "raw_corner_radius" : 2,
+      "raw_spacing" : 2,
+      "swiftlint.no_raw_corner_radius" : 2
+    },
+    "Catbird/Features/Feed/Views/Components/PostComposer/EnhancedTextEditor.swift" : {
+      "deprecated_foreground_color" : 3,
+      "raw_animation" : 1,
+      "raw_color" : 9,
+      "raw_spacing" : 11,
+      "raw_transition" : 1
+    },
+    "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerCore.swift" : {
+      "raw_font" : 3
+    },
+    "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerTextProcessing.swift" : {
+      "raw_color" : 1,
+      "raw_font" : 1
+    },
+    "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerViewUIKit/PostComposerViewUIKit+Sheets.swift" : {
+      "raw_spacing" : 1
+    },
+    "Catbird/Features/Feed/Views/Components/PostComposer/Utils/RichTextFacetUtils.swift" : {
+      "raw_color" : 2,
+      "swiftlint.no_hardcoded_blue" : 2
+    },
+    "Catbird/Features/Feed/Views/Components/RecordEmbedView.swift" : {
+      "raw_spacing" : 2
+    },
+    "Catbird/Features/Feed/Views/FeedBannerArtwork.swift" : {
+      "raw_color" : 1
+    },
+    "Catbird/Features/Feed/Views/FeedFilterSettingsView.swift" : {
+      "raw_spacing" : 1
+    },
+    "Catbird/Features/Feed/Views/FeedRemovalBadgeOverlay.swift" : {
+      "raw_animation" : 1,
+      "raw_color" : 2,
+      "raw_font" : 1,
+      "raw_transition" : 1,
+      "swiftlint.no_raw_system_font_size" : 1
+    },
+    "Catbird/Features/Feed/Views/FeedsStartPage.swift" : {
+      "raw_symbol_effect" : 1,
+      "raw_transition" : 4
+    },
+    "Catbird/Features/Feed/Views/Interstitials/Native/TrendingTopicCardView.swift" : {
+      "raw_color" : 1,
+      "raw_corner_radius" : 2,
+      "swiftlint.no_raw_corner_radius" : 2
+    },
+    "Catbird/Features/Feed/Views/Interstitials/Native/TrendingVideoCardView.swift" : {
+      "raw_color" : 2,
+      "raw_corner_radius" : 1,
+      "swiftlint.no_raw_corner_radius" : 2
+    },
+    "Catbird/Features/Feed/Views/MuteWordsSettingsView.swift" : {
+      "raw_color" : 5,
+      "raw_font" : 1,
+      "swiftlint.no_raw_text_style_font" : 1
+    },
+    "Catbird/Features/Feed/Views/PostHeaderView.swift" : {
+      "raw_color" : 1
+    },
+    "Catbird/Features/Feed/Views/SocialActionsUIFixture.swift" : {
+      "raw_spacing" : 1
+    },
+    "Catbird/Features/Feed/Views/TappableTextView.swift" : {
+      "raw_spacing" : 1
+    },
+    "Catbird/Features/Feed/Views/Thread/LikesView.swift" : {
+      "deprecated_foreground_color" : 1,
+      "raw_spacing" : 1
+    },
+    "Catbird/Features/Feed/Views/Thread/LoadFailureViews.swift" : {
+      "raw_spacing" : 2
+    },
+    "Catbird/Features/Feed/Views/Thread/QuotesView.swift" : {
+      "deprecated_foreground_color" : 1
+    },
+    "Catbird/Features/Feed/Views/Thread/RepostsView.swift" : {
+      "deprecated_foreground_color" : 1,
+      "raw_spacing" : 1
+    },
+    "Catbird/Features/Feed/Views/TopicFeedView.swift" : {
+      "raw_font" : 1,
+      "raw_spacing" : 3,
+      "swiftlint.no_raw_system_font_size" : 1
+    },
+    "Catbird/Features/Intelligence/Views/AskCatbirdMarkdown.swift" : {
+      "raw_color" : 2
+    },
+    "Catbird/Features/Lists/Views/AddToListSheet.swift" : {
+      "raw_spacing" : 1
+    },
+    "Catbird/Features/Lists/Views/ListDetailView.swift" : {
+      "off_grid_spacing" : 1
+    },
+    "Catbird/Features/Lists/Views/ListMemberManagementView.swift" : {
+      "raw_animation" : 2,
+      "raw_spacing" : 1
+    },
+    "Catbird/Features/Lists/Views/ListSummaryComponents.swift" : {
+      "off_grid_spacing" : 2
+    },
+    "Catbird/Features/Media/Views/FullscreenVideoPlayerView.swift" : {
+      "raw_color" : 1
+    },
+    "Catbird/Features/Moderation/Views/DefaultPostInteractionSettingsView.swift" : {
+      "raw_spacing" : 1
+    },
+    "Catbird/Features/Moderation/Views/LabelerPickerView.swift" : {
+      "deprecated_foreground_color" : 1
+    },
+    "Catbird/Features/Notifications/Views/NotificationsActivityListView.swift" : {
+      "raw_spacing" : 2
+    },
+    "Catbird/Features/Notifications/Views/NotificationsView.swift" : {
+      "deprecated_foreground_color" : 1,
+      "raw_font" : 3,
+      "raw_spacing" : 1
+    },
+    "Catbird/Features/Profile/Views/Components/LabelerInfoTab.swift" : {
+      "raw_color" : 1,
+      "raw_corner_radius" : 2,
+      "raw_spacing" : 5,
+      "swiftlint.no_raw_corner_radius" : 2
+    },
+    "Catbird/Features/Profile/Views/FollowersView.swift" : {
+      "deprecated_foreground_color" : 1
+    },
+    "Catbird/Features/Profile/Views/FollowingView.swift" : {
+      "deprecated_foreground_color" : 1
+    },
+    "Catbird/Features/Profile/Views/KnownFollowersView.swift" : {
+      "deprecated_foreground_color" : 1
+    },
+    "Catbird/Features/Profile/Views/Unified/ProfileImageViewerView.swift" : {
+      "raw_color" : 2
+    },
+    "Catbird/Features/Profile/Views/Unified/UnifiedProfileView.swift" : {
+      "raw_spacing" : 1
+    },
+    "Catbird/Features/RepositoryBrowser/Views/ConnectionsView.swift" : {
+      "raw_color" : 5,
+      "raw_font" : 4,
+      "raw_spacing" : 16
+    },
+    "Catbird/Features/RepositoryBrowser/Views/RepositoryBrowserView.swift" : {
+      "raw_color" : 1,
+      "raw_font" : 1,
+      "raw_spacing" : 15
+    },
+    "Catbird/Features/RepositoryBrowser/Views/RepositoryDetailView.swift" : {
+      "raw_color" : 4,
+      "raw_font" : 2,
+      "raw_spacing" : 16,
+      "swiftlint.no_raw_system_text_style_font" : 2
+    },
+    "Catbird/Features/RepositoryBrowser/Views/RepositoryDiagnosticsView.swift" : {
+      "raw_color" : 1,
+      "raw_spacing" : 14
+    },
+    "Catbird/Features/RepositoryBrowser/Views/RepositoryMediaGalleryView.swift" : {
+      "raw_color" : 7,
+      "raw_font" : 5,
+      "raw_spacing" : 24
+    },
+    "Catbird/Features/RepositoryBrowser/Views/TimelineView.swift" : {
+      "raw_color" : 5,
+      "raw_font" : 3,
+      "raw_spacing" : 13
+    },
+    "Catbird/Features/RepositoryBrowser/Views/UniversalSearchView.swift" : {
+      "raw_color" : 2,
+      "raw_font" : 1,
+      "raw_spacing" : 24
+    },
+    "Catbird/Features/Settings/Views/AboutSettingsView.swift" : {
+      "off_grid_spacing" : 2,
+      "raw_color" : 1,
+      "raw_spacing" : 3
+    },
+    "Catbird/Features/Settings/Views/AccountDeletionSheet.swift" : {
+      "raw_color" : 2,
+      "raw_spacing" : 1
+    },
+    "Catbird/Features/Settings/Views/ActivityPrivacySettingsView.swift" : {
+      "raw_spacing" : 2
+    },
+    "Catbird/Features/Settings/Views/AppearanceSettingsView.swift" : {
+      "raw_color" : 1,
+      "raw_spacing" : 1
+    },
+    "Catbird/Features/Settings/Views/AutomationLabelSettingsView.swift" : {
+      "off_grid_spacing" : 1,
+      "raw_spacing" : 3
+    },
+    "Catbird/Features/Settings/Views/ConcentricLiquidGlassDrawer.swift" : {
+      "raw_color" : 1,
+      "raw_corner_radius" : 2,
+      "swiftlint.no_raw_corner_radius" : 2
+    },
+    "Catbird/Features/Settings/Views/DataBackupSettingsView.swift" : {
+      "off_grid_spacing" : 1,
+      "raw_spacing" : 4
+    },
+    "Catbird/Features/Settings/Views/ExternalMediaPreferencesView.swift" : {
+      "raw_spacing" : 1
+    },
+    "Catbird/Features/Settings/Views/FeedLibrarySettingsView.swift" : {
+      "off_grid_spacing" : 1,
+      "raw_spacing" : 1
+    },
+    "Catbird/Features/Settings/Views/LanguageSettingsView.swift" : {
+      "raw_font" : 1,
+      "raw_spacing" : 5
+    },
+    "Catbird/Features/Settings/Views/NotificationSettingsView.swift" : {
+      "raw_spacing" : 1
+    },
+    "Catbird/Features/Settings/Views/OpenSourceLicensesView.swift" : {
+      "raw_spacing" : 2
+    },
+    "Catbird/Features/Settings/Views/SystemLogView.swift" : {
+      "raw_color" : 1,
+      "raw_spacing" : 9
+    },
+    "Catbird/Features/UnifiedChat/Views/Components/UnifiedInputBar.swift" : {
+      "raw_color" : 3
+    },
+    "Catbird/Features/UnifiedChat/Views/Components/UnifiedMessageReactions.swift" : {
+      "raw_transition" : 1
+    },
+    "Catbird/Features/UnifiedChat/Views/Components/UnifiedSystemMessageView.swift" : {
+      "off_grid_spacing" : 1,
+      "raw_font" : 3,
+      "raw_spacing" : 2
+    },
+    "Catbird/Features/UnifiedChat/Views/iOS/ChatCollectionViewController.swift" : {
+      "off_grid_spacing" : 1,
+      "raw_color" : 5,
+      "raw_corner_radius" : 1,
+      "raw_spacing" : 4,
+      "swiftlint.no_raw_corner_radius" : 1
+    },
+    "Catbird/Features/UnifiedChat/Views/macOS/ChatListView.swift" : {
+      "raw_animation" : 1,
+      "raw_spacing" : 7
+    },
+    "CatbirdFeedWidget/LockScreen/LockScreenWidgets.swift" : {
+      "raw_color" : 1
     }
   },
-  "ruleTotals": {
-    "deprecated_foreground_color": 50,
-    "off_grid_spacing": 21,
-    "raw_animation": 22,
-    "raw_color": 163,
-    "raw_corner_radius": 22,
-    "raw_font": 79,
-    "raw_spacing": 347,
-    "raw_symbol_effect": 3,
-    "raw_transition": 17,
-    "small_tap_target": 1,
-    "swiftlint.no_hardcoded_blue": 6,
-    "swiftlint.no_raw_corner_radius": 20,
-    "swiftlint.no_raw_system_font_size": 7,
-    "swiftlint.no_raw_system_text_style_font": 2,
-    "swiftlint.no_raw_text_style_font": 32
+  "ruleTotals" : {
+    "deprecated_foreground_color" : 50,
+    "off_grid_spacing" : 21,
+    "raw_animation" : 22,
+    "raw_color" : 163,
+    "raw_corner_radius" : 22,
+    "raw_font" : 79,
+    "raw_spacing" : 347,
+    "raw_symbol_effect" : 3,
+    "raw_transition" : 14,
+    "small_tap_target" : 1,
+    "swiftlint.no_hardcoded_blue" : 6,
+    "swiftlint.no_raw_corner_radius" : 19,
+    "swiftlint.no_raw_system_font_size" : 7,
+    "swiftlint.no_raw_system_text_style_font" : 2,
+    "swiftlint.no_raw_text_style_font" : 32
   },
-  "schemaVersion": 1,
-  "totalViolations": 792
+  "schemaVersion" : 1,
+  "totalViolations" : 788
 }

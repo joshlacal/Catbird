@@ -136,6 +136,14 @@ struct NavigationHandler {
         #endif
         .id(topic)
 
+    case .communities(let query):
+      CommunitiesDirectoryView(initialQuery: query, path: path)
+        .id(destination)
+
+    case .community(let id):
+      CommunityDetailView(id: id, path: path)
+        .id(id)
+
     case .timeline:
       FeedCollectionView.create(
         for: .timeline,
@@ -179,9 +187,10 @@ struct NavigationHandler {
         .id(feedURI)
       #endif
 
-    case .list(let uri):
+    case .list(let uri), .listFeed(let uri):
       // The full list screen, with Report, Block/Unblock and Share, for every list link.
       ListDetailView(listURIString: uri.uriString(), path: path)
+        .modifier(ListFeedTitleModifier(isFeed: destination == .listFeed(uri)))
         .id(uri.uriString())
 
     case .starterPack(let uri):
@@ -319,27 +328,11 @@ struct NavigationHandler {
         #endif
         .id(listURI.uriString())
 
-    case .listManager:
-      ListsManagerView(path: path)
-        .navigationTitle(Text("My Lists", comment: "Navigation bar title for managing the user's lists."))
-        #if os(iOS)
-        .toolbarTitleDisplayMode(.large)
-        #endif
-        .id("listManager")
-
-    case .listDiscovery:
+    case .listManager, .listDiscovery:
       ListsManagerView(path: path)
         .navigationTitle(Text("My Lists", comment: "Navigation bar title for managing the user's lists."))
         .modifier(NavigationBarLargeTitleModifier())
-        .id("listDiscovery")
-
-    case .listFeed(let listURI):
-      ListDetailView(listURIString: listURI.uriString(), path: path)
-        .navigationTitle(Text("List", comment: "Navigation bar title when viewing a user list feed."))
-        #if os(iOS)
-        .toolbarTitleDisplayMode(.inline)
-        #endif
-        .id(listURI.uriString())
+        .id(destination)
 
     case .listMembers(let listURI):
       ListMemberManagementView(listURI: listURI.uriString())
@@ -364,6 +357,8 @@ struct NavigationHandler {
       return "#\(tag)"
     case .topic(let topic):
       return topic
+    case .communities, .community:
+      return String(localized: "Communities", comment: "Navigation title while loading the directory or a community.")
     case .timeline:
       return String(localized: "Timeline", comment: "Navigation destination title for the home timeline.")
     case .feed:
@@ -382,12 +377,10 @@ struct NavigationHandler {
       return String(localized: "Bookmarks", comment: "Navigation destination title for bookmarks.")
     case .activitySubscriptions:
       return String(localized: "Activity Alerts", comment: "Navigation destination title for activity alerts.")
-    case .circlePost(_, let circle):
+    case .circlePost(_, let circle), .circleDetail(let circle):
       return circle.name
     case .circlesFeed:
       return String(localized: "Circles", comment: "Navigation destination title for Circles feed.")
-    case .circleDetail(let circle):
-      return circle.name
     case .notificationActivity:
       return String(localized: "Activity", comment: "Navigation destination title for notification activity.")
     case .videoFeed, .videoFeedStartingAt, .videoFeedZoom:
@@ -570,15 +563,5 @@ struct StarterPackShortResolverView: View {
       && context.accountDID == appState.userDID
       && appState.isAuthenticated
       && !Task.isCancelled
-  }
-}
-
-private struct NavigationBarLargeTitleModifier: ViewModifier {
-  func body(content: Content) -> some View {
-    #if os(iOS)
-    content.toolbarTitleDisplayMode(.large)
-    #else
-    content
-    #endif
   }
 }
