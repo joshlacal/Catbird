@@ -213,15 +213,15 @@ struct LoginView: View {
                   screenMidY: screenMidY(geometry)
                 )
                             
-                            VStack(spacing: 3) {
+                VStack(spacing: Space.xs) {
                                 Text(verbatim: "Catbird")
-                                    .font(catbirdTitleFont(geometry: geometry))
+                    .appFont(catbirdTitleFont(geometry: geometry))
                                     .foregroundStyle(.primary)
                                 
                   Text(
                     "\(Text("for Bluesky", comment: "Subtitle below the Catbird brand title on the sign-in screen."))*"
                   )
-                                    .font(catbirdSubtitleFont(geometry: geometry))
+                  .appFont(catbirdSubtitleFont(geometry: geometry))
                   // Anything softer turns muddy over the sky.
                   .foregroundStyle(.primary)
                             }
@@ -236,22 +236,37 @@ struct LoginView: View {
                     // Authentication Options
                     VStack(spacing: adaptiveSpacing(geometry, factor: 0.7)) {
                         if let pendingContext = StarterPackOnboardingManager.shared.pendingContext {
-                            HStack(spacing: 8) {
+                HStack(spacing: Space.sm) {
                                 Image(systemName: "sparkles")
-                                    .foregroundStyle(Color.accentColor)
-                                Group {
-                                    if let packName = pendingContext.name, !packName.isEmpty {
-                                        Text("Joining \(packName)", comment: "Banner on sign-in screen when joining via a named starter pack. Placeholder is the starter pack name.")
-                                    } else {
-                                        Text("Joining Starter Pack", comment: "Banner on sign-in screen when joining via an unnamed starter pack.")
-                                    }
-                                }
-                                    .appFont(AppTextRole.subheadline)
-                                    .fontWeight(.medium)
-                                    .foregroundStyle(.primary)
+                    .foregroundStyle(catbirdTheme.accentChrome)
+                  VStack(alignment: .leading, spacing: Space.hairline) {
+                    Group {
+                      if let packName = pendingContext.name, !packName.isEmpty {
+                        Text(
+                          "Joining \(packName)",
+                          comment:
+                            "Banner on sign-in screen when joining via a named starter pack. Placeholder is the starter pack name."
+                        )
+                      } else {
+                        Text(
+                          "Joining Starter Pack",
+                          comment:
+                            "Banner on sign-in screen when joining via an unnamed starter pack."
+                        )
+                      }
+                    }
+                    .appFont(AppTextRole.subheadline, weight: .medium)
+                    .foregroundStyle(catbirdTheme.text(.primary))
+
+                    if let summary = pendingContext.curatedSummaryText {
+                      Text(summary)
+                        .appFont(AppTextRole.caption, monospacedDigits: true)
+                        .foregroundStyle(catbirdTheme.text(.secondary))
+                    }
+                  }
                             }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
+                .padding(.horizontal, Space.lg)
+                .padding(.vertical, Space.sm)
                 .catbirdGlass(.clear)
                             .padding(.bottom, Space.xs)
                         }
@@ -308,7 +323,7 @@ struct LoginView: View {
                             }
                             .modifier(SkyLinkStyle())
                             .disabled(isLoggingIn)
-                            .padding(.top, 8)
+                  .padding(.top, Space.sm)
                             
                             // Advanced AppView fields
                             if showAppViewAdvancedOptions {
@@ -342,7 +357,7 @@ struct LoginView: View {
                         VStack(spacing: adaptiveSpacing(geometry, factor: 0.3)) {
                             HStack {
                                 Image(systemName: "exclamationmark.triangle.fill")
-                                    .foregroundStyle(.orange)
+                    .foregroundStyle(catbirdTheme.semantic(.warning))
                                     .symbolEffect(.pulse, isActive: !reduceMotion)
                                 Text(appStateManager.authentication.expiredAccountInfo != nil ? "Session Expired" : "Couldn’t Sign In")
                                     .appFont(AppTextRole.headline)
@@ -397,13 +412,13 @@ struct LoginView: View {
                     
                     // Auth cancelled toast with option to go back
                     if authenticationCancelled {
-                        VStack(spacing: 8) {
-                            HStack {
+              VStack(spacing: Space.sm) {
+                HStack(spacing: Space.sm) {
                                 Image(systemName: "xmark.circle.fill")
-                                    .foregroundColor(.secondary)
+                    .foregroundStyle(catbirdTheme.text(.secondary))
                                 Text("Sign-in canceled")
                                     .appFont(AppTextRole.subheadline)
-                                    .foregroundColor(.secondary)
+                    .foregroundStyle(catbirdTheme.text(.secondary))
                             }
                             
                             Button(action: returnToSignInOptions) {
@@ -412,13 +427,13 @@ struct LoginView: View {
                             .modifier(SecondaryAuthButtonModifier(size: .md))
                             .disabled(isLoggingIn)
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                        .background(Color.systemBackground.opacity(0.9))
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .shadow(color: .black.opacity(0.1), radius: 1, x: 0, y: 1)
-                        .padding(.bottom, 8)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+              .padding(.horizontal, Space.lg)
+              .padding(.vertical, Space.md)
+              .catbirdCard(.panel, radius: .md)
+              .catbirdClip(.md)
+              .catbirdElevation(.raised)
+              .padding(.bottom, Space.sm)
+              .catbirdTransition(.move(edge: .bottom).combined(with: .opacity))
                         .onAppear {
                             // Reset the cancelled state after 6 seconds
                             DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
@@ -871,7 +886,8 @@ struct LoginView: View {
         .focused($focusedField, equals: Field.username)
         .shake(animatableParameter: showInvalidAnimation, appSettings: appStateManager.lifecycle.appState?.appSettings ?? LoginView.signedOutFallback)
         .frame(maxWidth: min(geometry.size.width * 0.9, 400))
-        .transition(AnyTransition.asymmetric(
+    .catbirdTransition(
+      AnyTransition.asymmetric(
             insertion: AnyTransition.scale(scale: 0.95).combined(with: AnyTransition.opacity),
             removal: AnyTransition.scale(scale: 1.05).combined(with: AnyTransition.opacity)
         ))
@@ -889,7 +905,7 @@ struct LoginView: View {
     }
 
     private var authSelectionButtonContent: some View {
-        VStack(spacing: 16) {
+    VStack(spacing: Space.lg) {
             // Login Button
             Button {
                 guard authMode == .selection, !isLoggingIn else { return }
@@ -974,20 +990,12 @@ struct LoginView: View {
         // The links sit on the animated sky, which can drift a white cloud behind
         // them; white text over `legalFooterScrim` reads on clouds and deep blue.
         .modifier(SkyLinkStyle())
-        .padding(.bottom, 8)
+    .padding(.bottom, Space.sm)
     }
 
     /// Darkens the bottom of the sky, behind the legal links.
     private var legalFooterScrim: some View {
-        LinearGradient(
-            stops: [
-                .init(color: .black.opacity(0), location: 0),
-                .init(color: .black.opacity(0.16), location: 0.45),
-                .init(color: .black.opacity(0.42), location: 1)
-            ],
-            startPoint: .top,
-            endPoint: .bottom
-        )
+    CatbirdScrim.skyFooterGradient
         .frame(height: 200)
         .frame(maxHeight: .infinity, alignment: .bottom)
         .ignoresSafeArea()
@@ -1371,7 +1379,7 @@ struct LoginView: View {
             .focused($focusedField, equals: Field.pdsurl)
             .shake(animatableParameter: showInvalidAnimation, appSettings: appStateManager.lifecycle.appState?.appSettings ?? LoginView.signedOutFallback)
             .frame(maxWidth: min(geometry.size.width * 0.9, 400))
-            .transition(AnyTransition.opacity.combined(with: AnyTransition.move(edge: .top)))
+      .catbirdTransition(AnyTransition.opacity.combined(with: AnyTransition.move(edge: .top)))
         }
     }
     
@@ -1543,7 +1551,7 @@ struct LoginView: View {
         .padding()
         .catbirdCard(.panel)
         .frame(maxWidth: min(geometry.size.width * 0.9, 400))
-        .transition(.opacity.combined(with: .move(edge: .top)))
+    .catbirdTransition(.opacity.combined(with: .move(edge: .top)))
     }
     
     private func actionButtonView(geometry: GeometryProxy) -> some View {
@@ -1557,12 +1565,12 @@ struct LoginView: View {
     }
     
     private func loadingButtonView(geometry: GeometryProxy) -> some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 12) {
+    VStack(spacing: Space.md) {
+      HStack(spacing: Space.md) {
                 ProgressView()
                     .controlSize(.small)
                 
-                VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Space.hairline) {
                     Text(authModeActionText())
                         .appFont(AppTextRole.subheadline)
                         .foregroundStyle(.primary)
@@ -1576,7 +1584,7 @@ struct LoginView: View {
                         Text(verbatim: technicalDescription)
                             .appFont(AppTextRole.caption)
                             .foregroundStyle(.tertiary)
-                            .padding(.top, 2)
+              .padding(.top, Space.hairline)
                     }
                 }
                 
@@ -2167,90 +2175,90 @@ struct LoginView: View {
         }
     }
 
-    private func startSignup(pdsURL: URL) {
-        logger.info("Starting signup with PDS URL: \(pdsURL.absoluteString)")
-        reauthenticationTargetDID = nil
-        // New accounts get the welcome flow once they're signed in; existing accounts don't.
-        NewAccountOnboardingMarker.markSignupStarted()
-        
-        // Cancel any existing authentication task
-        authenticationTask?.cancel()
-        
-        // Update state
-        isLoggingIn = true
-        error = nil
-        
-        // Create and store the authentication task
-        authenticationTask = Task { @MainActor in
-            do {
-                // Get auth URL for signup
-                let authURL = try await appStateManager.authentication.startSignUp(pdsURL: pdsURL)
+  private func startSignup(pdsURL: URL) {
+    logger.info("Starting signup with PDS URL: \(pdsURL.absoluteString)")
+    reauthenticationTargetDID = nil
 
-                // Check for cancellation after getting auth URL
-                try Task.checkCancellation()
+    // Remember this browser attempt until signed-in startup can bind it to its new account.
+    // Cancellation or failure must leave later sign-ins alone. A successful callback may
+    // already have handed off to startup even if the task is then cancelled.
+    let signupStartedAt = NewAccountOnboardingMarker.markSignupStarted()
 
-                // Open web authentication session
-                do {
-                    let callbackURL = try await webAuthenticationSession.authenticateCatbird(
-                        using: authURL,
-                        callbackRoute: .oauthCallback,
-                        preferredBrowserSession: .ephemeral
-                    )
+    // Cancel any existing authentication task
+    authenticationTask?.cancel()
 
-                    // Check for cancellation after web authentication
-                    try Task.checkCancellation()
+    // Update state
+    isLoggingIn = true
+    error = nil
 
-                    logger.info("Signup authentication session completed successfully")
+    // Create and store the authentication task
+    authenticationTask = Task { @MainActor in
+      var signedIn = false
+      defer { NewAccountOnboardingMarker.finishAttempt(startedAt: signupStartedAt, signedIn: signedIn) }
+      do {
+        // Get auth URL for signup
+        let authURL = try await appStateManager.authentication.startSignUp(pdsURL: pdsURL)
 
-                    // Process callback
-                    try await appStateManager.authentication.handleGatewayCallback(callbackURL)
+        // Check for cancellation after getting auth URL
+        try Task.checkCancellation()
 
-                    // Check for cancellation after callback processing
-                    try Task.checkCancellation()
+        // Open web authentication session
+        do {
+          let callbackURL = try await webAuthenticationSession.authenticateCatbird(
+            using: authURL, callbackRoute: .oauthCallback, preferredBrowserSession: .ephemeral)
 
-                    // Success is handled via onChange of authState
+          // Check for cancellation after web authentication
+          try Task.checkCancellation()
 
-                } catch let authSessionError as ASWebAuthenticationSessionError {
-                    await appStateManager.authentication.cancelGatewayOAuthFlow()
-                    // User cancelled authentication
-                    logger.notice("Signup was cancelled by user: \(authSessionError._nsError.localizedDescription)")
-                    // Only set authenticationCancelled for explicit user cancellation
-                    authenticationCancelled = true
-                    isLoggingIn = false
-                    // Reset auth state to prevent getting stuck
-                    appStateManager.authentication.resetError()
-                } catch {
-                    // Other authentication errors (including timeout)
-                    logger.error("Signup authentication error: \(error.localizedDescription)")
-                    
-                    // Don't show authenticationCancelled for errors, use error state instead
-                    self.error = AuthenticationManager.userFacingMessage(for: error)
-                    authenticationCancelled = false
-                    isLoggingIn = false
-                }
-                
-            } catch {
-                // Error starting signup flow (including timeout and cancellation)
-                logger.error("Error starting signup: \(error.localizedDescription)")
-                
-                // Check for specific cancellation errors
-                let isCancellationError = error is CancellationError ||
-                    (error as NSError).code == NSURLErrorCancelled ||
-                    error.localizedDescription.contains("cancelled") ||
-                    error.localizedDescription.contains("canceled")
-                
-                // Don't show cancellation errors as user-facing errors
-                if !isCancellationError {
-                    self.error = AuthenticationManager.userFacingMessage(for: error)
-                }
-                
-                isLoggingIn = false
-            }
-            
-            // Clean up the task reference
-            authenticationTask = nil
+          logger.info("Signup authentication session completed successfully")
+
+          // Process callback
+          try await appStateManager.authentication.handleGatewayCallback(callbackURL)
+          signedIn = true
+
+          // Check for cancellation after callback processing
+          try Task.checkCancellation()
+
+          // Success is handled via onChange of authState
+
+        } catch let authSessionError as ASWebAuthenticationSessionError {
+          await appStateManager.authentication.cancelGatewayOAuthFlow()
+          logger.notice("Signup was cancelled by user: \(authSessionError._nsError.localizedDescription)")
+          // Only set authenticationCancelled for explicit user cancellation
+          authenticationCancelled = true
+          isLoggingIn = false
+          // Reset auth state to prevent getting stuck
+          appStateManager.authentication.resetError()
+        } catch {
+          logger.error("Signup authentication error: \(error.localizedDescription)")
+
+          // Don't show authenticationCancelled for errors, use error state instead
+          self.error = AuthenticationManager.userFacingMessage(for: error)
+          authenticationCancelled = false
+          isLoggingIn = false
         }
+
+      } catch {
+        logger.error("Error starting signup: \(error.localizedDescription)")
+
+        // Check for specific cancellation errors
+        let isCancellationError =
+          error is CancellationError || (error as NSError).code == NSURLErrorCancelled
+          || error.localizedDescription.contains("cancelled")
+          || error.localizedDescription.contains("canceled")
+
+        // Don't show cancellation errors as user-facing errors
+        if !isCancellationError {
+          self.error = AuthenticationManager.userFacingMessage(for: error)
+        }
+
+        isLoggingIn = false
+      }
+
+      // Clean up the task reference
+      authenticationTask = nil
     }
+  }
 
     private func cancelPendingAttemptBeforeCallback() async {
         await appStateManager.authentication.cancelGatewayOAuthFlow()
@@ -2377,9 +2385,9 @@ private struct LoginSheetFrame: ViewModifier {
 private struct SkyLinkStyle: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .tint(.white)
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.3), radius: 2, x: 0, y: 1)
+      .tint(CatbirdScrim.inkPrimary)
+      .foregroundStyle(CatbirdScrim.inkPrimary)
+      .shadow(color: CatbirdScrim.skyLinkShadow, radius: 2, x: 0, y: 1)
     }
 }
 
