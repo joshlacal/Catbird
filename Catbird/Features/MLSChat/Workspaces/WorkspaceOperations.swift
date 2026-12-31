@@ -123,6 +123,11 @@ struct WorkspaceOperations: Sendable {
     WorkspaceOperations.liveGetChannelAuthOutageState
   var listActiveChannelAuthOutages: @MainActor @Sendable (AppState) async throws -> [ChannelAuthOutageState] =
     WorkspaceOperations.liveListActiveChannelAuthOutages
+  /// Whether the account already granted what workspaces need. Never starts OAuth.
+  var hasPermissions: @MainActor @Sendable (AppState) async -> Bool = { _ in true }
+  /// Asks for missing permissions. The second argument shows the server's permission page.
+  var ensurePermissions:
+    @MainActor @Sendable (AppState, @escaping @MainActor (URL) async throws -> URL) async throws -> Void = { _, _ in }
 
   static let live = WorkspaceOperations(
     discoverJoinedGroupsPartitioned: { appState in
@@ -242,7 +247,11 @@ struct WorkspaceOperations: Sendable {
     getChannelNotificationMode: WorkspaceOperations.liveGetChannelNotificationMode,
     setChannelNotificationMode: WorkspaceOperations.liveSetChannelNotificationMode,
     fetchChannelNotificationMode: WorkspaceOperations.liveFetchChannelNotificationMode,
-    cleanupDormantChannelLeaves: WorkspaceOperations.liveCleanupDormantChannelLeaves
+    cleanupDormantChannelLeaves: WorkspaceOperations.liveCleanupDormantChannelLeaves,
+    hasPermissions: { appState in await appState.hasWorkspacePermissions() },
+    ensurePermissions: { appState, present in
+      try await appState.ensureWorkspacePermissions(present: present)
+    }
   )
 }
 

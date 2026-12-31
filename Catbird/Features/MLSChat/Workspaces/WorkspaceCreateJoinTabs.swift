@@ -1,9 +1,11 @@
+import AuthenticationServices
 import CatbirdMLSCore
 import SwiftUI
 
 struct WorkspaceCreateFormTab: View {
   @Environment(AppState.self) private var appState
   @Environment(\.catbirdTheme) private var theme
+  @Environment(\.webAuthenticationSession) private var webAuthenticationSession
 
   @Bindable var store: WorkspaceStore
   let onCompleted: () -> Void
@@ -152,6 +154,7 @@ struct WorkspaceCreateFormTab: View {
       customHostOrigin: customHostURL
     )
     Task {
+      guard await store.requestPermissions(appState: appState, using: webAuthenticationSession) else { return }
       if await store.createWorkspace(appState: appState, draft: draft) != nil {
         onCompleted()
       }
@@ -162,6 +165,7 @@ struct WorkspaceCreateFormTab: View {
 struct WorkspaceEnableGroupsTab: View {
   @Environment(AppState.self) private var appState
   @Environment(\.catbirdTheme) private var theme
+  @Environment(\.webAuthenticationSession) private var webAuthenticationSession
 
   @Bindable var store: WorkspaceStore
   let onCompleted: () -> Void
@@ -176,6 +180,8 @@ struct WorkspaceEnableGroupsTab: View {
             .foregroundStyle(theme.text(.secondary))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else if store.needsPermissions {
+        permissionPrompt
       } else if store.groupsWithoutChannels.isEmpty {
         CatbirdEmptyState(
           "All Caught Up",
@@ -212,6 +218,38 @@ struct WorkspaceEnableGroupsTab: View {
           }
         }
       }
+    }
+  }
+
+  private var permissionPrompt: some View {
+    VStack(spacing: Space.md) {
+      if let errorText = store.statusBannerError {
+        CatbirdNotice(
+          tone: .danger,
+          message: Text(verbatim: errorText),
+          onDismiss: { store.statusBannerError = nil }
+        )
+        .padding(.horizontal, Space.screenMargin)
+        .padding(.top, Space.md)
+      }
+      CatbirdEmptyState(
+        "See Your Groups",
+        message:
+          "Catbird needs your permission to read the groups you belong to and keep channel keys on your account."
+      ) {
+        Button(action: allowAccess) {
+          Text("Allow Access")
+        }
+        .buttonStyle(.catbird(.primary, size: .md, isLoading: store.isSubmitting))
+        .accessibilityIdentifier("workspaces.allowAccess")
+      }
+    }
+  }
+
+  private func allowAccess() {
+    Task {
+      guard await store.requestPermissions(appState: appState, using: webAuthenticationSession) else { return }
+      await store.refreshIfPermitted(appState: appState, forceUserInitiated: true)
     }
   }
 
@@ -260,6 +298,7 @@ struct WorkspaceEnableGroupsTab: View {
     if group.viewerIsAdmin {
       Button {
         Task {
+          guard await store.requestPermissions(appState: appState, using: webAuthenticationSession) else { return }
           if await store.enableChannels(appState: appState, for: group) != nil {
             onCompleted()
           }
@@ -284,6 +323,7 @@ struct WorkspaceEnableGroupsTab: View {
 struct WorkspaceJoinFormTab: View {
   @Environment(AppState.self) private var appState
   @Environment(\.catbirdTheme) private var theme
+  @Environment(\.webAuthenticationSession) private var webAuthenticationSession
 
   @Bindable var store: WorkspaceStore
   let onCompleted: () -> Void
@@ -337,6 +377,7 @@ struct WorkspaceJoinFormTab: View {
         Button {
           let trimmedCode = joinInviteCode.trimmingCharacters(in: .whitespacesAndNewlines)
           Task {
+            guard await store.requestPermissions(appState: appState, using: webAuthenticationSession) else { return }
             if await store.joinWorkspace(
               appState: appState,
               identifier: joinIdentifier,

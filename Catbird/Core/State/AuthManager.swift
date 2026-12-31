@@ -2485,6 +2485,31 @@ final class AuthenticationManager: AuthProgressDelegate {
     return currentScopes
   }
 
+  /// Adds the workspace and channel permissions to this session. Called from a tap on a
+  /// workspace action; a session that already holds them returns without opening a browser.
+  @MainActor
+  func ensureWorkspacePermissions(present: @escaping @MainActor (URL) async throws -> URL) async throws {
+    let snapshot = try capturePermissionContinuitySnapshot()
+    let current = try await currentGatewayGrants(for: snapshot)
+    let missing = WorkspacePermissions.missing(in: current, for: snapshot.did)
+    guard !missing.isEmpty else {
+      await snapshot.appState?.refreshChatEligibility(current)
+      try validatePermissionContinuity(against: snapshot)
+      return
+    }
+    let granted = try await requestGatewayScopes(
+      EncryptedSpacePermissions.chatUpgrade(missing, granted: current, for: snapshot.did),
+      label: "workspaces",
+      present: present
+    )
+    try validatePermissionContinuity(against: snapshot)
+    guard WorkspacePermissions.missing(in: granted, for: snapshot.did).isEmpty else {
+      throw GatewayPermissionError.permissionDenied
+    }
+    await snapshot.appState?.refreshChatEligibility(granted)
+    try validatePermissionContinuity(against: snapshot)
+  }
+
   /// The Circle and its recovery mailbox are protected by different permissions.
   /// A live read must succeed before we ask for either, so an outage cannot trigger consent.
   @MainActor

@@ -64,7 +64,7 @@
         hiddenRailPreview
       case "create-join-sheet":
         WorkspaceCreateJoinSheet(store: store, initialTab: .create)
-      case "enable-groups-sheet":
+      case "enable-groups-sheet", "allow-access-sheet":
         WorkspaceCreateJoinSheet(store: store, initialTab: .enableExisting)
       case "channel-transcript":
         channelTranscriptPreview(store: store)

@@ -10,7 +10,11 @@
     static let modsSpaceURI = "at:space/\(catbirdGroupDID)/blue.catbird.chat.channels/3l6mods000001"
 
     static func makeFixtureStore(for state: String) -> WorkspaceStore {
-      let store = WorkspaceStore(operations: noopOperations)
+      var operations = noopOperations
+      if state == "allow-access-sheet" {
+        operations.hasPermissions = { _ in false }
+      }
+      let store = WorkspaceStore(operations: operations)
       store.workspaces = [makeCatbirdWorkspace(), makeTidderWorkspace()]
       store.groupsWithoutChannels = makeExternalGroups()
       store.hasOptedIntoWorkspaces = state != "hidden-rail"

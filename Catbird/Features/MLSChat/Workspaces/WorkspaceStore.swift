@@ -36,6 +36,8 @@ final class WorkspaceStore {
   var isSubmitting: Bool = false
   var reconcilingConversationID: String?
   var statusBannerError: String?
+  /// The account has not granted workspace permissions yet, so nothing was loaded.
+  var needsPermissions: Bool = false
   var lastDiscoveredAt: Date?
   var actingGroupPlaceholder: JoinedGroupWithoutChannels?
 
@@ -217,6 +219,12 @@ final class WorkspaceStore {
     statusBannerError = nil
     defer { isLoading = false }
 
+    guard await operations.hasPermissions(appState) else {
+      needsPermissions = true
+      return false
+    }
+    needsPermissions = false
+
     do {
       let result = try await operations.discoverJoinedGroupsPartitioned(appState)
       applyDiscoveryResult(result)
@@ -277,6 +285,7 @@ extension WorkspaceStore {
     resetArchiveAndOd1cState()
     actingGroupPlaceholder = nil
     statusBannerError = nil
+    needsPermissions = false
     lastDiscoveredAt = nil
     selection = .directMessages
   }
