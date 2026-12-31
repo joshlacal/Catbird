@@ -170,6 +170,7 @@
           feedTypeIdentifier: stateManager.currentFeedType.identifier,
           tracksVisibilityForFeedback: feedbackTarget != nil
         )
+        .modifier(MacFeedPreferenceActions(post: post, manager: stateManager))
         .environment(\.feedInteractionTarget, feedbackTarget)
         .onAppear {
           if stateManager.shouldPrefetchMacOSPage(whenShowing: post) {

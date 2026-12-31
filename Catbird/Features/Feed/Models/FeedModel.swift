@@ -110,6 +110,61 @@ final class FeedModel: StateInvalidationSubscriber {
     didSet { if cursor != nil { restoredRowsLackCursor = false } }
   }
   
+  // A generator can return an entire page without a visible post. Only a
+  // successful response advances the cursor. A failed request can retry it.
+  enum PageAction: Equatable {
+    case loadMore
+    case refresh
+
+    var title: String {
+      switch self {
+      case .loadMore: String(localized: "Load More", comment: "Read the next page of a community feed")
+      case .refresh: String(localized: "Refresh", comment: "Restart a community feed after a repeated cursor")
+      }
+    }
+  }
+
+  @MainActor var usesCommunityPagination: Bool {
+    #if os(iOS)
+      guard case .feed(let uri) = lastFeedType else { return false }
+      return uri.uriString() == OnboardingFirstPartyFeeds.discoverFeedURI
+        || OnboardingFirstPartyFeeds.isTopicFeed(uri.uriString()) || ClusterTrendItem.isClusterTrendFeedURI(uri)
+    #else
+      return false
+    #endif
+  }
+
+  @ObservationIgnored @MainActor private var pageCursors: Set<String> = []
+  @MainActor private var pageOwner: String?
+  @MainActor private var pausedPage: PageAction?
+  @MainActor var pageAction: PageAction? {
+    guard pageOwner == cacheKey(for: lastFeedType.identifier), usesCommunityPagination else { return nil }
+    return pausedPage ?? (posts.isEmpty && cursor != nil ? .loadMore : nil)
+  }
+
+  @MainActor
+  private func publishCursor(_ next: String?, addedPosts: Bool, replacing: Bool) {
+    cursor = next
+    hasMore = next != nil
+    if replacing {
+      pageCursors.removeAll()
+      pageOwner = nil
+      pausedPage = nil
+    }
+    guard usesCommunityPagination else { return }
+    pageOwner = cacheKey(for: lastFeedType.identifier)
+    loadMoreError = nil
+    pausedPage = nil
+    guard let next else { return }
+    guard !next.isEmpty, pageCursors.insert(next).inserted else {
+      cursor = nil
+      hasMore = false
+      pausedPage = .refresh
+      return
+    }
+    if !addedPosts { pausedPage = .loadMore }
+  }
+
   // A replacement or account reset invalidates work suspended in preparation.
   @MainActor private var publicationGeneration: UInt64 = 0
 
@@ -147,6 +202,7 @@ final class FeedModel: StateInvalidationSubscriber {
     let generation: UInt64
     let feedKey: String
     let fetchIdentifier: String
+    let trendListVersion: UInt64?
   }
 
   @MainActor
@@ -173,7 +229,9 @@ final class FeedModel: StateInvalidationSubscriber {
     PublicationIdentity(
       generation: publicationGeneration,
       feedKey: cacheKey(for: fetch.identifier),
-      fetchIdentifier: fetch.identifier
+      fetchIdentifier: fetch.identifier,
+      trendListVersion: fetch.isClusterTrend
+        ? appState.trendingTopicMediaStore.cachedClusterTrends(for: appState.userDID)?.version : nil
     )
   }
 
@@ -181,6 +239,7 @@ final class FeedModel: StateInvalidationSubscriber {
   private func checkPublication(_ identity: PublicationIdentity) throws {
     try Task.checkCancellation()
     guard identity.generation == publicationGeneration,
+      !usesCommunityPagination || !appState.isAccountSwitchSuspended,
           identity.feedKey == cacheKey(for: identity.fetchIdentifier),
           identity.fetchIdentifier == lastFeedType.identifier,
           identity.fetchIdentifier == feedManager.fetchType.identifier else {
@@ -476,6 +535,7 @@ final class FeedModel: StateInvalidationSubscriber {
   
   @MainActor
   func restorePersistedPosts(_ posts: [CachedFeedViewPost], cursor: String?) async {
+    guard !lastFeedType.isClusterTrend else { return }
     guard self.posts.isEmpty else {
       logger.debug("Posts already loaded, skipping restoration")
       return
@@ -494,9 +554,9 @@ final class FeedModel: StateInvalidationSubscriber {
     self.posts = visiblePosts
     markPersisted()
     // Without a cursor, loadMore reloads the head instead of appending page 1.
-    self.hasMore = cursor != nil || !posts.isEmpty
-    self.cursor = cursor
+    publishCursor(cursor, addedPosts: !visiblePosts.isEmpty, replacing: true)
     self.restoredRowsLackCursor = cursor == nil && !posts.isEmpty
+    if restoredRowsLackCursor { hasMore = true }
     
     logger.debug("Restored \(visiblePosts.count) persisted posts to FeedModel (from \(posts.count) cached)")
 
@@ -710,7 +770,7 @@ final class FeedModel: StateInvalidationSubscriber {
       try checkPublication(publication)
 
       // A delta is not a complete first page for a subsequent launch.
-      if since == nil {
+      if since == nil, !fetch.isClusterTrend {
         await appState.storePrefetchedFeed(fetchedPosts, cursor: newCursor, for: fetch)
       }
 
@@ -727,7 +787,8 @@ final class FeedModel: StateInvalidationSubscriber {
 
       var didReplacePosts = true
       var publishedFetchedPosts = fetchedPosts
-      if !posts.isEmpty && (keepPlace || (strategy == .backgroundRefresh && !restoredRowsLackCursor)) {
+      let mergeOnRefresh = strategy == .backgroundRefresh && !restoredRowsLackCursor
+      if !fetch.isClusterTrend, !posts.isEmpty, keepPlace || mergeOnRefresh {
         if keepPlace || forceRefresh || FeedHeadMerge.isSignificant(fresh: newPosts, existing: posts) {
           let tracksGaps = fetch.isChronological || keepPlace
           let head = try await connectRefreshedHead(
@@ -741,8 +802,7 @@ final class FeedModel: StateInvalidationSubscriber {
           // A truncated cache or prewarmed page has no usable tail cursor.
           // Continue from the overlapping server page and let pagination deduplicate.
           if cursor == nil && hasMore {
-            cursor = head.cursor
-            hasMore = head.cursor != nil
+            publishCursor(head.cursor, addedPosts: !head.posts.isEmpty, replacing: true)
             restoredRowsLackCursor = false
           }
           retainedHeadID = posts.first?.id
@@ -754,8 +814,7 @@ final class FeedModel: StateInvalidationSubscriber {
       } else {
         self.posts = newPosts
         self.headGaps = []
-        self.cursor = newCursor
-        self.hasMore = newCursor != nil
+        publishCursor(newCursor, addedPosts: !newPosts.isEmpty, replacing: true)
         self.restoredRowsLackCursor = false
       }
 
@@ -784,8 +843,9 @@ final class FeedModel: StateInvalidationSubscriber {
       error.logError(context: "Feed load for \(fetch.identifier)", operation: "loadFeed")
       
       // An empty feed must expose a failed first page, including transient errors.
-      if (try? checkPublication(publication)) != nil, !error.isCancellation,
-         posts.isEmpty || error.shouldShowToUser(isBackgroundOperation: isBackgroundOperation) {
+      guard (try? checkPublication(publication)) != nil, !error.isCancellation else { return }
+      if withdrawMissingTrend(error, publication: publication) { return }
+      if posts.isEmpty || error.shouldShowToUser(isBackgroundOperation: isBackgroundOperation) {
         self.error = error
       }
     }
@@ -805,7 +865,7 @@ final class FeedModel: StateInvalidationSubscriber {
     publication: PublicationIdentity
   ) {
     let capturedRevision = contentRevision
-    let recordsToPersist = postsToPersist?.map { $0.asRecord() }
+    let recordsToPersist = fetch.isClusterTrend ? nil : postsToPersist?.map { $0.asRecord() }
     let previousWork = postPublicationWork
     postPublicationWork = Task { @MainActor [weak self] in
       await previousWork?.value
@@ -821,14 +881,14 @@ final class FeedModel: StateInvalidationSubscriber {
       }
       guard let self, (try? self.checkPublication(publication)) != nil else { return }
       await self.refreshPostShadows(fetchedPosts)
-      guard (try? self.checkPublication(publication)) != nil else { return }
+      guard !fetch.isClusterTrend, (try? self.checkPublication(publication)) != nil else { return }
       FeedWidgetDataProvider.shared.updateWidgetData(from: widgetPosts, feedType: fetch)
     }
   }
 
   @MainActor
   func setCachedFeed(_ cachedPosts: [AppBskyFeedDefs.FeedViewPost], cursor: String?) async {
-    guard !Task.isCancelled else { return }
+    guard !Task.isCancelled, !lastFeedType.isClusterTrend else { return }
     beginFeedGeneration()
     refreshBoundary = nil
     let publication = publicationIdentity(for: lastFeedType)
@@ -837,8 +897,7 @@ final class FeedModel: StateInvalidationSubscriber {
     guard let prepared = try? await prepareCachedPosts(slices, publication: publication) else { return }
     self.lastRawFetchedCount = cachedPosts.count
     self.posts = prepared
-    self.cursor = cursor
-    self.hasMore = cursor != nil
+    publishCursor(cursor, addedPosts: !prepared.isEmpty, replacing: true)
     FeedWidgetDataProvider.shared.updateWidgetData(from: self.posts, feedType: lastFeedType)
   }
 
@@ -864,6 +923,7 @@ final class FeedModel: StateInvalidationSubscriber {
       return
     }
 
+    guard canContinuePagination else { return }
     let publication = publicationIdentity(for: feedManager.fetchType)
     defer {
       if publication.generation == publicationGeneration { isLoadingMore = false }
@@ -874,6 +934,7 @@ final class FeedModel: StateInvalidationSubscriber {
 
     guard appState.atProtoClient != nil else {
       logger.warning("🔥 No AT Proto client available for loadMore")
+      if usesCommunityPagination { loadMoreError = FeedError.clientNotAvailable }
       isLoadingMore = false
       return
     }
@@ -886,6 +947,7 @@ final class FeedModel: StateInvalidationSubscriber {
         cursor: cursor
       )
 
+      try checkPublication(publication)
       // Process new posts using FeedTuner
       let filterSettings = await getFilterSettings(for: fetchType)
       let newSlices = await feedTuner.tune(fetchedPosts, filterSettings: filterSettings)
@@ -895,8 +957,7 @@ final class FeedModel: StateInvalidationSubscriber {
 
       self.lastRawFetchedCount = max(self.lastRawFetchedCount, fetchedPosts.count)
       self.posts.append(contentsOf: uniqueNewPosts)
-      self.cursor = newCursor
-      self.hasMore = newCursor != nil
+      publishCursor(newCursor, addedPosts: !uniqueNewPosts.isEmpty, replacing: false)
       // Release isLoadingMore immediately after appending/publishing (P055)
       if publication.generation == publicationGeneration {
         isLoadingMore = false
@@ -907,21 +968,50 @@ final class FeedModel: StateInvalidationSubscriber {
 
       scheduleLoadMorePostPublicationWork(
         newPostsToPersist: uniqueNewPosts,
-        cursor: newCursor,
+        cursor: cursor,
         fetchedPosts: fetchedPosts,
         publication: publication
       )
     } catch {
-      // Use standardized error handling
-      error.logError(context: "Load more for \(fetchType.identifier)", operation: "loadMore")
-      
-      // Only show errors to user if they're not cancellations
-      if publication.generation == publicationGeneration && error.shouldShowToUser(isBackgroundOperation: false) {
-        self.error = error
-        self.loadMoreError = error
-      }
+      handlePaginationError(error, for: fetchType, publication: publication)
     }
+  }
 
+  @MainActor private var canContinuePagination: Bool {
+    guard usesCommunityPagination else { return true }
+    return !isBackgroundRefreshing && !appState.isAccountSwitchSuspended
+      && pageOwner == cacheKey(for: lastFeedType.identifier) && cursor != nil
+  }
+
+  /// Called only after the request passes the account and generation checks.
+  /// A removed trend must retry from the first page, even after a failed continuation.
+  @MainActor
+  private func withdrawMissingTrend(_ error: Error, publication: PublicationIdentity) -> Bool {
+    guard error is ClusterTrendNotFoundError, lastFeedType.isClusterTrend else { return false }
+    TrendingFeedContent.withdrawTrend(for: lastFeedType, version: publication.trendListVersion, appState: appState)
+    beginFeedGeneration()
+    successfulResponseFeedKey = nil
+    headGaps = []
+    refreshBoundary = nil
+    publishCursor(nil, addedPosts: false, replacing: true)
+    self.error = error
+    posts = []
+    return true
+  }
+
+  @MainActor
+  private func handlePaginationError(_ error: Error, for fetchType: FetchType, publication: PublicationIdentity) {
+    error.logError(context: "Load more for \(fetchType.identifier)", operation: "loadMore")
+    guard (try? checkPublication(publication)) != nil, !error.isCancellation else { return }
+    if withdrawMissingTrend(error, publication: publication) { return }
+    if usesCommunityPagination {
+      // Keep the first page successful so an empty-screen retry continues
+      // at this cursor instead of reloading the head.
+      loadMoreError = error
+    } else if error.shouldShowToUser(isBackgroundOperation: false) {
+      self.error = error
+      self.loadMoreError = error
+    }
   }
 
   // MARK: - Head Gaps
@@ -1017,7 +1107,7 @@ final class FeedModel: StateInvalidationSubscriber {
     publication: PublicationIdentity
   ) {
     let capturedRevision = contentRevision
-    let newRecordsToPersist = newPostsToPersist.map { $0.asRecord() }
+    let newRecordsToPersist = lastFeedType.isClusterTrend ? [] : newPostsToPersist.map { $0.asRecord() }
     let previousWork = postPublicationWork
     postPublicationWork = Task { @MainActor [weak self] in
       await previousWork?.value
@@ -1033,25 +1123,6 @@ final class FeedModel: StateInvalidationSubscriber {
       }
       guard let self, (try? self.checkPublication(publication)) != nil else { return }
       await self.refreshPostShadows(fetchedPosts)
-    }
-  }
-
-  func prefetchNextPage() async {
-    let cursorValue = await MainActor.run { cursor }
-    let shouldPrefetch = await MainActor.run { hasMore && !isLoadingMore && !isLoading }
-
-    guard let cursor = cursorValue, shouldPrefetch else { return }
-
-    let fetchType = feedManager.fetchType
-
-    do {
-      let (fetchedPosts, _) = try await feedManager.fetchFeed(
-        fetchType: fetchType,
-        cursor: cursor
-      )
-      await refreshPostShadows(fetchedPosts)
-    } catch {
-      // Ignore prefetch errors
     }
   }
 
@@ -1115,63 +1186,11 @@ final class FeedModel: StateInvalidationSubscriber {
     return false
   }
 
-  // MARK: - Public Loading State Management
-  
-  @MainActor
-  func markAsNeedingInitialLoad() {
-    isLoading = true
-  }
-
   // MARK: - Helper Methods for MainActor properties
-
-  @MainActor
-  private func setLastFeedType(_ type: FetchType) {
-    lastFeedType = type
-  }
-
-  @MainActor
-  private func setIsLoading(_ value: Bool) {
-    isLoading = value
-  }
-
-  @MainActor
-  private func setIsLoadingMore(_ value: Bool) {
-    isLoadingMore = value
-  }
-
-  @MainActor
-  private func setIsBackgroundRefreshing(_ value: Bool) {
-    isBackgroundRefreshing = value
-  }
 
   @MainActor
   func currentCursor() -> String? {
     cursor
-  }
-
-  @MainActor
-  private func setError(_ error: Error?) {
-    self.error = error
-  }
-
-  @MainActor
-  private func setCursor(_ cursor: String?) {
-    self.cursor = cursor
-  }
-
-  @MainActor
-  private func setHasMore(_ value: Bool) {
-    hasMore = value
-  }
-
-  @MainActor
-  private func setLastRefreshTime(_ time: Date) {
-    lastRefreshTime = time
-  }
-
-  @MainActor
-  private func appendPosts(_ newPosts: [CachedFeedViewPost]) {
-    posts.append(contentsOf: newPosts)
   }
 
   /// Returns true when the fresh page replaced every row, so its cursor now
@@ -1180,7 +1199,7 @@ final class FeedModel: StateInvalidationSubscriber {
   private func updatePosts(
     _ filteredPosts: [CachedFeedViewPost], strategy: FeedLoadStrategy, forceRefresh: Bool
   ) -> Bool {
-    if strategy == .backgroundRefresh && !posts.isEmpty {
+    if strategy == .backgroundRefresh && !posts.isEmpty && !lastFeedType.isClusterTrend {
       if forceRefresh || FeedHeadMerge.isSignificant(fresh: filteredPosts, existing: posts) {
         // This path does not page toward the retained rows, so it records no gap.
         posts = FeedHeadMerge.merge(
@@ -1359,8 +1378,9 @@ final class FeedModel: StateInvalidationSubscriber {
       let (fetchedPosts, newCursor) = try await feedManager.fetchFeed(fetchType: fetch, cursor: nil)
       try checkPublication(publication)
 
-      // Store in prefetch cache
+      if !fetch.isClusterTrend {
         await appState.storePrefetchedFeed(fetchedPosts, cursor: newCursor, for: fetch)
+      }
 
       // Process and filter posts (this now includes deduplication logic)
       let filteredPosts = try await processAndFilterPosts(
@@ -1377,88 +1397,21 @@ final class FeedModel: StateInvalidationSubscriber {
       successfulResponseFeedKey = publication.feedKey
 
       if replacedAllRows {
-        cursor = newCursor
-        hasMore = newCursor != nil
+        publishCursor(newCursor, addedPosts: !filteredPosts.isEmpty, replacing: true)
       }
       lastRefreshTime = Date()
 
       // Update shadows
       await refreshPostShadows(fetchedPosts)
     } catch {
-      if (try? checkPublication(publication)) != nil, !error.isCancellation {
-        self.error = error
-      }
+      guard (try? checkPublication(publication)) != nil, !error.isCancellation,
+        !withdrawMissingTrend(error, publication: publication)
+      else { return }
+      self.error = error
     }
 
   }
 
-  // Enhanced loadMore method with filtering capabilities
-  @MainActor
-  func loadMoreWithFiltering(filterSettings: FeedFilterSettings) async {
-    guard !Task.isCancelled else { return }
-    // Check if we can load more
-    guard !isLoading && !isLoadingMore && hasMore && cursor != nil else {
-      return
-    }
-
-    let publication = publicationIdentity(for: feedManager.fetchType)
-    defer {
-      if publication.generation == publicationGeneration { isLoadingMore = false }
-    }
-    // Set loading state
-    isLoadingMore = true
-
-    // Check for client availability
-    guard appState.atProtoClient != nil else {
-      isLoadingMore = false
-      return
-    }
-
-    // Get current fetch type
-    let fetchType = feedManager.fetchType
-
-    do {
-      // Get current cursor
-      let currentCursor = cursor
-
-      // Fetch more posts
-      let (fetchedPosts, newCursor) = try await feedManager.fetchFeed(
-        fetchType: fetchType,
-        cursor: currentCursor
-      )
-      try checkPublication(publication)
-
-      // Process and filter posts (this now includes deduplication logic)
-      let filteredNewPosts = try await processAndFilterPosts(
-        fetchedPosts: fetchedPosts,
-        newCursor: newCursor,
-        filterSettings: filterSettings,
-        feedType: fetchType
-      )
-      try checkPublication(publication)
-
-      // Filter out duplicates based on ID before appending
-      let existingIds = Set(posts.map { $0.id })
-      let uniqueNewPosts = filteredNewPosts.filter { !existingIds.contains($0.id) }
-
-      // Append unique posts
-      self.lastRawFetchedCount = max(self.lastRawFetchedCount, fetchedPosts.count)
-      posts.append(contentsOf: uniqueNewPosts)
-
-      // Update pagination state
-      cursor = newCursor
-      hasMore = newCursor != nil
-
-      // Update shadows
-      await refreshPostShadows(fetchedPosts)
-    } catch {
-      if publication.generation == publicationGeneration, !Task.isCancelled, !error.isCancellation {
-        self.error = error
-      }
-    }
-
-  }
-  
   // MARK: - State Invalidation Handling
   
   /// Handle state invalidation events from the central event bus
@@ -1557,7 +1510,7 @@ final class FeedModel: StateInvalidationSubscriber {
     successfulResponseFeedKey = nil
     // Clear current posts
     posts.removeAll()
-    cursor = nil
+    publishCursor(nil, addedPosts: false, replacing: true)
     restoredRowsLackCursor = false
     hasMore = true
     error = nil

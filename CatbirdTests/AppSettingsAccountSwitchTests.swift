@@ -44,6 +44,20 @@ struct AppSettingsAccountSwitchTests {
     #expect(effects == 1)
   }
 
+  @Test("A pending trend source names the Communities option without implying membership")
+  func pendingCommunityTrendSource() async throws {
+    let fixture = try LocalSettingsSwitchFixture()
+    defer { fixture.cleanUp() }
+    await fixture.settle()
+    fixture.settings.resolvedTrendingTopicsSource = .global
+    try #require(fixture.settings.persistPendingChanges())
+    fixture.settings.resolvedTrendingTopicsSource = .communities
+    fixture.failSave = true
+    #expect(!fixture.settings.persistPendingChanges())
+    #expect(fixture.settings.resolvedTrendingTopicsSource == .global)
+    #expect(fixture.settings.pendingChangesDescription.contains("Trending Topics Source: Communities"))
+  }
+
   @Test("Replacing the settings model notifies views observing a single key")
   func modelReplacementNotifiesKeyObservers() async throws {
     let fixture = try LocalSettingsSwitchFixture()

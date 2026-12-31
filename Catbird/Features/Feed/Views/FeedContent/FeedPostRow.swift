@@ -9,7 +9,6 @@
 
 import SwiftUI
 import Petrel
-import os
 
 extension EnvironmentValues {
     @Entry var invalidateFeedRowHeight: (() -> Void)? = nil
@@ -112,10 +111,10 @@ struct FeedPostRow: View, Identifiable {
     var body: some View {
         VStack(spacing: 0) {
             if viewModel.post.smartFilterCollapseRuleID != nil && !isSmartFilterRevealed {
-                HStack(spacing: 12) {
+        HStack(spacing: Space.md) {
                     Image(systemName: "line.3.horizontal.decrease.circle")
                         .foregroundStyle(.secondary)
-                    VStack(alignment: .leading, spacing: 2) {
+          VStack(alignment: .leading, spacing: Space.hairline) {
                         Text("Collapsed by Smart Filter")
                             .appFont(AppTextRole.subheadline.weight(.semibold))
                         Text("This is a private rule on your device.")

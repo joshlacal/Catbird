@@ -27,6 +27,8 @@ public enum NavigationDestination: Hashable, Sendable {
     case post(ATProtocolURI)
     case hashtag(String)
     case topic(String)
+  case communities(query: String = "")
+  case community(id: CommunityIdentity)
     case timeline
     case feed(ATProtocolURI)
     case list(ATProtocolURI)
