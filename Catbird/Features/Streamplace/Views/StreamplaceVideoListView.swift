@@ -7,6 +7,7 @@ struct StreamplaceVideoListView: View {
   @Environment(\.catbirdTheme) private var theme
   @State private var service: StreamplaceService?
   @State private var selectedVideo: StreamplaceService.VideoRecord?
+  @State private var activePreviewVideoID: String?
   @Namespace private var videoTransition
 
   var body: some View {
@@ -62,9 +63,18 @@ struct StreamplaceVideoListView: View {
       await svc.loadVideos(forDID: userDID)
     }
     .refreshable {
+      activePreviewVideoID = nil
       guard let service else { return }
       service.reset()
       await service.loadVideos(forDID: userDID)
+    }
+    .onChange(of: selectedVideo) { _, newValue in
+      if newValue != nil {
+        activePreviewVideoID = nil
+      }
+    }
+    .onDisappear {
+      activePreviewVideoID = nil
     }
     #if os(iOS)
     .fullScreenCover(item: $selectedVideo) { video in
@@ -82,26 +92,31 @@ struct StreamplaceVideoListView: View {
   private func videoList(service: StreamplaceService) -> some View {
     List {
       ForEach(service.videos) { video in
-        StreamplaceVideoCard(video: video, thumbnail: service.thumbnails[video.id])
-          .contentShape(Rectangle())
-          .onTapGesture {
-            selectedVideo = video
-          }
-          .matchedTransitionSource(id: video.id, in: videoTransition)
-          .listRowInsets(
-            EdgeInsets(
-              top: Space.sm,
-              leading: Space.screenMargin,
-              bottom: Space.sm,
-              trailing: Space.screenMargin
-            )
+        StreamplaceVideoCard(
+          video: video,
+          thumbnail: service.thumbnails[video.id],
+          activePreviewVideoID: $activePreviewVideoID
+        )
+        .contentShape(Rectangle())
+        .onTapGesture {
+          activePreviewVideoID = nil
+          selectedVideo = video
+        }
+        .matchedTransitionSource(id: video.id, in: videoTransition)
+        .listRowInsets(
+          EdgeInsets(
+            top: Space.sm,
+            leading: Space.screenMargin,
+            bottom: Space.sm,
+            trailing: Space.screenMargin
           )
-          .listRowBackground(Color.clear)
-          .onAppear {
-            if video == service.videos.last && service.hasMore && !service.isLoading {
-              Task { await service.loadVideos(forDID: userDID) }
-            }
+        )
+        .listRowBackground(Color.clear)
+        .onAppear {
+          if video == service.videos.last && service.hasMore && !service.isLoading {
+            Task { await service.loadVideos(forDID: userDID) }
           }
+        }
       }
 
       if service.isLoading {

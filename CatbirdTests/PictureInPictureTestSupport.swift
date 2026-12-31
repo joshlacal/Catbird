@@ -19,6 +19,16 @@
   /// Shared fixtures for the Picture in Picture suites.
   @MainActor
   enum PiPTest {
+    /// Reused across serialized tests so non-loading container checks do not spawn and tear down
+    /// separate WebContent/Networking ExtensionKit process trees right before live navigation tests.
+    private static let sharedTestDataStore = WKWebsiteDataStore.nonPersistent()
+
+    static func makeTestConfiguration() -> WKWebViewConfiguration {
+      let configuration = ExternalMediaWebView.makeConfiguration()
+      configuration.websiteDataStore = sharedTestDataStore
+      return configuration
+    }
+
     static func makeCoordinator() -> (ExternalMediaPiPCoordinator, PiPTestAudioSessionSpy) {
       let audioSpy = PiPTestAudioSessionSpy()
       return (ExternalMediaPiPCoordinator(audioSession: audioSpy), audioSpy)
@@ -32,7 +42,7 @@
     ) -> (ExternalMediaWebViewContainer, AutoPausingWKWebView) {
       let container = ExternalMediaWebViewContainer(frame: CGRect(x: 0, y: 0, width: 320, height: 200))
       let webView = AutoPausingWKWebView(
-        frame: container.bounds, configuration: ExternalMediaWebView.makeConfiguration())
+        frame: container.bounds, configuration: makeTestConfiguration())
       webView.pipCoordinator = coordinator
       if let sessionURL {
         webView.sessionURL = sessionURL
@@ -65,9 +75,55 @@
     }
 
     static func tearDown(_ window: UIWindow) {
+      detachWebViews(in: window)
       window.isHidden = true
       window.rootViewController = nil
       window.windowScene = nil
+    }
+
+    private static func detachWebViews(in root: UIView) {
+      for child in root.subviews {
+        detachWebViews(in: child)
+      }
+      if let autoWebView = root as? AutoPausingWKWebView {
+        autoWebView.markTornDown()
+      }
+      if let webView = root as? WKWebView {
+        webView.navigationDelegate = nil
+        webView.uiDelegate = nil
+        webView.stopLoading()
+        webView.removeFromSuperview()
+      }
+    }
+
+    /// Waits for `navDelegate` to finish main-frame navigation and for the child `srcdoc` iframe's
+    /// `<video id='v'>` element to finish parsing in `.defaultClient`.
+    static func waitForSubframeVideoNavigation(
+      in webView: WKWebView,
+      navDelegate: PiPNavigationWaiter
+    ) async throws {
+      try await eventually(timeout: .seconds(15)) {
+        navDelegate.didFinish || navDelegate.failureDescription != nil
+      }
+      #expect(navDelegate.failureDescription == nil)
+      #expect(navDelegate.didFinish)
+
+      let clock = ContinuousClock()
+      let deadline = clock.now.advanced(by: .seconds(5))
+      while true {
+        let isReady =
+          (try? await webView.evaluateJavaScript(
+            "Boolean(document.getElementById('child')?.contentDocument?.getElementById('v'))",
+            in: nil,
+            contentWorld: .defaultClient
+          ) as? Bool) == true
+        if isReady { return }
+        guard clock.now < deadline else {
+          Issue.record("Child srcdoc iframe video element did not become ready within 5s")
+          throw PiPTestError.timeout
+        }
+        try await Task.sleep(for: .milliseconds(15))
+      }
     }
 
     static func yieldMainTurn() async {
@@ -95,6 +151,50 @@
           throw PiPTestError.timeout
         }
         try await Task.sleep(for: .milliseconds(10))
+      }
+    }
+  }
+
+  @MainActor
+  final class PiPNavigationWaiter: NSObject, WKNavigationDelegate {
+    var didFinish = false
+    var failureDescription: String?
+
+    func webView(
+      _ webView: WKWebView,
+      decidePolicyFor navigationAction: WKNavigationAction,
+      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+      decisionHandler(.allow)
+    }
+
+    func webView(
+      _ webView: WKWebView,
+      decidePolicyFor navigationResponse: WKNavigationResponse,
+      decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
+    ) {
+      decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+      didFinish = true
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+      failureDescription = "didFail: \(error.localizedDescription)"
+    }
+
+    func webView(
+      _ webView: WKWebView,
+      didFailProvisionalNavigation navigation: WKNavigation!,
+      withError error: Error
+    ) {
+      failureDescription = "didFailProvisionalNavigation: \(error.localizedDescription)"
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+      if !didFinish {
+        failureDescription = "WebContent process terminated before didFinish"
       }
     }
   }

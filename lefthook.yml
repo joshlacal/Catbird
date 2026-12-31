@@ -1,8 +1,12 @@
 # Local Git hooks for Catbird (https://github.com/evilmartians/lefthook)
 #
 # Install once:
-#   brew install lefthook swiftlint
+#   brew install lefthook
 #   lefthook install
+#
+# SwiftLint 0.65.1 is downloaded and checksum-verified automatically into
+# .build/release-tools by scripts/run_swiftlint.sh (reused offline after the
+# initial install).
 #
 # Note for Jujutsu (jj) users: jj does not invoke git hooks automatically.
 # Run `lefthook run pre-commit` and `lefthook run pre-push` manually before pushing or opening a PR.
@@ -28,8 +32,8 @@ pre-commit:
 
     swiftlint:
       glob: "{Catbird,CatbirdFeedWidget,CatbirdNotificationWidget,NotificationServiceExtension,SharedDraftImporter,CatbirdTests,CatbirdUITests,Packages/CatbirdShared,Packages/CatbirdMacros,Packages/CatbirdStoryCanvas}/**.swift"
-      run: swiftlint lint --strict --baseline .swiftlint-baseline.json --force-exclude {staged_files}
-      fail_text: "SwiftLint failed. Fix the reported violations above (do not add to .swiftlint-baseline.json unless intentionally grandfathering debt)."
+      run: ./scripts/run_swiftlint.sh {staged_files}
+      fail_text: "SwiftLint failed (pinned 0.65.1). Fix the reported violations above (do not add to .swiftlint-baseline.json unless intentionally grandfathering debt)."
 
     swiftlint-baseline:
       glob: ".swiftlint-baseline.json"
@@ -40,6 +44,11 @@ pre-commit:
       glob: "{**/Package.resolved,**/Package.swift,Catbird/Features/Settings/Models/OpenSourceLicenseCatalog.swift,.github/ci/ios-dependencies.json,ci_scripts/**,scripts/verify_ios_ci_dependencies.py,scripts/check_branch_pins.py,scripts/check_package_lockfile.py,scripts/generate_open_source_licenses.py,scripts/run_dependency_guardrails.sh}"
       run: ./scripts/run_dependency_guardrails.sh
       fail_text: "Offline dependency, lockfile, license catalog, macro trust, or ci_post_clone.sh guardrail check failed."
+
+    workflow-guardrails:
+      glob: ".github/workflows/**"
+      run: python3 scripts/check_workflow_guardrails.py
+      fail_text: "Workflow security guardrail check failed. Run `python3 scripts/check_workflow_guardrails.py` to inspect violations."
 
 pre-push:
   commands:
