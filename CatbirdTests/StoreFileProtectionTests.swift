@@ -20,6 +20,21 @@ struct StoreFileProtectionTests {
     #expect(LocalCacheFileProtection.isExcludedFromBackup(url))
     #if os(iOS)
       let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+      #if targetEnvironment(simulator)
+        // Some simulator volumes omit protection metadata even for an explicitly protected file.
+        if attributes[.protectionKey] == nil {
+          let control = FileManager.default.temporaryDirectory
+            .appendingPathComponent("protection-control-\(UUID().uuidString)")
+          defer { try? FileManager.default.removeItem(at: control) }
+          try Data("control".utf8).write(
+            to: control,
+            options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+          )
+          let controlAttributes = try FileManager.default.attributesOfItem(atPath: control.path)
+          #expect(controlAttributes[.protectionKey] == nil)
+          return
+        }
+      #endif
       let protection = attributes[.protectionKey] as? FileProtectionType
       #expect(protection == .completeUntilFirstUserAuthentication)
     #endif

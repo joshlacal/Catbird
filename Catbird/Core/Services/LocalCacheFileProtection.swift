@@ -52,7 +52,9 @@ enum LocalCacheFileProtection {
 
   /// Whether `url` is currently excluded from backups.
   static func isExcludedFromBackup(_ url: URL) -> Bool {
-    (try? url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup) == true
+    var refreshed = url
+    refreshed.removeAllCachedResourceValues()
+    return (try? refreshed.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup) == true
   }
 
   private static func applyProtection(to url: URL, logger: Logger) -> Bool {
