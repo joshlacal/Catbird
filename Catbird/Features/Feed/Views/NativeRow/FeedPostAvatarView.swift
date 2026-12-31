@@ -44,7 +44,7 @@
         if showsLiveRing, liveRing == nil {
           let ring = CAShapeLayer()
           ring.fillColor = nil
-          ring.strokeColor = UIColor.systemRed.cgColor
+          ring.strokeColor = UIColor(CatbirdSRGBColor.semanticDangerColor).cgColor
           ring.lineWidth = Space.hairline
           ring.zPosition = 1
           layer.addSublayer(ring)
