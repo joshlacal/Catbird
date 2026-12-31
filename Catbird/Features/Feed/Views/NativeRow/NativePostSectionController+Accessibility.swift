@@ -14,12 +14,12 @@
       var elements = leaves(.banner)
       elements.append(avatarView)
       if flags.leaves.contains(.card) { return (elements + leaves(.card)).compactMap { $0 } }
-      elements += [headerView, Self.shown(readingTimeLabel), optionsButton]
+      elements += [headerView, flags.showsReadingTime ? readingTimeLabel : nil, optionsButton]
       elements += leaves(.topic)
       elements.append(flags.hasReplyIndicator ? replyIndicatorView : nil)
       elements += leaves(.gate, .labels)
       elements += [
-        Self.shown(textView),
+        flags.showsText ? textView : nil,
         flags.hasLanguageLine ? languageLineView : nil,
         flags.hasImageGrid ? imageGridView : nil,
         flags.hasGalleryCarousel ? galleryCarouselView : nil,

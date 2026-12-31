@@ -42,6 +42,8 @@
       let hasQuoteCard: Bool
       let hasVideoEmbed: Bool
       let hasGalleryCarousel: Bool
+      var showsText = true
+      var showsReadingTime = false
       /// The SwiftUI views the post shows.
       var leaves: Set<FeedRowLeafSlot> = []
 
@@ -184,6 +186,8 @@
       toggleRepost: { [weak self] in self?.resolvedActionBarActions()?.toggleRepost() },
       quote: { [weak self] in self?.resolvedActionBarActions()?.quote() },
       toggleLike: { [weak self] in self?.resolvedActionBarActions()?.toggleLike() },
+      likeAsAccount: { [weak self] in self?.resolvedActionBarActions()?.likeAsAccount?() },
+      repostAsAccount: { [weak self] in self?.resolvedActionBarActions()?.repostAsAccount?() },
       sendViaChat: { [weak self] in self?.resolvedActionBarActions()?.sendViaChat() },
       copyLink: { [weak self] in self?.resolvedActionBarActions()?.copyLink() },
       canShareImage: { [weak self] in self?.resolvedActionBarActions()?.canShareImage() == true },

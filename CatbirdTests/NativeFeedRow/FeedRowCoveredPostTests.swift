@@ -56,6 +56,7 @@
       let (cell, closed) = try RowFixture.cell(showing: post, in: context)
       #expect(cell.leafIDsForTesting.map(\.slot) == [.gate])
       #expect(cell.textViewForTesting.isHidden)
+      #expect(!RowFixture.isRead(cell.textViewForTesting, in: cell))
       #expect(closed.embed == nil, "nothing behind the gate may load")
       #expect(!cell.headerViewForTesting.isHidden)
       #expect(!cell.actionBarForTesting.isHidden)
@@ -76,6 +77,7 @@
       cell.configure(
         opened, typography: try #require(context.coordinator.typography), actions: context.coordinator.sharedActions())
       #expect(!cell.textViewForTesting.isHidden)
+      #expect(RowFixture.isRead(cell.textViewForTesting, in: cell), "VoiceOver must reach the shown words")
       #expect(opened.embed != nil)
       #expect(opened.layout.height > closed.layout.height)
       let bar = try #require(opened.layout.extraFrames.leaves[.gate])
@@ -102,9 +104,13 @@
       let warnAll = Fixtures.policy(
         labels: ["porn": "warn", "sexual": "warn", "nudity": "warn", "graphic-media": "warn"])
       let avatar = try RowFixture.row(
-        of: try Fixtures.post(author: try Fixtures.profile(labels: [try Fixtures.accountLabel("porn")])),
+        of: try Fixtures.post(author: Self.pictured(labels: [try Fixtures.accountLabel("porn")])),
         policy: warnAll, in: context)
       #expect(avatar.extras?.moderation.concealsAvatar == true)
+      #expect(avatar.avatarURL == nil, "a concealed photo must not be requested")
+      let open = try RowFixture.row(
+        of: try Fixtures.post(author: Self.pictured(labels: nil)), policy: warnAll, in: context)
+      #expect(open.avatarURL != nil)
 
       let media = try RowFixture.row(
         of: try Fixtures.post(labels: [try Fixtures.label("porn")], embed: Fixtures.imageEmbed),
@@ -113,6 +119,39 @@
         Issue.record("Concealed media must stay behind PostEmbed's gate")
         return
       }
+    }
+
+    @Test("A hidden post does not name who liked it")
+    func hiddenPostLikers() async throws {
+      let context = try await PreparedRowContext(consent: .undecided)
+      defer { context.tearDown() }
+      context.show([])
+      func shown(labels: [ComAtprotoLabelDefs.Label]) throws -> (NativeFeedPostCell, NativeFeedRowContent) {
+        let row = try RowFixture.row(
+          of: try Self.likedByFriend(labels: labels), policy: Fixtures.policy(labels: [:]), in: context)
+        let content = try #require(context.coordinator.content(for: row, width: RowFixture.width))
+        return (try RowFixture.cell(drawing: content, in: context), content)
+      }
+      let (openCell, open) = try shown(labels: [])
+      #expect(openCell.knownLikersControlForTesting?.isHidden == false)
+      let (hiddenCell, hidden) = try shown(labels: [try Fixtures.label("!hide")])
+      #expect(hidden.layout.extraFrames.replacesPost)
+      #expect(hiddenCell.knownLikersControlForTesting?.isHidden != false)
+      #expect(hidden.layout.height < open.layout.height)
+    }
+
+    private static func pictured(labels: [ComAtprotoLabelDefs.Label]?) throws -> AppBskyActorDefs.ProfileViewBasic {
+      AppBskyActorDefs.ProfileViewBasic(
+        did: try DID(didString: Fixtures.authorDID), handle: try Handle(handleString: "bob.test"),
+        displayName: "Bob", avatar: URI(uriString: "https://cdn.example.test/bob.jpg"), labels: labels)
+    }
+
+    private static func likedByFriend(labels: [ComAtprotoLabelDefs.Label]) throws -> AppBskyFeedDefs.PostView {
+      let post = try Fixtures.post(labels: labels)
+      let likers = AppBskyFeedDefs.KnownLikers(count: 1, actors: [try Fixtures.profile(did: "did:web:alice.test")])
+      return AppBskyFeedDefs.PostView(
+        uri: post.uri, cid: post.cid, author: post.author, record: post.record, indexedAt: post.indexedAt,
+        viewer: AppBskyFeedDefs.ViewerState(knownLikers: likers), labels: labels)
     }
 
     @Test("A concealed avatar requests no picture")

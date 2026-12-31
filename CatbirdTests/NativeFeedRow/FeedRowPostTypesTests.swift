@@ -69,6 +69,16 @@
       #expect(!cell.avatarViewForTesting.showsLiveRing)
     }
 
+    @Test("A row's action bar can like and repost from another account")
+    func otherAccountActions() async throws {
+      let context = try await PreparedRowContext(consent: .undecided)
+      defer { context.tearDown() }
+      let (cell, _) = try RowFixture.cell(showing: try FeedRowTestPosts.cachedPost(), in: context)
+      let actions = try #require(cell.actionBarForTesting.actions)
+      #expect(actions.likeAsAccount != nil)
+      #expect(actions.repostAsAccount != nil)
+    }
+
     // MARK: - Threads
 
     @Test("A thread shows every post, joined by lines, with no post replaced")
@@ -152,8 +162,9 @@
     func blockedByAuthor() async throws {
       let context = try await PreparedRowContext(consent: .undecided)
       defer { context.tearDown() }
-      let post = try FeedRowTestPosts.cachedPost(text: "secret", authorBlockedViewer: true)
+      let post = try FeedRowTestPosts.cachedPost(text: "secret", authorBlockedViewer: true, authorIsLive: true)
       let (cell, content) = try RowFixture.cell(showing: post, in: context)
+      #expect(!cell.avatarViewForTesting.showsLiveRing, "the stand-in avatar is nobody's")
       #expect(content.text.length == 0, "the blocked post's words must not reach the cell")
       #expect(content.avatarURL == nil)
       #expect(cell.leafIDsForTesting.map(\.slot) == [.card])
@@ -250,11 +261,22 @@
       showing post: CachedFeedViewPost, in context: PreparedRowContext
     ) throws -> (NativeFeedPostCell, NativeFeedRowContent) {
       let content = try content(of: post, in: context)
+      return (try cell(drawing: content, in: context), content)
+    }
+
+    static func cell(
+      drawing content: NativeFeedRowContent, in context: PreparedRowContext
+    ) throws -> NativeFeedPostCell {
       let cell = NativeFeedPostCell(frame: CGRect(x: 0, y: 0, width: width, height: content.layout.height))
       cell.configure(
         content, typography: try #require(context.coordinator.typography), actions: context.coordinator.sharedActions())
       cell.layoutIfNeeded()
-      return (cell, content)
+      return cell
+    }
+
+    /// Whether VoiceOver reads `view` in a row of one post.
+    static func isRead(_ view: UIView, in cell: NativeFeedPostCell) -> Bool {
+      cell.contentView.accessibilityElements?.contains { ($0 as? UIView) === view } == true
     }
 
     static func labeled(_ label: String, uri: String = Fixtures.postURI) throws -> CachedFeedViewPost {

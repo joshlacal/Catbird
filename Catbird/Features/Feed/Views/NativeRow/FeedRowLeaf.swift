@@ -58,12 +58,18 @@
     let view: AnyView
     /// The view is drawn at another height than the row's layout gives it.
     let onHeightChange: (CGFloat) -> Void
+    /// The row let go of the view, and with it of what the reader opened in it.
+    let onRelease: () -> Void
   }
 
   // MARK: - Leaf Heights
 
   /// The heights of SwiftUI views in feed rows, measured before the row is laid out so that the row has
   /// its final height when it scrolls in.
+  ///
+  /// A view on screen can outgrow the height it started with, for example when the reader opens a muted
+  /// quote in it. A row that scrolls back starts such a view over, so that height holds only while the
+  /// view is there.
   @MainActor
   final class FeedRowLeafHeights {
     struct Key: Hashable {
@@ -72,24 +78,41 @@
       let signature: FeedPostContentSignature
       /// `ModerationRevealStore.generation`: a gate starts from the choice recorded there.
       let revealGeneration: Int
+      /// The window size embeds size their media against.
+      let viewportWidth: CGFloat
+      let viewportHeight: CGFloat
+    }
+
+    /// The height of a view on screen that is not the height it started with.
+    private struct Current {
+      let width: CGFloat
+      let initial: CGFloat
+      let height: CGFloat
     }
 
     private static let capacity = 1024
     private var heights: [Key: CGFloat] = [:]
+    private var current: [FeedRowLeafID: Current] = [:]
     private lazy var sizer: UIHostingController<AnyView> = {
       let controller = UIHostingController(rootView: AnyView(EmptyView()))
       controller.safeAreaRegions = []
       return controller
     }()
 
-    func height(of content: FeedRowLeafContent, key: Key, traits: UITraitCollection?) -> CGFloat {
+    func height(of view: AnyView, key: Key, traits: UITraitCollection?) -> CGFloat {
+      let initial = initialHeight(of: view, key: key, traits: traits)
+      guard let shown = current[key.id], shown.width == key.width, shown.initial == initial else { return initial }
+      return shown.height
+    }
+
+    private func initialHeight(of view: AnyView, key: Key, traits: UITraitCollection?) -> CGFloat {
       if let known = heights[key] { return known }
       if let traits {
         sizer.traitOverrides.preferredContentSizeCategory = traits.preferredContentSizeCategory
         sizer.traitOverrides.horizontalSizeClass = traits.horizontalSizeClass
         sizer.traitOverrides.legibilityWeight = traits.legibilityWeight
       }
-      sizer.rootView = AnyView(content.view.fixedSize(horizontal: false, vertical: true))
+      sizer.rootView = AnyView(view.fixedSize(horizontal: false, vertical: true))
       let size = sizer.sizeThatFits(in: CGSize(width: key.width, height: .greatestFiniteMagnitude))
       sizer.rootView = AnyView(EmptyView())
       let height = Self.wholePixels(size.height, scale: traits?.displayScale ?? 1)
@@ -97,14 +120,24 @@
       return height
     }
 
-    /// Records the height a view on screen has now. Returns whether the row needs a new layout for it.
-    func record(_ height: CGFloat, for key: Key, scale: CGFloat) -> Bool {
+    /// Records the height a view on screen has now, and returns it in whole pixels.
+    func record(_ height: CGFloat, for key: Key, scale: CGFloat) -> CGFloat {
       let height = Self.wholePixels(height, scale: scale)
-      guard abs((heights[key] ?? -1) - height) > 0.5 else { return false }
-      store(height, for: key)
-      return true
+      if let initial = heights[key], abs(initial - height) > 0.5 {
+        current[key.id] = Current(width: key.width, initial: initial, height: height)
+      } else {
+        current[key.id] = nil
+      }
+      return height
     }
 
+    /// The view is gone. If it had outgrown its first height, the next one is measured again: it starts
+    /// closed, or with what has loaded since.
+    func release(_ key: Key) {
+      if current.removeValue(forKey: key.id) != nil { heights[key] = nil }
+    }
+
+    /// Forgets the measured heights: text, settings or the window changed.
     func removeAll() { heights.removeAll(keepingCapacity: true) }
 
     private func store(_ height: CGFloat, for key: Key) {
@@ -131,7 +164,10 @@
     var leafID: FeedRowLeafID? { content?.id }
 
     func show(_ content: FeedRowLeafContent) {
-      if self.content?.id != content.id { naturalHeight = nil }
+      if let previous = self.content, previous.id != content.id {
+        naturalHeight = nil
+        previous.onRelease()
+      }
       self.content = content
       let configuration = UIHostingConfiguration {
         FeedRowLeafRoot(id: content.id, content: content.view) { [weak self] height in
@@ -152,11 +188,13 @@
 
     /// Lets go of the view, which stops anything it plays.
     func clear() {
+      let released = content
       content = nil
       naturalHeight = nil
       host?.removeFromSuperview()
       host = nil
       isHidden = true
+      released?.onRelease()
     }
 
     override func layoutSubviews() {

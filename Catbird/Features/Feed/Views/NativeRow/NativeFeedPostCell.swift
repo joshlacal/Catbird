@@ -117,6 +117,7 @@
     var avatarViewForTesting: FeedPostAvatarView { sectionController.avatarView }
     var headerViewForTesting: FeedPostHeaderLineView { sectionController.headerView }
     var actionBarForTesting: FeedActionBarView { sectionController.actionBar }
+    var knownLikersControlForTesting: FeedKnownLikersControl? { sectionController.knownLikersControl }
     var optionsButtonForTesting: PostOptionsMenuButtonView { sectionController.optionsButton }
     var dividerForTesting: UIView { divider }
     var repostBannerViewForTesting: FeedPostRepostBannerView? { repostBannerView }

@@ -352,13 +352,6 @@ import os
       // Avoid resetting the layout here to prevent supplementary assertions during transitions
     }
 
-    /// The window size embeds size their media against. Supplying it through the environment
-    /// spares every link card a `WindowViewportReader` and the re-render once it reports.
-    private var embedViewportSize: CGSize? {
-      guard let size = view.window?.bounds.size, size.width > 0, size.height > 0 else { return nil }
-      return size
-    }
-
     private func forceCellReconfiguration() {
       guard dataSource != nil else { return }
       shouldReconfigureAllOnce = true
@@ -1023,7 +1016,6 @@ import os
       guard let (captured, capturedTrendingContent) = captureSnapshotContent() else { return }
       let capturedPosts = captured.posts
       let changedSignatureIDs = captured.changedIDs
-      nativeRows.embedViewportSize = embedViewportSize
       nativeRows.update(
         appState: manager.appState, sceneContext: sceneContext, feedInteractionTarget: manager.feedInteractionTarget)
       nativeRows.beginSnapshot(

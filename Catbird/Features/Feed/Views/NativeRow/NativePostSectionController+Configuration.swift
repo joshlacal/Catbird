@@ -49,6 +49,8 @@
         hasQuoteCard: embedFlags.hasQuoteCard,
         hasVideoEmbed: embedFlags.hasVideoEmbed,
         hasGalleryCarousel: embedFlags.hasGalleryCarousel,
+        showsText: !textView.isHidden,
+        showsReadingTime: readingTimeLabel?.isHidden == false,
         leaves: embedFlags.hasLeaf ? leaves.union([.embed]) : leaves
       )
 
@@ -203,7 +205,7 @@
       barState = content.actionBarState
       barCounts = content.actionBarCounts
       actionBar.apply(content.actionBarState, counts: content.actionBarCounts)
-      if let likers = content.postBox.knownLikers, let hostView {
+      if let likers = content.postBox.knownLikers, !context.layout.extraFrames.replacesContent, let hostView {
         let control = knownLikersControl ?? FeedKnownLikersControl(frame: .zero)
         if control.superview !== hostView { hostView.addSubview(control) }
         knownLikersControl = control

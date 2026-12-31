@@ -426,12 +426,16 @@ final class NativeFeedRowCoordinator {
     typealias SectionKey = FeedPostTranslator.Key
     /// The link cards that gave way to their site's player, until the reader closes it or the row leaves
     /// the feed.
-    private var openPlayers: Set<SectionKey> = []
+    private var openPlayers: [SectionKey: URL] = [:]
     /// The GIFs from links that could not be loaded.
-    private var failedGifs: Set<SectionKey> = []
+    private var failedGifs: [SectionKey: URL] = [:]
     /// The hidden posts the reader chose to show, with the causes they saw then
     /// (`PostModerationPresentation.filterIdentity`).
-    private var revealedHiddenPosts: [SectionKey: String] = [:]
+    private var revealedHiddenPosts: [SectionKey: RevealedPost] = [:]
+    private struct RevealedPost: Equatable {
+      let uri: String
+      let causes: String?
+    }
     /// The rows a Smart Filter collapses that the reader chose to show.
     private var revealedCollapsedRows: Set<String> = []
     /// Posts' words with their custom emoji drawn, once those are loaded.
@@ -442,8 +446,8 @@ final class NativeFeedRowCoordinator {
       let task: Task<Void, Never>
     }
     private let leafHeights = FeedRowLeafHeights()
-    /// The size of the feed's window, which embeds size their media against.
-    var embedViewportSize: CGSize?
+    /// The last size of the feed's window, which embeds size their media against.
+    private var embedViewportSize: CGSize?
     var scenePhase: ScenePhase = .active
     /// The translations rows show in place of their posts' own words.
     private let translator: FeedPostTranslator
@@ -548,7 +552,8 @@ final class NativeFeedRowCoordinator {
     }
     private lazy var sharedLinkedGifFailedForRow: (String, FeedRowSection) -> Void = { [weak self] postID, section in
       let key = SectionKey(postID: postID, section: section)
-      guard let self, self.failedGifs.insert(key).inserted else { return }
+      guard let self, let url = self.linkedGifURL(for: key), self.failedGifs[key] != url else { return }
+      self.failedGifs[key] = url
       self.requestReconfigure(postID: postID)
     }
   private var cachedSharedActions: NativeFeedRowActions?
@@ -667,8 +672,8 @@ final class NativeFeedRowCoordinator {
 
     /// Forgets what the reader opened, showed or translated in items that left the feed.
     private func forgetReaderChoices(keeping isKept: (String) -> Bool) {
-      openPlayers = openPlayers.filter { isKept($0.postID) }
-      failedGifs = failedGifs.filter { isKept($0.postID) }
+      openPlayers = openPlayers.filter { isKept($0.key.postID) }
+      failedGifs = failedGifs.filter { isKept($0.key.postID) }
       revealedHiddenPosts = revealedHiddenPosts.filter { isKept($0.key.postID) }
       revealedCollapsedRows = revealedCollapsedRows.filter(isKept)
       for (key, text) in emojiTexts where !isKept(key.postID) {
@@ -814,13 +819,13 @@ final class NativeFeedRowCoordinator {
         guard appState.appSettings.useWebViewEmbeds, ExternalMediaType.detect(from: url) != nil else {
           return openLink(url)
         }
-        openPlayer(key)
+        openPlayer(key, url: url)
       case .undecided:
         presentationModel.askForExternalMedia(provider) { [weak self] in
           guard let self, self.appState.appSettings.useWebViewEmbeds, ExternalMediaType.detect(from: url) != nil,
             !ExternalMediaSite.isGifHost(url)
           else { return }
-          self.openPlayer(key)
+          self.openPlayer(key, url: url)
         }
       case .hide:
         openLink(url)
@@ -831,9 +836,18 @@ final class NativeFeedRowCoordinator {
     /// The question about a media site that a tap on its link asked.
     var externalMediaQuestion: ExternalMediaConsentRequest? { presentationModel.externalMediaRequest }
 
-    private func openPlayer(_ key: SectionKey) {
-      guard openPlayers.insert(key).inserted else { return }
+    private func openPlayer(_ key: SectionKey, url: URL) {
+      guard openPlayers[key] != url else { return }
+      openPlayers[key] = url
       requestReconfigure(postID: key.postID)
+    }
+
+    /// The link behind the GIF one of a row's posts plays.
+    private func linkedGifURL(for key: SectionKey) -> URL? {
+      switch nativeRow(forPostID: key.postID)?.post(in: key.section)?.embed {
+      case .video(let video), .recordWithVideo(let video, _): video.linkURL
+      default: nil
+      }
     }
 
     /// Asks the controller to configure the row again.
@@ -1024,7 +1038,8 @@ final class NativeFeedRowCoordinator {
       let quoteTime = post.embed?.quoteIndexedAt.map { currentQuoteTime(for: key, indexedAt: $0) }
       let line = languageLine(of: post, key: key, settings: settings)
       var extras = NativeFeedRowSectionExtras()
-      extras.isLive = post.postBox.post.author.status?.isLiveNow == true
+      // A blocked or unreadable post stands behind a stand-in avatar, which is nobody's.
+      extras.isLive = post.extras?.card == nil && post.postBox.post.author.status?.isLiveNow == true
       var layout = SectionLayoutState(
         timeText: time.text, quoteTimeText: quoteTime?.text, languageLine: line,
         extras: Self.layoutExtras(post.extras))
@@ -1071,10 +1086,11 @@ final class NativeFeedRowCoordinator {
       let moderation = extras.moderation
       var views: [FeedRowLeafSlot: AnyView] = [:]
       if moderation.hidesRow {
-        guard revealedHiddenPosts[key] == moderation.filterIdentity else {
+        let revealed = RevealedPost(uri: post.postURIString, causes: moderation.filterIdentity)
+        guard revealedHiddenPosts[key] == revealed else {
           return [
             .post: factory.hiddenPost(moderation) { [weak self] in
-              self?.revealedHiddenPosts[key] = moderation.filterIdentity
+              self?.revealedHiddenPosts[key] = revealed
               self?.requestReconfigure(postID: key.postID)
             }
           ]
@@ -1121,19 +1137,19 @@ final class NativeFeedRowCoordinator {
           of: post.postBox.post, media: post.extras?.moderation.media ?? .empty, createdAt: post.createdAt)
         return EmbedLeaf(view: view, variant: "", keepsQuote: false)
       case .external(let external), .recordWithExternal(let external, _):
-        guard openPlayers.contains(key), let type = ExternalMediaType.detect(from: external.url),
+        guard openPlayers[key] == external.url, let type = ExternalMediaType.detect(from: external.url),
           appState.appSettings.useWebViewEmbeds,
           appState.appSettings.externalMediaConsent(for: type.provider) == .allow
         else { return nil }
         let view = leafFactory(for: row).player(for: external, type: type) { [weak self] in
-          self?.openPlayers.remove(key)
+          self?.openPlayers[key] = nil
           self?.requestReconfigure(postID: key.postID)
         }
         return EmbedLeaf(view: view, variant: "player", keepsQuote: true)
       case .video(let video), .recordWithVideo(let video, _):
-        guard failedGifs.contains(key), let url = video.linkURL else { return nil }
+        guard let url = video.linkURL, failedGifs[key] == url else { return nil }
         let view = leafFactory(for: row).failedGif(url: url) { [weak self] in
-          self?.failedGifs.remove(key)
+          self?.failedGifs[key] = nil
           self?.requestReconfigure(postID: key.postID)
         }
         return EmbedLeaf(view: view, variant: "failedGif", keepsQuote: true)
@@ -1145,23 +1161,35 @@ final class NativeFeedRowCoordinator {
     private func leafFactory(for row: Row) -> FeedRowLeafFactory {
       FeedRowLeafFactory(
         appState: appState, sceneContext: sceneContext, navigationPath: navigationPath,
-        feedInteractionTarget: feedInteractionTarget, viewportSize: embedViewportSize, scenePhase: scenePhase,
+        feedInteractionTarget: feedInteractionTarget, viewportSize: currentEmbedViewportSize(), scenePhase: scenePhase,
         rowID: row.postID)
+    }
+
+    /// The feed's window size. While the feed is in no window the last size stands, so rows keep theirs.
+    private func currentEmbedViewportSize() -> CGSize? {
+      if let size = collectionView?.window?.bounds.size, size.width > 0, size.height > 0 { embedViewportSize = size }
+      return embedViewportSize
     }
 
     /// `view` for a place in the row, with the height it takes there.
     private func measured(
       _ view: AnyView, as leafID: FeedRowLeafID, row: Row, width: CGFloat, settings: Settings
     ) -> (leaf: FeedRowLeafContent, height: CGFloat) {
+      let viewport = currentEmbedViewportSize() ?? .zero
       let heightKey = FeedRowLeafHeights.Key(
         id: leafID,
         width: FeedRowLayoutEngine.leafWidth(leafID.slot, rowWidth: width, maxContentWidth: settings.maxContentWidth),
-        signature: row.signature, revealGeneration: ModerationRevealStore.shared.generation)
+        signature: row.signature, revealGeneration: ModerationRevealStore.shared.generation,
+        viewportWidth: viewport.width, viewportHeight: viewport.height)
+      let laidOut = leafHeights.height(of: view, key: heightKey, traits: traits)
       let leaf = FeedRowLeafContent(id: leafID, view: view) { [weak self] height in
-        guard let self, self.leafHeights.record(height, for: heightKey, scale: settings.displayScale) else { return }
-        self.requestReconfigure(postID: leafID.postID)
+        guard let self else { return }
+        let shown = self.leafHeights.record(height, for: heightKey, scale: settings.displayScale)
+        if abs(shown - laidOut) > 0.5 { self.requestReconfigure(postID: leafID.postID) }
+      } onRelease: { [weak self] in
+        self?.leafHeights.release(heightKey)
       }
-      return (leaf, leafHeights.height(of: leaf, key: heightKey, traits: traits))
+      return (leaf, laidOut)
     }
 
     private func notice(
@@ -1200,7 +1228,8 @@ final class NativeFeedRowCoordinator {
       let bar = resolvedActionBarState(
         for: row.postBox, postURIString: row.postURIString, canCopyLink: row.canCopyLink, settings: settings)
       var content = NativeFeedRowContent(
-        postBox: row.postBox, postID: postID, layout: layoutStore.layout(for: input), text: NSAttributedString(),
+        postBox: NativeFeedRowPostBox(row.postBox.post), postID: postID, layout: layoutStore.layout(for: input),
+        text: NSAttributedString(),
         displayName: row.displayName, handle: row.handle, timeText: "", timeAccessibilityLabel: "",
         verification: nil, actionBarState: bar.state, metadataColor: settings.colors.metadata,
         actionBarCounts: row.counts, avatarURL: nil, cardColors: settings.colors.cardColors)
@@ -1394,7 +1423,8 @@ final class NativeFeedRowCoordinator {
         hasReplyIndicator: row.replyIndicator != nil, languageLine: line,
         hasRepostBanner: row.repost != nil,
         embed: embedLayoutInput(row.embed, state: mainState, settings: settings), parentPost: parentInput,
-        hasKnownLikers: row.postBox.knownLikers != nil)
+        hasKnownLikers: row.postBox.knownLikers != nil && mainState.extras.leafHeights[.post] == nil
+          && mainState.extras.leafHeights[.card] == nil)
       input.extras = mainState.extras
       input.hasPinnedBanner = row.isPinned
       input.earlier = row.earlier.enumerated().map { position, item in
@@ -1605,6 +1635,7 @@ final class NativeFeedRowCoordinator {
   func invalidateLayouts(includingCellWidths: Bool = false) {
     preparer.discardAll()
     layoutStore.invalidateAll()
+      leafHeights.removeAll()
     if includingCellWidths {
       cellWidths.removeAll()
       requestedCellWidths.removeAll()
@@ -2160,6 +2191,7 @@ final class NativeFeedRowCoordinator {
     timeAttributedStrings.removeAll(keepingCapacity: true)
     quoteTimeAttributedStrings.removeAll(keepingCapacity: true)
     layoutStore.invalidateAll()
+      leafHeights.removeAll()
     onSettingsChanged?()
   }
 
@@ -2181,6 +2213,7 @@ final class NativeFeedRowCoordinator {
     decisions.removeAll(keepingCapacity: true)
     timeAttributedStrings.removeAll(keepingCapacity: true)
     quoteTimeAttributedStrings.removeAll(keepingCapacity: true)
+      leafHeights.removeAll()
     return true
   }
 
@@ -2358,7 +2391,8 @@ final class NativeFeedRowCoordinator {
     let replyIndicator = replyTarget.map { prepareReplyIndicator(for: $0, settings: settings) }
       let preparedEmbed = prepareEmbed(
         of: post, moderation: moderation, postID: postID, postDate: feedPost.createdAt.date, settings: settings)
-    let avatarURL = author.finalAvatarURL()
+      // The photo of an avatar moderation conceals is not even requested.
+      let avatarURL = moderation.concealsAvatar ? nil : author.finalAvatarURL()
     let avatarRequest = ImageRequestFactory.avatar(
       avatarURL, pointSize: FeedRowMetrics.avatarSize, scale: max(settings.displayScale, 1))
     return Row.PreparedParentPost(
