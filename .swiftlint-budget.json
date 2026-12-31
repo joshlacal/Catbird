@@ -340,6 +340,7 @@
       "type_body_length": 1
     },
     "Catbird/Features/Chat/Views/MessageRequestsView.swift": {
+      "file_length": 1,
       "type_body_length": 1
     },
     "Catbird/Features/Chat/Views/NewConversationView.swift": {
@@ -373,14 +374,7 @@
       "identifier_name": 2,
       "type_body_length": 1
     },
-    "Catbird/Features/Circles/Views/CircleManagementView.swift": {
-      "function_body_length": 1,
-      "type_body_length": 1
-    },
     "Catbird/Features/Circles/Views/CirclesFeedView.swift": {
-      "type_body_length": 1
-    },
-    "Catbird/Features/Circles/Views/CreateCircleView.swift": {
       "type_body_length": 1
     },
     "Catbird/Features/Feed/Models/CachedFeedViewPost.swift": {
@@ -480,10 +474,6 @@
       "cyclomatic_complexity": 1,
       "file_length": 1,
       "function_body_length": 1
-    },
-    "Catbird/Features/Feed/Views/Components/GalleryEmbedView.swift": {
-      "function_body_length": 1,
-      "type_body_length": 1
     },
     "Catbird/Features/Feed/Views/Components/LabelerView.swift": {
       "identifier_name": 1
@@ -696,9 +686,6 @@
     "Catbird/Features/Feed/Views/Thread/RepostsView.swift": {
       "identifier_name": 1
     },
-    "Catbird/Features/Feed/Views/Thread/ThreadView.swift": {
-      "type_body_length": 1
-    },
     "Catbird/Features/Feed/Views/Thread/ThreadViewMainPostView.swift": {
       "cyclomatic_complexity": 1,
       "file_length": 1,
@@ -895,14 +882,12 @@
       "type_body_length": 1
     },
     "Catbird/Features/RepositoryBrowser/Views/RepositoryDiagnosticsView.swift": {
-      "function_body_length": 2,
+      "function_body_length": 1,
       "type_body_length": 1
     },
     "Catbird/Features/RepositoryBrowser/Views/UniversalSearchView.swift": {
       "cyclomatic_complexity": 1,
-      "file_length": 1,
-      "identifier_name": 5,
-      "type_body_length": 1
+      "file_length": 1
     },
     "Catbird/Features/Search/Models/SearchFilterState.swift": {
       "identifier_name": 2,
@@ -946,7 +931,7 @@
       "cyclomatic_complexity": 1,
       "file_length": 1,
       "function_body_length": 1,
-      "type_body_length": 2
+      "type_body_length": 1
     },
     "Catbird/Features/Settings/Models/AccountDeletionFlow.swift": {
       "function_body_length": 1,
@@ -1631,7 +1616,7 @@
     },
     "CatbirdTests/VerificationBadgeTests.swift": {
       "force_try": 2,
-      "identifier_name": 7
+      "identifier_name": 6
     },
     "CatbirdTests/VideoMetadataFixture.swift": {
       "type_body_length": 1
@@ -1678,10 +1663,6 @@
     },
     "NotificationServiceExtension/NotificationService.swift": {
       "type_body_length": 1
-    },
-    "SharedDraftImporter/ShareViewController.swift": {
-      "identifier_name": 1,
-      "large_tuple": 1
     }
   },
   "files": {
@@ -2476,16 +2457,8 @@
       "vertical_whitespace": 1
     },
     "Catbird/Core/UI/PlatformAgeAccessView.swift": {
-      "file_length": 1,
       "implicit_optional_initialization": 1,
       "statement_position": 2
-    },
-    "Catbird/Core/UI/PlatformAgeSafetyToolsView.swift": {
-      "control_statement": 1,
-      "cyclomatic_complexity": 1,
-      "function_body_length": 1,
-      "type_body_length": 1,
-      "type_name": 1
     },
     "Catbird/Core/UI/ThemeColors.swift": {
       "file_length": 1,
@@ -2588,10 +2561,10 @@
       "function_body_length": 1
     },
     "Catbird/Features/Chat/Services/ChatManager.swift": {
-      "cyclomatic_complexity": 12,
+      "cyclomatic_complexity": 11,
       "file_length": 1,
       "for_where": 2,
-      "function_body_length": 8,
+      "function_body_length": 7,
       "identifier_name": 9,
       "large_tuple": 4,
       "type_body_length": 1
@@ -2622,7 +2595,6 @@
     },
     "Catbird/Features/Chat/Views/ChatToolbarMenus.swift": {
       "file_length": 1,
-      "function_body_length": 1,
       "vertical_whitespace": 1
     },
     "Catbird/Features/Chat/Views/Components/RequestRow.swift": {
@@ -2687,10 +2659,6 @@
       "implicit_optional_initialization": 1
     },
     "Catbird/Features/Chat/Views/macOS/MacOSChatSidebar.swift": {
-      "type_body_length": 1
-    },
-    "Catbird/Features/Chat/Views/macOS/MacOSUnifiedConversationRow.swift": {
-      "function_body_length": 2,
       "type_body_length": 1
     },
     "Catbird/Features/Circles/Models/CircleFeedItemCompat.swift": {
@@ -2771,26 +2739,9 @@
       "identifier_name": 2,
       "type_body_length": 1
     },
-    "Catbird/Features/Circles/Views/CircleManagementView.swift": {
-      "file_length": 1,
-      "function_body_length": 3,
-      "identifier_name": 12,
-      "type_body_length": 1
-    },
-    "Catbird/Features/Circles/Views/CircleMediaView.swift": {
-      "implicit_optional_initialization": 1
-    },
     "Catbird/Features/Circles/Views/CirclesFeedView.swift": {
       "file_length": 1,
       "function_body_length": 1,
-      "type_body_length": 1
-    },
-    "Catbird/Features/Circles/Views/CreateCircleView.swift": {
-      "cyclomatic_complexity": 1,
-      "file_length": 1,
-      "function_body_length": 1,
-      "identifier_name": 5,
-      "implicit_optional_initialization": 1,
       "type_body_length": 1
     },
     "Catbird/Features/Feed/Models/CachedFeedViewPost.swift": {
@@ -3043,7 +2994,6 @@
     },
     "Catbird/Features/Feed/Views/Components/GalleryEmbedView.swift": {
       "file_length": 1,
-      "function_body_length": 1,
       "implicit_optional_initialization": 1,
       "type_body_length": 1
     },
@@ -3166,10 +3116,9 @@
       "type_body_length": 1
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerCore.swift": {
-      "colon": 1,
-      "cyclomatic_complexity": 6,
+      "cyclomatic_complexity": 4,
       "file_length": 1,
-      "function_body_length": 7,
+      "function_body_length": 5,
       "identifier_name": 1,
       "large_tuple": 1,
       "nesting": 1,
@@ -3322,9 +3271,7 @@
       "identifier_name": 1
     },
     "Catbird/Features/Feed/Views/FeedContent/FeedPostRow.swift": {
-      "comment_spacing": 2,
-      "implicit_optional_initialization": 2,
-      "vertical_whitespace": 1
+      "implicit_optional_initialization": 2
     },
     "Catbird/Features/Feed/Views/FeedContent/FeedStateManager.swift": {
       "cyclomatic_complexity": 5,
@@ -3431,9 +3378,7 @@
     },
     "Catbird/Features/Feed/Views/MuteWordsSettingsView.swift": {
       "file_length": 1,
-      "function_body_length": 1,
-      "type_body_length": 1,
-      "vertical_whitespace": 1
+      "type_body_length": 1
     },
     "Catbird/Features/Feed/Views/NativeRow/FeedFirstUseWarmup.swift": {
       "function_parameter_count": 1
@@ -3636,11 +3581,6 @@
     },
     "Catbird/Features/Feed/Views/Thread/ThreadScrollPositionTracker.swift": {
       "trailing_newline": 1
-    },
-    "Catbird/Features/Feed/Views/Thread/ThreadView.swift": {
-      "file_length": 1,
-      "function_body_length": 1,
-      "type_body_length": 1
     },
     "Catbird/Features/Feed/Views/Thread/ThreadViewMainPostView.swift": {
       "cyclomatic_complexity": 2,
@@ -3904,10 +3844,6 @@
       "cyclomatic_complexity": 1,
       "function_body_length": 1
     },
-    "Catbird/Features/MLSChat/Services/ChatAvatarStore.swift": {
-      "cyclomatic_complexity": 1,
-      "function_body_length": 1
-    },
     "Catbird/Features/MLSChat/Services/MLSImageCache.swift": {
       "cyclomatic_complexity": 3,
       "file_length": 1,
@@ -4082,11 +4018,11 @@
       "nesting": 1
     },
     "Catbird/Features/Notifications/Services/NotificationManager.swift": {
-      "cyclomatic_complexity": 8,
+      "cyclomatic_complexity": 6,
       "file_length": 1,
       "force_cast": 2,
-      "function_body_length": 11,
-      "function_parameter_count": 2,
+      "function_body_length": 9,
+      "function_parameter_count": 1,
       "inclusive_language": 4,
       "large_tuple": 5,
       "nesting": 6,
@@ -4185,46 +4121,31 @@
       "file_length": 1
     },
     "Catbird/Features/RepositoryBrowser/Views/ConnectionsView.swift": {
-      "file_length": 1,
-      "large_tuple": 1,
-      "redundant_string_enum_value": 5
+      "file_length": 1
     },
     "Catbird/Features/RepositoryBrowser/Views/RepositoryBrowserView.swift": {
       "file_length": 1,
       "type_body_length": 1
     },
     "Catbird/Features/RepositoryBrowser/Views/RepositoryDetailView.swift": {
-      "file_length": 1,
-      "identifier_name": 1,
-      "large_tuple": 1,
-      "redundant_string_enum_value": 6
+      "file_length": 1
     },
     "Catbird/Features/RepositoryBrowser/Views/RepositoryDiagnosticsView.swift": {
       "cyclomatic_complexity": 1,
       "file_length": 1,
       "function_body_length": 3,
-      "trailing_newline": 1,
       "type_body_length": 1
     },
     "Catbird/Features/RepositoryBrowser/Views/RepositoryMediaGalleryView.swift": {
-      "file_length": 1,
-      "large_tuple": 1,
-      "redundant_string_enum_value": 7,
-      "unused_optional_binding": 1
+      "file_length": 1
     },
     "Catbird/Features/RepositoryBrowser/Views/TimelineView.swift": {
-      "file_length": 1,
-      "function_body_length": 1
+      "file_length": 1
     },
     "Catbird/Features/RepositoryBrowser/Views/UniversalSearchView.swift": {
       "cyclomatic_complexity": 1,
       "file_length": 1,
-      "for_where": 1,
-      "function_body_length": 2,
-      "identifier_name": 7,
-      "multiple_closures_with_trailing_closure": 1,
-      "redundant_string_enum_value": 5,
-      "type_body_length": 1
+      "function_body_length": 1
     },
     "Catbird/Features/Search/Models/SearchFilterState.swift": {
       "file_length": 1,
@@ -4328,7 +4249,6 @@
       "type_body_length": 1
     },
     "Catbird/Features/Settings/DeviceApproval/DeviceApprovalCard.swift": {
-      "function_body_length": 1,
       "multiple_closures_with_trailing_closure": 1
     },
     "Catbird/Features/Settings/DeviceApproval/DeviceApprovalCopy.swift": {
@@ -4452,7 +4372,7 @@
       "implicit_optional_initialization": 1
     },
     "Catbird/Features/Settings/Views/FeedLibrarySettingsView.swift": {
-      "cyclomatic_complexity": 2
+      "cyclomatic_complexity": 1
     },
     "Catbird/Features/Settings/Views/FeedReadingSettingsViews.swift": {
       "implicit_optional_initialization": 4
@@ -4507,11 +4427,6 @@
     },
     "Catbird/Features/Settings/Views/SettingsView.swift": {
       "cyclomatic_complexity": 1,
-      "unused_closure_parameter": 1
-    },
-    "Catbird/Features/Settings/Views/SystemLogView.swift": {
-      "file_length": 1,
-      "trailing_newline": 1,
       "unused_closure_parameter": 1
     },
     "Catbird/Features/Settings/Views/TextReadabilitySettingsView.swift": {
@@ -4667,13 +4582,10 @@
       "trailing_comma": 1
     },
     "CatbirdFeedWidget/Shared/WidgetDesignSystem.swift": {
-      "identifier_name": 14
+      "identifier_name": 5
     },
     "CatbirdNotificationWidget/CatbirdNotificationWidget.swift": {
       "implicit_optional_initialization": 1
-    },
-    "CatbirdNotificationWidget/NotificationWidgetDesignSystem.swift": {
-      "identifier_name": 9
     },
     "CatbirdTests/AccessibilityPolicyTests.swift": {
       "function_body_length": 1
@@ -6106,7 +6018,7 @@
     },
     "CatbirdTests/VerificationBadgeTests.swift": {
       "force_try": 2,
-      "identifier_name": 7
+      "identifier_name": 6
     },
     "CatbirdTests/VideoFeedPlayerPoolTests.swift": {
       "file_length": 1,
@@ -6244,14 +6156,6 @@
       "identifier_name": 1,
       "trailing_comma": 2,
       "type_body_length": 1
-    },
-    "NotificationServiceExtension/ProfileCacheDatabase.swift": {
-      "identifier_name": 2
-    },
-    "SharedDraftImporter/ShareViewController.swift": {
-      "identifier_name": 1,
-      "implicit_optional_initialization": 1,
-      "large_tuple": 1
     }
   },
   "schemaVersion": 2

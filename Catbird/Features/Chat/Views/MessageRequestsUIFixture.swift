@@ -56,6 +56,7 @@ struct MessageRequestsUIFixture: View {
 @Observable
 final class FixtureMessageRequestsStore: MessageRequestsStore {
   static let accountDID = "did:plc:requestsfixtureself"
+    var accountDID: String { Self.accountDID }
 
   private(set) var blueskyRequests: [MessageRequestItem]
     private(set) var outgoingJoinRequests: [ChatBskyGroupDefs.JoinRequestConvoView] = []
