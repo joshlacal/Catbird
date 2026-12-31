@@ -143,7 +143,9 @@ struct ChatSettingsView: View {
   private var settingsContent: some View {
     SettingsFocusedForm(initialFocus: requestedFocus, isReady: isFocusReady) {
       SettingsScopeSection()
+      SettingsPersistenceStatusSection(settings: appState.appSettings)
       encryptedChatSection
+      encryptedChatSafetySection
       privacySection
       encryptedChatLinksSection
       if isOptedIn && !isLoadingOptInStatus {
@@ -321,6 +323,29 @@ struct ChatSettingsView: View {
     return EncryptedChatAccessSection(
       isOptedIn: optInBinding, busy: isLoadingOptInStatus || isTogglingOptIn, missingGrant: missingGrant
     ) { toggleOptInStatus(true) }
+  }
+
+  @ViewBuilder
+  private var encryptedChatSafetySection: some View {
+    if isOptedIn && !isLoadingOptInStatus {
+      Section {
+        Toggle(
+          "Scan Encrypted Chat Images",
+          isOn: Binding(
+            get: { appState.appSettings.sensitiveContentScanningEnabled },
+            set: { appState.appSettings.sensitiveContentScanningEnabled = $0 }
+          )
+        )
+        .disabled(!appState.appSettings.canEditPersistedSettings)
+        .settingsControl(.init(rawValue: "messages.sensitiveContentScanning"))
+      } header: {
+        Text("Encrypted Chat Safety")
+      } footer: {
+        Text(
+          "Scans decrypted chat images on this device and blurs potentially sensitive photos before you view them. Photos never leave your device."
+        )
+      }
+    }
   }
 
   @ViewBuilder
