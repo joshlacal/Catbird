@@ -148,6 +148,192 @@ struct InlineMediaTransportTests {
   }
 }
 
+@Suite("Inline video controls visibility and auto-hide timer")
+struct InlineVideoControlsTests {
+  @Test("InlineVideoControlsPolicy reveals controls on tap, pause, scrub, or VoiceOver")
+  func inlineControlsVisibilityPolicy() {
+    #expect(
+      !InlineVideoControlsPolicy.shouldRevealControls(
+        showControls: false,
+        isPlaying: true,
+        isScrubbing: false,
+        voiceOverEnabled: false
+      )
+    )
+    #expect(
+      InlineVideoControlsPolicy.shouldRevealControls(
+        showControls: true,
+        isPlaying: true,
+        isScrubbing: false,
+        voiceOverEnabled: false
+      )
+    )
+    #expect(
+      InlineVideoControlsPolicy.shouldRevealControls(
+        showControls: false,
+        isPlaying: false,
+        isScrubbing: false,
+        voiceOverEnabled: false
+      )
+    )
+    #expect(
+      InlineVideoControlsPolicy.shouldRevealControls(
+        showControls: false,
+        isPlaying: true,
+        isScrubbing: true,
+        voiceOverEnabled: false
+      )
+    )
+    #expect(
+      InlineVideoControlsPolicy.shouldRevealControls(
+        showControls: false,
+        isPlaying: true,
+        isScrubbing: false,
+        voiceOverEnabled: true
+      )
+    )
+  }
+
+  @Test("InlineVideoControlsPolicy schedules auto-hide during active inline playback")
+  func inlineControlsAutoHideSchedulesDuringActivePlayback() {
+    #expect(InlineVideoControlsPolicy.autoHideDelay == .seconds(3))
+    #expect(
+      InlineVideoControlsPolicy.shouldScheduleAutoHide(
+        showControls: true,
+        isPlaying: true,
+        isScrubbing: false,
+        voiceOverEnabled: false,
+        isFullscreen: false
+      )
+    )
+  }
+
+  @Test("InlineVideoControlsPolicy suppresses auto-hide when hidden, paused, scrubbing, VoiceOver, or fullscreen")
+  func inlineControlsAutoHideSuppressionCases() {
+    #expect(
+      !InlineVideoControlsPolicy.shouldScheduleAutoHide(
+        showControls: false,
+        isPlaying: true,
+        isScrubbing: false,
+        voiceOverEnabled: false,
+        isFullscreen: false
+      )
+    )
+    #expect(
+      !InlineVideoControlsPolicy.shouldScheduleAutoHide(
+        showControls: true,
+        isPlaying: false,
+        isScrubbing: false,
+        voiceOverEnabled: false,
+        isFullscreen: false
+      )
+    )
+    #expect(
+      !InlineVideoControlsPolicy.shouldScheduleAutoHide(
+        showControls: true,
+        isPlaying: true,
+        isScrubbing: true,
+        voiceOverEnabled: false,
+        isFullscreen: false
+      )
+    )
+    #expect(
+      !InlineVideoControlsPolicy.shouldScheduleAutoHide(
+        showControls: true,
+        isPlaying: true,
+        isScrubbing: false,
+        voiceOverEnabled: true,
+        isFullscreen: false
+      )
+    )
+    #expect(
+      !InlineVideoControlsPolicy.shouldScheduleAutoHide(
+        showControls: true,
+        isPlaying: true,
+        isScrubbing: false,
+        voiceOverEnabled: false,
+        isFullscreen: true
+      )
+    )
+  }
+
+  @Test("InlineVideoControlsPolicy suppresses centered play overlay once a player is loaded")
+  func centeredPlayOverlayGating() {
+    #expect(
+      InlineVideoControlsPolicy.shouldShowCenteredPlayOverlay(
+        hasPlayer: false,
+        isPlaying: false,
+        autoplayVideos: false,
+        loadFailed: false,
+        isGif: false
+      )
+    )
+    #expect(
+      !InlineVideoControlsPolicy.shouldShowCenteredPlayOverlay(
+        hasPlayer: true,
+        isPlaying: false,
+        autoplayVideos: false,
+        loadFailed: false,
+        isGif: false
+      )
+    )
+    #expect(
+      !InlineVideoControlsPolicy.shouldShowCenteredPlayOverlay(
+        hasPlayer: false,
+        isPlaying: false,
+        autoplayVideos: true,
+        loadFailed: false,
+        isGif: false
+      )
+    )
+    #expect(
+      !InlineVideoControlsPolicy.shouldShowCenteredPlayOverlay(
+        hasPlayer: false,
+        isPlaying: false,
+        autoplayVideos: false,
+        loadFailed: true,
+        isGif: false
+      )
+    )
+    #expect(
+      !InlineVideoControlsPolicy.shouldShowCenteredPlayOverlay(
+        hasPlayer: false,
+        isPlaying: false,
+        autoplayVideos: false,
+        loadFailed: false,
+        isGif: true
+      )
+    )
+  }
+
+  @MainActor
+  @Test("InlineVideoControlsAutoHideTimer fires after delay and honors cancel and reschedule")
+  func autoHideTimerLifecycle() async throws {
+    let timer = InlineVideoControlsAutoHideTimer()
+    var fireCount = 0
+
+    timer.schedule(after: .milliseconds(40)) {
+      fireCount += 1
+    }
+    timer.cancel()
+    try await Task.sleep(for: .milliseconds(70))
+    #expect(fireCount == 0)
+
+    timer.schedule(after: .milliseconds(40)) {
+      fireCount += 1
+    }
+    try await Task.sleep(for: .milliseconds(20))
+    timer.schedule(after: .milliseconds(50)) {
+      fireCount += 1
+    }
+    try await Task.sleep(for: .milliseconds(30))
+    #expect(fireCount == 0)
+
+    try await Task.sleep(for: .milliseconds(45))
+    #expect(fireCount == 1)
+  }
+}
+
 private final class InlineSeekFixturePlayer: AVPlayer, @unchecked Sendable {
   var currentSeconds: Double = 0
   var seekedSeconds: [Double] = []
