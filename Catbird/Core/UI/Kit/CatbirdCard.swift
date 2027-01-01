@@ -51,6 +51,37 @@ enum CatbirdTone: CaseIterable, Sendable, Hashable {
     case .success: return "checkmark.circle.fill"
     }
   }
+
+  /// Soft translucent plate fill for badges and chips, deepening automatically under Increased Contrast.
+  func plateFill(in theme: CatbirdThemeColors, increasedContrast: Bool) -> Color {
+    color(in: theme).opacity(increasedContrast ? 0.22 : 0.14)
+  }
+
+  /// Hairline border for badges and chips, intensifying under Increased Contrast.
+  func plateBorder(in theme: CatbirdThemeColors, increasedContrast: Bool) -> Color {
+    increasedContrast ? color(in: theme).opacity(0.45) : color(in: theme).opacity(0.20)
+  }
+
+  /// High-contrast text color legible over `plateFill(in:increasedContrast:)`.
+  func plateWordColor(in theme: CatbirdThemeColors) -> Color {
+    switch self {
+    case .neutral: theme.text(.secondary)
+    case .info, .accent: theme.accentText
+    case .success, .warning, .danger: theme.text(.primary)
+    }
+  }
+}
+
+extension CatbirdThemeColors {
+  /// Soft translucent plate fill for callers passing a custom `Color` tint into `LabelChip`.
+  func chipPlateFill(for tint: Color, increasedContrast: Bool) -> Color {
+    tint.opacity(increasedContrast ? 0.22 : 0.14)
+  }
+
+  /// Hairline border for callers passing a custom `Color` tint into `LabelChip`.
+  func chipPlateBorder(for tint: Color, increasedContrast: Bool) -> Color {
+    tint.opacity(increasedContrast ? 0.45 : 0.20)
+  }
 }
 
 /// Source-compatible alias for notice call sites.

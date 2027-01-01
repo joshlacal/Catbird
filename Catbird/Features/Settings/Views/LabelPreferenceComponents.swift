@@ -25,13 +25,27 @@ struct LabelPreferenceSelector: View {
   var isSavingRow = false
   @Binding var selection: LabelPreference
 
+  @Environment(\.catbirdTheme) private var theme
+
   private var options: [LabelPreference] { canWarn ? [.ignore, .warn, .hide] : [.ignore, .hide] }
+
+  private func outcomeColor(for outcome: ContentFilterPreview.Outcome) -> Color {
+    switch outcome {
+    case .shown, .labeled:
+      return theme.text(.secondary)
+    case .contentBlurred, .mediaBlurred:
+      return theme.semantic(.warning)
+    case .removedFromFeeds:
+      return theme.semantic(.danger)
+    }
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: Space.sm) {
       HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
         Text(title)
           .appFont(AppTextRole.headline)
+          .foregroundStyle(theme.text(.primary))
         if isSavingRow {
           Spacer(minLength: Space.xs)
           ProgressView()
@@ -43,7 +57,7 @@ struct LabelPreferenceSelector: View {
       if !description.isEmpty {
         Text(description)
           .appFont(AppTextRole.caption)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(theme.text(.secondary))
       }
 
       Picker(title, selection: $selection) {
@@ -58,7 +72,7 @@ struct LabelPreferenceSelector: View {
       if let outcome {
         Label(outcome.summary, systemImage: outcome.systemImage)
           .appFont(AppTextRole.caption)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(outcomeColor(for: outcome))
       }
     }
     .padding(.vertical, Space.sm)
