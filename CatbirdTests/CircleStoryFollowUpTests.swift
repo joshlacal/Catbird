@@ -119,11 +119,24 @@ struct CircleStoryFollowUpTests {
     #expect(await harness.transport.count(.get) == 2)
   }
 
-  @Test("A refused picture of a story that still has its half is a network failure")
+  @Test("A refused picture of a story that still has its half is not blamed on the connection")
   func refusedPictureOfRunningStory() async throws {
     let harness = try await listing()
     await harness.transport.fail(.media, forbidden())
-    #expect(await openFailure(harness) == .network)
+    #expect(await openFailure(harness) == .couldNotLoad)
+  }
+
+  @Test(
+    "Only a real connection failure is reported as one",
+    arguments: [
+      (URLError(.notConnectedToInternet), CircleStoryError.network), (URLError(.timedOut), .network),
+      (URLError(.cannotDecodeContentData), .couldNotLoad)
+    ])
+  func connectionFailure(error: URLError, expected: CircleStoryError) async throws {
+    let harness = try await listing()
+    await harness.transport.fail(.get, error)
+    #expect(await openFailure(harness) == expected)
+    #expect(expected.canRetry)
   }
 
   @Test("Stories switched off is not reported as a connection problem")
@@ -190,14 +203,14 @@ struct CircleStoryFollowUpTests {
 
   @Test(
     "A story that can never be opened counts as seen",
-    arguments: [CircleStoryError.postedBeforeYouCouldRead, .unverifiable, .network])
+    arguments: [CircleStoryError.postedBeforeYouCouldRead, .unverifiable, .network, .couldNotLoad])
   @MainActor
   func neverOpenable(failure: CircleStoryError) async {
     let viewing = RefusingViewing(["3a": failure])
     let model = CircleStoryViewerModel(
       stories: [story], startAt: 0, service: viewing, maxPixelSize: 100, notifications: .init())
     await model.settle()
-    #expect(viewing.seen == (failure == .network ? [] : ["3a"]))
+    #expect(viewing.seen == (failure.canRetry ? [] : ["3a"]))
   }
 
   @Test("Two passes over one unfinished story end it once, and both wait for it")

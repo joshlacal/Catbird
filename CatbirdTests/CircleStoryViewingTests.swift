@@ -65,7 +65,7 @@ struct CircleStoryViewingTests {
       try await harness.service.open(story, maxPixelSize: 100)
     }
     await harness.crypto.setOpenError(CircleCryptoError.unavailable("x"))
-    await #expect(throws: CircleStoryError.network) {
+    await #expect(throws: CircleStoryError.couldNotLoad) {
       try await harness.service.open(story, maxPixelSize: 100)
     }
     await harness.crypto.setOpenError(nil)
