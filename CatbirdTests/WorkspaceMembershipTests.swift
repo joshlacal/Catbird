@@ -33,6 +33,15 @@ struct WorkspaceMembershipTests {
     #expect(WorkspaceOperations.joinIdentifier("").isEmpty)
   }
 
+  @Test("Someone removed isn't treated as still in the channel, but an empty list proves nothing")
+  func removedAccountIsNotJoined() {
+    let viewerDID = "did:plc:z3rwldqwosuekdwpn45d6uly"
+    let other = "did:plc:oq3qa6f332ergklpj2dvd3up"
+    #expect(WorkspaceOperations.isRemoved(viewerDID, from: [other]))
+    #expect(!WorkspaceOperations.isRemoved(viewerDID, from: [other, viewerDID]))
+    #expect(!WorkspaceOperations.isRemoved(viewerDID, from: []))
+  }
+
   @Test("A pending request is not reported as a failed join")
   func pendingRequestSaysSo() {
     let message = UserFacingError.message(

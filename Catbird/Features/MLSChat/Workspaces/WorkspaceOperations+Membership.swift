@@ -50,6 +50,19 @@ extension WorkspaceOperations {
     return trimmed.prefix(1).lowercased() + trimmed.dropFirst()
   }
 
+  /// Whether a loaded member list shows that `accountDID` was removed. An empty list proves nothing.
+  nonisolated static func isRemoved(_ accountDID: String, from members: [String]) -> Bool {
+    MLSConversationDataSource.isLocalAccountRemoved(members: members, currentUserDID: accountDID)
+  }
+
+  @MainActor
+  static func liveIsRemoved(appState: AppState, conversationID: String) async -> Bool {
+    guard let coordinator = await appState.resolvedMLSCoordinatorForCurrentSession(),
+      let members = try? await coordinator.listMembers(conversationId: conversationID)
+    else { return false }
+    return isRemoved(appState.effectiveMLSAppState.userDID, from: members)
+  }
+
   nonisolated static func isAlreadyMemberJoinError(_ error: Error) -> Bool {
     if let xrpcError = error as? ATProtoXRPCError {
       if xrpcError.statusCode == 409 { return true }

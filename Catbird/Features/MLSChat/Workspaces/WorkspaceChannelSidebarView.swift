@@ -72,6 +72,16 @@ struct WorkspaceChannelSidebarView: View {
 
   @ViewBuilder
   private func sidebarBanners(for workspace: WorkspaceSummary) -> some View {
+    if let errorText = store.statusBannerError {
+      CatbirdNotice(
+        tone: .danger,
+        message: Text(verbatim: errorText),
+        onDismiss: { store.statusBannerError = nil }
+      )
+      .padding(.horizontal, Space.md)
+      .padding(.top, Space.sm)
+    }
+
     if let outageReason = store.hostOutageByGroupDID[workspace.groupDid] {
       CatbirdNotice(
         tone: .warning,

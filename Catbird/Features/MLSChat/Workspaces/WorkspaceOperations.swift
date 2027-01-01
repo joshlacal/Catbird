@@ -46,6 +46,7 @@ struct WorkspaceOperations: Sendable {
   var createCategory: @MainActor @Sendable (AppState, WorkspaceCategoryCreateParams) async throws -> CategoryRecordDto
   var createChannel: @MainActor @Sendable (AppState, CreateChannelInput) async throws -> ChannelRecordDto
   var isLocallyJoinedConversation: @MainActor @Sendable (AppState, String) async -> Bool
+  var isRemovedFromConversation: @MainActor @Sendable (AppState, String) async -> Bool = Self.liveIsRemoved
   var joinChannel: @MainActor @Sendable (AppState, JoinChannelInput) async throws -> RedeemInviteLinkResult
   var updateChannelCategory:
     @MainActor @Sendable (AppState, UpdateChannelCategoryInput) async throws -> ChannelRecordDto

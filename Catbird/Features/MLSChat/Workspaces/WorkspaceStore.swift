@@ -43,7 +43,7 @@ final class WorkspaceStore {
 
   @ObservationIgnored let operations: WorkspaceOperations
   @ObservationIgnored private let settings: ExperimentalSettings
-  @ObservationIgnored private let logger = Logger(subsystem: "blue.catbird", category: "WorkspaceStore")
+  @ObservationIgnored let logger = Logger(subsystem: "blue.catbird", category: "WorkspaceStore")
   @ObservationIgnored private(set) var boundAccountDID: String?
 
   init(
