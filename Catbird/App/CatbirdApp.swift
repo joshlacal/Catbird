@@ -1847,6 +1847,9 @@ private extension CatbirdApp {
           Task { @MainActor in
             await ComposerOutbox.shared.processAll(appState: activeAppState)
           }
+          Task { @MainActor in
+            await activeAppState.refreshOwnedCirclesIfDue()
+          }
         }
       }
 
