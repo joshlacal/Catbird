@@ -62,6 +62,8 @@ protocol UnifiedChatDataSource: Observable, AnyObject {
   /// Whether failed outgoing messages may offer a Retry action.
   /// False when the local account is no longer a member (removed, left, or closed).
   var canRetryFailedSends: Bool { get }
+  /// Whether copied message text should use the sensitive, expiring clipboard.
+  var copiesMessageTextAsSensitive: Bool { get }
 
   func message(for id: String) -> Message?
   func loadMessages() async
@@ -100,6 +102,7 @@ extension UnifiedChatDataSource {
   var typingParticipantAvatarURL: URL? { nil }
   var scrollToBottomTrigger: Int { 0 }
   var canRetryFailedSends: Bool { true }
+  var copiesMessageTextAsSensitive: Bool { false }
   func retryFailedSend(pendingID: String) async {}
 
   #if os(iOS)
