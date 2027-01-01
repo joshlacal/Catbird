@@ -110,6 +110,7 @@ struct InlineVideoTransportBar: View {
   let currentTime: Double
   let duration: Double
   let bufferedTime: Double
+  var isControlsVisible = true
   let onTogglePlayPause: () -> Void
   let onToggleMute: () -> Void
   let onExpandFullscreen: () -> Void
@@ -129,6 +130,8 @@ struct InlineVideoTransportBar: View {
   }
 
   private var isScrubbing: Bool { drag.isScrubbing }
+
+  private var isRevealed: Bool { isControlsVisible || isScrubbing }
 
   private var displayTime: Double {
     VideoPlaybackTimeline.time(isScrubbing ? dragTime : currentTime, duration: duration)
@@ -153,16 +156,21 @@ struct InlineVideoTransportBar: View {
   var body: some View {
     ZStack(alignment: .bottom) {
       CatbirdScrim.bottomGradient
+        .opacity(isRevealed ? 1 : 0)
         .allowsHitTesting(false)
 
       VStack(spacing: 0) {
         transportCapsule
           .padding(.horizontal, Space.md)
           .padding(.bottom, Space.sm)
+          .opacity(isRevealed ? 1 : 0)
+          .allowsHitTesting(isRevealed)
+          .accessibilityHidden(!isRevealed)
 
         scrubHairline
       }
     }
+    .catbirdAnimation(isRevealed ? MotionIntent.enter : MotionIntent.exit, value: isRevealed)
     .onChange(of: trackingDrag) { _, active in
       if !active {
         cancelScrub()
@@ -263,6 +271,7 @@ struct InlineVideoTransportBar: View {
         Rectangle()
           .fill(CatbirdScrim.scrubberBuffered)
           .frame(width: width * bufferedProgress, height: trackHeight)
+          .opacity(isRevealed ? 1 : 0)
 
         Rectangle()
           .fill(CatbirdScrim.scrubberFill)
@@ -272,16 +281,19 @@ struct InlineVideoTransportBar: View {
           .fill(CatbirdScrim.scrubberFill)
           .frame(width: thumbDiameter, height: thumbDiameter)
           .offset(x: thumbOffset, y: -(trackHeight / 2) + thumbRadius)
+          .opacity(isRevealed ? 1 : 0)
       }
       .frame(width: width, height: ControlHeight.minHitTarget, alignment: .bottomLeading)
       .catbirdAnimation(Motion.gesture, value: isScrubbing)
       .contentShape(Rectangle())
       .simultaneousGesture(
         scrubGesture(width: width),
-        isEnabled: canSeek && width > 0
+        isEnabled: isRevealed && canSeek && width > 0
       )
     }
     .frame(height: ControlHeight.minHitTarget)
+    .allowsHitTesting(isRevealed)
+    .accessibilityHidden(!isRevealed)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(Text("Video progress", comment: "Accessibility label for inline video scrub track"))
     .accessibilityValue(
