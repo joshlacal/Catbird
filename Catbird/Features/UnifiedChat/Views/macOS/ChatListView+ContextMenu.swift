@@ -143,14 +143,28 @@
       }
     }
 
+    #if DEBUG
+      // periphery:ignore - exercised by UnifiedChatMessageCopyTests on macOS.
+      func performMenuActionForTesting(_ action: ChatMessageMenuAction, for message: DataSource.Message) {
+        performMenuAction(action, for: message)
+      }
+    #endif
+
+    private func copyMessageText(_ text: String) {
+      if dataSource.copiesMessageTextAsSensitive {
+        PlatformApplication.copySensitiveToClipboard(text)
+      } else {
+        PlatformApplication.copyToClipboard(text)
+      }
+    }
+
     private func performMenuAction(_ action: ChatMessageMenuAction, for message: DataSource.Message) {
       let messageID = message.diffableID
       switch action {
       case .reply:
         onReply?(message)
       case .copy:
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(message.text, forType: .string)
+        copyMessageText(message.text)
       case .edit:
         onEditMessage?(message)
       case .unsend:
