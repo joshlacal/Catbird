@@ -21,6 +21,7 @@ extension WorkspaceStore {
 
     do {
       try await requireMembershipCheck(appState: appState)
+      let handle = try WorkspaceOperations.fullWorkspaceHandle(draft.handle, hostOrigin: host.origin)
       let admissionToken =
         draft.useCustomHost ? nil : try await operations.requestWorkspaceAdmission(appState, host.did)
       let actorDID = sessionResolution.effectiveMLSActorDID ?? appState.userDID
@@ -31,7 +32,7 @@ extension WorkspaceStore {
       let input = CreateWorkspaceInput(
         hostOrigin: host.origin,
         hostDid: host.did,
-        handle: draft.handle.trimmingCharacters(in: .whitespacesAndNewlines),
+        handle: handle,
         displayName: draft.displayName.trimmingCharacters(in: .whitespacesAndNewlines),
         description: (cleanDescription?.isEmpty ?? true) ? nil : cleanDescription,
         joinPolicy: draft.joinPolicy,
@@ -217,9 +218,23 @@ extension WorkspaceStore {
     workspace: WorkspaceSummary,
     channel: ChannelRecordDto
   ) async -> Bool {
+    // Someone removed keeps the saved chat. Try to rejoin, in case an admin let them back in, and otherwise
+    // open what they have, where a notice says they were removed.
     if await operations.isLocallyJoinedConversation(appState, channel.conversationId) {
+      if await operations.isRemovedFromConversation(appState, channel.conversationId) {
+        _ = await joinChannel(appState: appState, workspace: workspace, channel: channel)
+        statusBannerError = nil
+      }
       return true
     }
+    return await joinChannel(appState: appState, workspace: workspace, channel: channel)
+  }
+
+  private func joinChannel(
+    appState: AppState,
+    workspace: WorkspaceSummary,
+    channel: ChannelRecordDto
+  ) async -> Bool {
     let hasLegacyInviteSecret = !(channel.inviteLinkId ?? "").isEmpty && !(channel.inviteSecret ?? "").isEmpty
     // A channel that still has an invite link may have no group registered with the delivery service, and the
     // service refuses a join without a link there. Joining by link works either way, because the library adds the
@@ -289,6 +304,7 @@ extension WorkspaceStore {
   }
 
   private func recordJoinChannelFailure(_ error: Error, channelName: String) {
+    logger.warning("Joining a channel failed: \(String(describing: error), privacy: .private)")
     statusBannerError =
       WorkspaceOd1cErrorCopy.message(for: error)
       ?? UserFacingError.message(
@@ -328,7 +344,8 @@ extension WorkspaceStore {
   func reconcileDrift(
     appState: AppState,
     workspace: WorkspaceSummary,
-    channel: ChannelRecordDto
+    channel: ChannelRecordDto,
+    isAutomatic: Bool = false
   ) async -> ChannelReconciliationOutcome? {
     guard workspace.viewerMlsRole == .admin || workspace.viewerMlsRole == .moderator else {
       return nil
@@ -348,7 +365,7 @@ extension WorkspaceStore {
     do {
       let outcome = try await operations.reconcileWorkspaceChannel(appState, target)
       driftReportsByConversationID.removeValue(forKey: channel.conversationId)
-      CatbirdFeedback.play(.follow)
+      if !isAutomatic { CatbirdFeedback.play(.follow) }
       return outcome
     } catch {
       statusBannerError = UserFacingError.message(

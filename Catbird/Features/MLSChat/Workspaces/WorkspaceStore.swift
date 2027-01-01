@@ -43,8 +43,8 @@ final class WorkspaceStore {
 
   @ObservationIgnored let operations: WorkspaceOperations
   @ObservationIgnored private let settings: ExperimentalSettings
-  @ObservationIgnored private let logger = Logger(subsystem: "blue.catbird", category: "WorkspaceStore")
-  @ObservationIgnored private var boundAccountDID: String?
+  @ObservationIgnored let logger = Logger(subsystem: "blue.catbird", category: "WorkspaceStore")
+  @ObservationIgnored private(set) var boundAccountDID: String?
 
   init(
     operations: WorkspaceOperations = .live,
@@ -230,6 +230,7 @@ final class WorkspaceStore {
       applyDiscoveryResult(result)
       await syncLocalBlockedDids(appState: appState)
       lastDiscoveredAt = Date()
+      Task { await self.removeDepartedMembersFromAllChannels(appState: appState) }
       return true
     } catch {
       logger.warning("Workspaces discovery failed: \(error.localizedDescription, privacy: .public)")

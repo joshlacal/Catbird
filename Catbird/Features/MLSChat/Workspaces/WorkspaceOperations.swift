@@ -46,6 +46,7 @@ struct WorkspaceOperations: Sendable {
   var createCategory: @MainActor @Sendable (AppState, WorkspaceCategoryCreateParams) async throws -> CategoryRecordDto
   var createChannel: @MainActor @Sendable (AppState, CreateChannelInput) async throws -> ChannelRecordDto
   var isLocallyJoinedConversation: @MainActor @Sendable (AppState, String) async -> Bool
+  var isRemovedFromConversation: @MainActor @Sendable (AppState, String) async -> Bool = Self.liveIsRemoved
   var joinChannel: @MainActor @Sendable (AppState, JoinChannelInput) async throws -> RedeemInviteLinkResult
   var updateChannelCategory:
     @MainActor @Sendable (AppState, UpdateChannelCategoryInput) async throws -> ChannelRecordDto
@@ -130,6 +131,9 @@ struct WorkspaceOperations: Sendable {
     },
     requestWorkspaceAdmission: { appState, groupHostDid in
       let targetClient = Self.personalATProtoClient(for: appState)
+      if let token = try await Self.passwordSessionAdmission(client: targetClient, groupHostDid: groupHostDid) {
+        return token
+      }
       let gatewayServiceRef = "\(CatbirdGatewayConfiguration.current.serviceDID)#atproto_gateway"
       await targetClient.setServiceDID(
         gatewayServiceRef,
@@ -143,7 +147,9 @@ struct WorkspaceOperations: Sendable {
     },
     createWorkspace: { appState, input in
       let coordinator = try await Self.requireCoordinator(for: appState)
-      return try await coordinator.createWorkspace(input)
+      let created = try await coordinator.createWorkspace(input)
+      await Self.confirmEstablishedMembership(groupDID: created.groupDid, appState: appState)
+      return created
     },
     enableChannelsForGroup: { appState, input in
       let coordinator = try await Self.requireCoordinator(for: appState)
@@ -255,7 +261,7 @@ extension WorkspaceOperations {
     inviteCode: String?
   ) async throws -> WorkspaceJoinOutcome {
     let coordinator = try await requireCoordinator(for: appState)
-    let trimmed = rawIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmed = joinIdentifier(rawIdentifier)
     guard !trimmed.isEmpty else {
       throw MlsError.InvalidInput(message: "Enter a workspace handle, DID, or invite link.")
     }
@@ -281,6 +287,7 @@ extension WorkspaceOperations {
       inviteCode: inviteCode,
       client: personalClient
     )
+    await confirmEstablishedMembership(groupDID: resolvedDID, appState: appState)
     let discovery = try await coordinator.discoverJoinedGroupsPartitioned()
     let matched = discovery.workspaces.first { $0.groupDid == resolvedDID }
     return WorkspaceJoinOutcome(joinedWorkspace: matched, discovery: discovery)
@@ -318,9 +325,7 @@ extension WorkspaceOperations {
       if let output = try? joinResponse.decode(OrgAtgrpRequestJoin.Output.self),
         output.status.lowercased() == "pending"
       {
-        throw MlsError.InvalidInput(
-          message: "Join request sent. Waiting for a workspace admin to approve."
-        )
+        throw WorkspaceMembershipError.awaitingApproval
       }
     } catch {
       guard isAlreadyMemberJoinError(error) else {
@@ -336,18 +341,6 @@ extension WorkspaceOperations {
     workspaces.first { workspace in
       workspace.channels.contains { $0.conversationId == conversationID }
     } ?? workspaces.first
-  }
-
-  nonisolated static func isAlreadyMemberJoinError(_ error: Error) -> Bool {
-    if let xrpcError = error as? ATProtoXRPCError {
-      if xrpcError.statusCode == 409 { return true }
-      let name = xrpcError.error.lowercased()
-      if name == "alreadymember" || name == "already_member" { return true }
-    }
-    let lowered = String(describing: error).lowercased()
-    return lowered.contains("alreadymember")
-      || lowered.contains("already_member")
-      || lowered.contains("already a member")
   }
 
   nonisolated static func resolveHostEndpoint(
