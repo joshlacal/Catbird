@@ -159,13 +159,20 @@ struct FeedRowLayoutInput: @unchecked Sendable {
       var translatedText: NSAttributedString?
       /// The post's own words, above the line while the translation shows.
       var originalText: NSAttributedString?
-      /// Why the translation failed, in a box below the line.
-      var errorText: NSAttributedString?
+      /// Why the translation failed, in a box below the line with two buttons.
+      var error: TranslationErrorInput?
 
       /// Everything that sizes the line and the text above it, for `FeedRowLayoutStore.Key`.
       var layoutKey: [String?] {
-        [text.string, translatedText?.string, originalText?.string, errorText?.string]
+        [text.string, translatedText?.string, originalText?.string, error?.message.string]
       }
+    }
+
+    /// The words in the box of a failed translation.
+    struct TranslationErrorInput: @unchecked Sendable {
+      let message: NSAttributedString
+      let retryTitle: NSAttributedString
+      let languageTitle: NSAttributedString
     }
 
   /// Optional parent post layout input for native 2-post reply context rows (`item.reply != nil`).
@@ -936,8 +943,18 @@ enum FeedRowLayoutEngine {
     struct LanguageLineLayout {
       let originalFrame: CGRect?
       let lineFrame: CGRect
-      let errorFrame: CGRect?
+      let error: TranslationErrorLayout?
       let height: CGFloat
+    }
+
+    /// The box of a failed translation, in the line's coordinates, and its parts, in the box's own. A
+    /// button's frame is its touch area.
+    struct TranslationErrorLayout {
+      let frame: CGRect
+      let iconFrame: CGRect
+      let messageFrame: CGRect
+      let retryFrame: CGRect
+      let languageFrame: CGRect
     }
 
     /// The line wraps, as `Text` does in the SwiftUI row, so a large text size grows the row instead
@@ -966,23 +983,60 @@ enum FeedRowLayoutEngine {
       let lineFrame = CGRect(x: 0, y: bottom, width: width, height: pixelCeil(lineHeight, scale: scale))
       bottom = lineFrame.maxY
 
-      var errorFrame: CGRect?
-      if let error = line.errorText {
-        let padding = metrics.translationErrorPadding
-        let textWidth = max(0, width - padding * 2)
-        let size = error.boundingRect(
-          with: CGSize(width: textWidth, height: .greatestFiniteMagnitude),
-          options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil
-        ).size
-        let frame = CGRect(
-          x: 0, y: bottom + metrics.translationSpacing,
-          width: min(width, pixelCeil(size.width, scale: scale) + padding * 2),
-          height: pixelCeil(textHeight(error, width: textWidth), scale: scale) + padding * 2)
-        errorFrame = frame
-        bottom = frame.maxY
+      let error = line.error.map {
+        translationErrorLayout(
+          $0, top: bottom + metrics.translationSpacing, width: width, typography: typography, scale: scale)
       }
       return LanguageLineLayout(
-        originalFrame: originalFrame, lineFrame: lineFrame, errorFrame: errorFrame, height: bottom)
+        originalFrame: originalFrame, lineFrame: lineFrame, error: error, height: error?.frame.maxY ?? bottom)
+    }
+
+    /// The box fills the width, as the SwiftUI banner does. Its buttons stand side by side, or one above
+    /// the other at text sizes where they don't fit.
+    private static func translationErrorLayout(
+      _ error: FeedRowLayoutInput.TranslationErrorInput, top: CGFloat, width: CGFloat,
+      typography: FeedRowTypography, scale: CGFloat
+    ) -> TranslationErrorLayout {
+      let padding = FeedRowMetrics.translationErrorPadding
+      let spacing = FeedRowMetrics.translationErrorSpacing
+      let contentWidth = max(0, width - padding * 2)
+
+      let icon = typography.translationErrorIconSize
+      let iconFrame = CGRect(
+        x: padding, y: padding + max(0, (typography.caption.lineHeight - icon.height) / 2),
+        width: icon.width, height: icon.height)
+      let messageX = iconFrame.maxX + spacing
+      let messageWidth = max(0, width - padding - messageX)
+      let messageFrame = CGRect(
+        x: messageX, y: padding, width: messageWidth,
+        height: pixelCeil(textHeight(error.message, width: messageWidth), scale: scale))
+
+      let retry = capsuleTouchSize(for: error.retryTitle, maxWidth: contentWidth)
+      let language = capsuleTouchSize(for: error.languageTitle, maxWidth: contentWidth)
+      let retryFrame = CGRect(
+        origin: CGPoint(x: padding, y: max(iconFrame.maxY, messageFrame.maxY) + spacing), size: retry)
+      let fitsInRow = retry.width + spacing + language.width <= contentWidth
+      let languageOrigin =
+        fitsInRow
+        ? CGPoint(x: retryFrame.maxX + spacing, y: retryFrame.minY) : CGPoint(x: padding, y: retryFrame.maxY)
+      let languageFrame = CGRect(origin: languageOrigin, size: language)
+
+      let height = max(retryFrame.maxY, languageFrame.maxY) + padding
+      return TranslationErrorLayout(
+        frame: CGRect(x: 0, y: top, width: width, height: pixelCeil(height, scale: scale)),
+        iconFrame: iconFrame, messageFrame: messageFrame, retryFrame: retryFrame, languageFrame: languageFrame)
+    }
+
+    /// Height of the visible capsule around a small button's words.
+    static func capsuleHeight(for title: NSAttributedString) -> CGFloat {
+      max(ControlHeight.sm, ceil(title.size().height) + Space.sm)
+    }
+
+    private static func capsuleTouchSize(for title: NSAttributedString, maxWidth: CGFloat) -> CGSize {
+      let side = ControlHeight.minHitTarget
+      return CGSize(
+        width: min(maxWidth, max(side, ceil(title.size().width) + Space.md * 2)),
+        height: max(side, capsuleHeight(for: title)))
     }
 
   // MARK: - Embed Layouts
