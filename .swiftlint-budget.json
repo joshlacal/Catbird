@@ -596,7 +596,7 @@
       "function_body_length": 1
     },
     "Catbird/Features/Feed/Views/NativeRow/FeedPostGalleryCarouselView.swift": {
-      "identifier_name": 3,
+      "identifier_name": 1,
       "type_body_length": 1
     },
     "Catbird/Features/Feed/Views/NativeRow/FeedPostHeaderLineView.swift": {
@@ -3396,7 +3396,7 @@
       "file_length": 1,
       "function_body_length": 1,
       "function_parameter_count": 1,
-      "identifier_name": 4,
+      "identifier_name": 2,
       "type_body_length": 1
     },
     "Catbird/Features/Feed/Views/NativeRow/FeedPostHeaderLineView.swift": {
@@ -3470,11 +3470,11 @@
     "Catbird/Features/Feed/Views/NativeRow/NativeFeedRowCoordinator.swift": {
       "cyclomatic_complexity": 3,
       "file_length": 1,
-      "function_body_length": 7,
+      "function_body_length": 6,
       "identifier_name": 2,
       "multiple_closures_with_trailing_closure": 1,
       "nesting": 4,
-      "trailing_comma": 4,
+      "trailing_comma": 3,
       "type_body_length": 2
     },
     "Catbird/Features/Feed/Views/NativeRow/NativeFeedRowSupport.swift": {
