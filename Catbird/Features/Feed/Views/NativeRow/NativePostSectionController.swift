@@ -125,6 +125,10 @@
       guard let self, let postID = self.currentPostID else { return }
       self.actions?.translateForRow?(postID, self.section)
     }
+    lazy var translationLanguageMenu: () -> [UIMenuElement] = { [weak self] in
+      guard let self, let postID = self.currentPostID else { return [] }
+      return self.actions?.translationLanguagesForRow?(postID, self.section) ?? []
+    }
     lazy var externalPlayHandler: () -> Void = { [weak self] in
       guard let self, let postID = self.currentPostID else { return }
       self.actions?.playExternalForRow?(postID, self.section)

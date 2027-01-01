@@ -93,6 +93,8 @@ struct NativeFeedRowActions {
   let layoutWidthChangedForRow: ((String, CGFloat) -> Void)?
     /// A tap on "Translate from" under a post: the row's ID, and which of its posts.
     let translateForRow: ((String, FeedRowSection) -> Void)?
+    /// The languages a failed translation offers instead, built each time its menu opens.
+    let translationLanguagesForRow: ((String, FeedRowSection) -> [UIMenuElement])?
     /// A tap on a link card that plays, or asks to, under a post: the row's ID, and which of its posts.
     let playExternalForRow: ((String, FeedRowSection) -> Void)?
     /// A GIF from a link could not be played: the row's ID, and which of its posts.
@@ -122,6 +124,7 @@ struct NativeFeedRowActions {
       optionsMenuForRow: ((AppBskyFeedDefs.PostView, String, Bool) -> [UIMenuElement])? = nil,
       layoutWidthChangedForRow: ((String, CGFloat) -> Void)? = nil,
       translateForRow: ((String, FeedRowSection) -> Void)? = nil,
+      translationLanguagesForRow: ((String, FeedRowSection) -> [UIMenuElement])? = nil,
       playExternalForRow: ((String, FeedRowSection) -> Void)? = nil,
       linkedGifFailedForRow: ((String, FeedRowSection) -> Void)? = nil,
       linkPreviewBrowser: LinkPreviewBrowsing? = nil
@@ -144,6 +147,7 @@ struct NativeFeedRowActions {
     self.optionsMenuForRow = optionsMenuForRow
     self.layoutWidthChangedForRow = layoutWidthChangedForRow
       self.translateForRow = translateForRow
+      self.translationLanguagesForRow = translationLanguagesForRow
       self.playExternalForRow = playExternalForRow
       self.linkedGifFailedForRow = linkedGifFailedForRow
     self.linkPreviewBrowser = linkPreviewBrowser
@@ -337,9 +341,8 @@ struct NativeFeedRowReplyIndicatorContent: @unchecked Sendable {
     private(set) var translatedText: NSAttributedString?
     /// The post's own words, above the line while the translation shows.
     private(set) var originalText: NSAttributedString?
-    /// Why the translation failed, in a box below the line, and the box's colour.
-    private(set) var errorText: NSAttributedString?
-    private(set) var errorFill: UIColor?
+    /// Why the translation failed, in a box below the line with the buttons to try again.
+    private(set) var failure: NativeFeedRowTranslationFailure?
     private(set) var isTranslating = false
 
     init(
@@ -372,17 +375,26 @@ struct NativeFeedRowReplyIndicatorContent: @unchecked Sendable {
       translatedText == nil ? attributedText.string : String(localized: "Show original")
     }
 
-    var accessibilityValue: String? { errorText?.string ?? originalText?.string }
+    var accessibilityValue: String? { originalText?.string }
 
     var layoutInput: FeedRowLayoutInput.LanguageLineInput {
       FeedRowLayoutInput.LanguageLineInput(
         text: attributedText, showsTranslateIcon: showsGlobe, translatedText: translatedText,
-        originalText: originalText, errorText: errorText)
+        originalText: originalText, error: failure?.layoutInput)
     }
 
-    /// This line for a translation of `original` that has come as far as `phase`.
+    /// The button for another language the reader chose.
+    private func naming(_ code: String, typography: FeedRowTypography) -> Self {
+      guard code != sourceLanguageCode else { return self }
+      let name = Post.languageName(for: Locale.Language(identifier: code), locale: .current)
+      return Self(
+        text: String(localized: "Translate from \(name)"), offersTranslation: true, typography: typography,
+        color: globeColor, sourceLanguageCode: code)
+    }
+
+    /// This line for a translation of `original` from the language `code` that has come as far as `phase`.
     func showing(
-      _ phase: FeedPostTranslator.Phase, original: String, typography: FeedRowTypography,
+      _ phase: FeedPostTranslator.Phase, original: String, from code: String, typography: FeedRowTypography,
       colors: NativeFeedRowCoordinator.RowColors
     ) -> Self {
       func text(_ string: String, _ font: UIFont, _ color: UIColor, _ style: NSParagraphStyle) -> NSAttributedString {
@@ -395,7 +407,7 @@ struct NativeFeedRowReplyIndicatorContent: @unchecked Sendable {
       let lineStyle = typography.translateLabelParagraphStyle
       switch phase {
       case .waiting:
-        return self
+        return naming(code, typography: typography)
       case .translating:
         var line = Self(
           translating: self,
@@ -404,8 +416,7 @@ struct NativeFeedRowReplyIndicatorContent: @unchecked Sendable {
         line.isTranslating = true
         return line
       case .translated(let translation):
-        let name = Post.languageName(
-          for: Locale.Language(identifier: sourceLanguageCode ?? ""), locale: .current)
+        let name = Post.languageName(for: Locale.Language(identifier: code), locale: .current)
         let status = NSMutableAttributedString(
           attributedString: text(
             String(localized: "Translated from \(name)") + " · ", typography.translateLabel, colors.metadata, lineStyle
@@ -418,10 +429,8 @@ struct NativeFeedRowReplyIndicatorContent: @unchecked Sendable {
           original, typography.languageLabel, colors.metadata, typography.languageLabelParagraphStyle)
         return line
       case .failed(let message):
-        var line = self
-        line.errorText = text(
-          message, typography.caption, colors.danger, typography.languageLabelParagraphStyle)
-        line.errorFill = colors.danger.withAlphaComponent(0.1)
+        var line = naming(code, typography: typography)
+        line.failure = NativeFeedRowTranslationFailure(message: message, typography: typography, colors: colors)
         return line
       }
     }
