@@ -220,7 +220,7 @@ extension MLSConversationDetailController {
       ? appState.workspaceStore
       : effectiveState.workspaceStore
     if context.shouldAutoInspectDrift {
-      _ = await owningStore.inspectDrift(
+      await owningStore.removeDepartedMembers(
         appState: appState,
         workspace: context.workspace,
         channel: context.channel

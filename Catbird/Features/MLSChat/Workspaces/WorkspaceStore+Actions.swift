@@ -329,7 +329,8 @@ extension WorkspaceStore {
   func reconcileDrift(
     appState: AppState,
     workspace: WorkspaceSummary,
-    channel: ChannelRecordDto
+    channel: ChannelRecordDto,
+    isAutomatic: Bool = false
   ) async -> ChannelReconciliationOutcome? {
     guard workspace.viewerMlsRole == .admin || workspace.viewerMlsRole == .moderator else {
       return nil
@@ -349,7 +350,7 @@ extension WorkspaceStore {
     do {
       let outcome = try await operations.reconcileWorkspaceChannel(appState, target)
       driftReportsByConversationID.removeValue(forKey: channel.conversationId)
-      CatbirdFeedback.play(.follow)
+      if !isAutomatic { CatbirdFeedback.play(.follow) }
       return outcome
     } catch {
       statusBannerError = UserFacingError.message(
