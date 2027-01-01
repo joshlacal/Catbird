@@ -130,6 +130,9 @@ struct WorkspaceOperations: Sendable {
     },
     requestWorkspaceAdmission: { appState, groupHostDid in
       let targetClient = Self.personalATProtoClient(for: appState)
+      if let token = try await Self.passwordSessionAdmission(client: targetClient, groupHostDid: groupHostDid) {
+        return token
+      }
       let gatewayServiceRef = "\(CatbirdGatewayConfiguration.current.serviceDID)#atproto_gateway"
       await targetClient.setServiceDID(
         gatewayServiceRef,

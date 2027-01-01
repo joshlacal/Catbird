@@ -1886,7 +1886,6 @@ final class AuthenticationManager: AuthProgressDelegate {
       // If PDS URL is specified, use it directly as the base URL
       let baseURL = pdsURL ?? URL(string: "https://bsky.social")!
       logger.error(.e2eClientCreated)
-      logger.error(.e2eClientCreated)
       let legacyClient: ATProtoClient
       do {
         legacyClient = try await ATProtoClient(
@@ -1921,6 +1920,7 @@ final class AuthenticationManager: AuthProgressDelegate {
 
         // Replace the main client with the authenticated legacy client
         replaceClient(legacyClient)
+        reportFullAccessForPasswordSession(did: did)
         // P107: client init already validated session/credentials; redundant applicationDidBecomeActive removed
         await client?.setAuthProgressDelegate(self)
         await client?.setFailureDelegate(self)
