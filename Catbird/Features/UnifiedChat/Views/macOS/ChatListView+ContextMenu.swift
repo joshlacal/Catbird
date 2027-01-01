@@ -144,11 +144,19 @@
     }
 
     #if DEBUG
-      // periphery:ignore - exercised by SensitiveClipboardAndInviteCacheTests on macOS.
+      // periphery:ignore - exercised by UnifiedChatMessageCopyTests on macOS.
       func performMenuActionForTesting(_ action: ChatMessageMenuAction, for message: DataSource.Message) {
         performMenuAction(action, for: message)
       }
     #endif
+
+    private func copyMessageText(_ text: String) {
+      if dataSource.copiesMessageTextAsSensitive {
+        PlatformApplication.copySensitiveToClipboard(text)
+      } else {
+        PlatformApplication.copyToClipboard(text)
+      }
+    }
 
     private func performMenuAction(_ action: ChatMessageMenuAction, for message: DataSource.Message) {
       let messageID = message.diffableID
@@ -156,11 +164,7 @@
       case .reply:
         onReply?(message)
       case .copy:
-        if dataSource.copiesMessageTextAsSensitive {
-          PlatformApplication.copySensitiveToClipboard(message.text)
-        } else {
-          PlatformApplication.copyToClipboard(message.text)
-        }
+        copyMessageText(message.text)
       case .edit:
         onEditMessage?(message)
       case .unsend:
