@@ -27,6 +27,7 @@ struct MLSTranscriptStateOverlayView: View {
           comment: "Error state title when an encrypted conversation stopped loading before it finished."
         ),
         style: .overlay,
+        supportCategory: .encryptedChat,
         retryAction: onRetry
       )
       .fixedSize(horizontal: false, vertical: true)
@@ -39,6 +40,7 @@ struct MLSTranscriptStateOverlayView: View {
         ),
         systemImage: "wifi.exclamationmark",
         style: .overlay,
+        supportCategory: .encryptedChat,
         retryAction: onRetry
       )
       .fixedSize(horizontal: false, vertical: true)
