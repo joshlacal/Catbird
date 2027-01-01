@@ -70,25 +70,25 @@ struct ModernVideoPlayerView: View {
 
   // MARK: - Properties
   let model: VideoModel
-  @State private var player: AVPlayer?
+  @State var player: AVPlayer?
   @State private var timeObserverToken: Any?
-  @State private var currentTime: Double = 0
-  @State private var duration: Double = 0
-  @State private var bufferedTime: Double = 0
-  @State private var inlineScrub = InlineVideoScrubState()
+  @State var currentTime: Double = 0
+  @State var duration: Double = 0
+  @State var bufferedTime: Double = 0
+  @State var inlineScrub = InlineVideoScrubState()
   @State private var setupFlight = PlayerSetupFlight()
   @State private var isVisible = false
-  @State private var showControls = false
-  @State private var isScrubbing = false
-  @State private var controlsAutoHideTimer = InlineVideoControlsAutoHideTimer()
-  @State private var showFullscreen = false
-  @State private var loadFailed = false
+  @State var showControls = false
+  @State var isScrubbing = false
+  @State var controlsAutoHideTimer = InlineVideoControlsAutoHideTimer()
+  @State var showFullscreen = false
+  @State var loadFailed = false
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.videoAutoplayPostDate) private var autoplayPostDate
   @Environment(\.displayScale) private var displayScale
-  @Environment(\.embedCornerRadius) private var embedCornerRadius
-  @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
-  @Environment(AppState.self) private var appState
+  @Environment(\.embedCornerRadius) var embedCornerRadius
+  @Environment(\.accessibilityVoiceOverEnabled) var voiceOverEnabled
+  @Environment(AppState.self) var appState
   let postID: String
   private var preparePlayer: (@MainActor (VideoModel) async throws -> AVPlayer)?
   private var registerPlayer: (@MainActor (VideoModel, AVPlayer) -> Void)?
@@ -408,91 +408,6 @@ struct ModernVideoPlayerView: View {
       .accessibilityHidden(true)
   }
 
-  private var effectiveControlsVisible: Bool {
-    InlineVideoControlsPolicy.shouldRevealControls(
-      showControls: showControls,
-      isPlaying: model.isPlaying,
-      isScrubbing: isScrubbing,
-      voiceOverEnabled: voiceOverEnabled
-    )
-  }
-
-  private var shouldShowCenteredPlayOverlay: Bool {
-    InlineVideoControlsPolicy.shouldShowCenteredPlayOverlay(
-      hasPlayer: player != nil,
-      isPlaying: model.isPlaying,
-      autoplayVideos: appState.appSettings.autoplayVideos,
-      loadFailed: loadFailed,
-      isGif: model.type.isGif
-    )
-  }
-
-  @ViewBuilder
-  private func videoControls(player: AVPlayer) -> some View {
-    InlineVideoTransportBar(
-      isPlaying: model.isPlaying,
-      isMuted: model.isMuted,
-      currentTime: currentTime,
-      duration: duration,
-      bufferedTime: bufferedTime,
-      isControlsVisible: effectiveControlsVisible,
-      onTogglePlayPause: {
-        toggleInlinePlayback()
-        revealControlsAndScheduleAutoHide()
-      },
-      onToggleMute: {
-        VideoCoordinator.shared.setUnmuted(model.id, unmuted: model.isMuted)
-        revealControlsAndScheduleAutoHide()
-      },
-      onExpandFullscreen: {
-        cancelControlsAutoHide()
-        showFullscreen = true
-      },
-      onScrubBegin: {
-        isScrubbing = true
-        showControls = true
-        cancelControlsAutoHide()
-        inlineScrub.beginScrub(model: model, player: player)
-      },
-      onSeek: { seconds in
-        cancelControlsAutoHide()
-        seekInline(player: player, to: seconds)
-      },
-      onScrubEnd: { seconds in
-        isScrubbing = false
-        let clamped = inlineScrub.endScrub(
-          at: seconds,
-          duration: duration,
-          model: model,
-          player: player,
-          coordinator: VideoCoordinator.shared
-        )
-        currentTime = clamped
-        recordPlaybackPosition(clamped)
-        revealControlsAndScheduleAutoHide()
-      }
-    )
-    .catbirdClip(embedCornerRadius)
-    .allowsHitTesting(effectiveControlsVisible)
-    .zIndex(5)
-  }
-
-  private func toggleInlinePlayback() {
-    inlineScrub.togglePlayback(model: model, coordinator: VideoCoordinator.shared)
-  }
-
-  private func seekInline(player: AVPlayer, to seconds: Double) {
-    let clamped = inlineScrub.seek(
-      to: seconds,
-      duration: duration,
-      model: model,
-      player: player,
-      coordinator: VideoCoordinator.shared
-    )
-    currentTime = clamped
-    recordPlaybackPosition(clamped)
-  }
-
   @ViewBuilder
   private func fullscreenPlayerView(player: AVPlayer) -> some View {
     let fullscreenView = FullscreenVideoPlayerView(originalPlayer: player, model: model)
@@ -543,41 +458,6 @@ struct ModernVideoPlayerView: View {
         toggleControlsVisibility()
       }
     }
-  }
-
-  private func toggleControlsVisibility() {
-    if showControls {
-      showControls = false
-      cancelControlsAutoHide()
-    } else {
-      revealControlsAndScheduleAutoHide()
-    }
-  }
-
-  private func revealControlsAndScheduleAutoHide() {
-    showControls = true
-    refreshControlsAutoHide()
-  }
-
-  private func refreshControlsAutoHide() {
-    let shouldSchedule = InlineVideoControlsPolicy.shouldScheduleAutoHide(
-      showControls: showControls,
-      isPlaying: model.isPlaying,
-      isScrubbing: isScrubbing,
-      voiceOverEnabled: voiceOverEnabled,
-      isFullscreen: showFullscreen
-    )
-    if shouldSchedule {
-      controlsAutoHideTimer.schedule {
-        showControls = false
-      }
-    } else {
-      controlsAutoHideTimer.cancel()
-    }
-  }
-
-  private func cancelControlsAutoHide() {
-    controlsAutoHideTimer.cancel()
   }
 
   // MARK: - Private Methods
@@ -746,7 +626,7 @@ struct ModernVideoPlayerView: View {
     return keys
   }
 
-  private func recordPlaybackPosition(_ seconds: Double) {
+  func recordPlaybackPosition(_ seconds: Double) {
     for key in positionKeys() {
       VideoPlaybackPositionProvider.shared.setPosition(seconds, for: key)
     }
