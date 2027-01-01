@@ -181,7 +181,7 @@ enum WorkspacesPhase1TestSupport {
       onNetworkCall()
       throw MlsError.InvalidInput(message: "stub")
     }
-    return WorkspaceOperations(
+    var operations = WorkspaceOperations(
       discoverJoinedGroupsPartitioned: { _ in
         onNetworkCall()
         return discoveryResult
@@ -220,6 +220,8 @@ enum WorkspacesPhase1TestSupport {
         return []
       }
     )
+    operations.setOd1cEnforcementEnabled = { _, _ in }
+    return operations
   }
 
   private static func makeRedeemResult(for input: JoinChannelInput) -> RedeemInviteLinkResult {

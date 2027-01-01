@@ -87,6 +87,16 @@ extension WorkspaceStore {
     }
   }
 
+  /// Turns on the server membership check for this account.
+  ///
+  /// The library registers a channel's group with the delivery service only while this setting is on, and the
+  /// service can't check membership for a channel without that registration. So every path that creates a channel
+  /// calls this first and stops if it throws.
+  func requireMembershipCheck(appState: AppState) async throws {
+    try await operations.setOd1cEnforcementEnabled(appState, true)
+    od1cEnforcementEnabled = true
+  }
+
   @discardableResult
   func setOd1cEnforcement(
     appState: AppState,

@@ -20,6 +20,7 @@ extension WorkspaceStore {
     optInToWorkspaces(for: appState.userDID)
 
     do {
+      try await requireMembershipCheck(appState: appState)
       let admissionToken =
         draft.useCustomHost ? nil : try await operations.requestWorkspaceAdmission(appState, host.did)
       let actorDID = sessionResolution.effectiveMLSActorDID ?? appState.userDID
@@ -69,6 +70,7 @@ extension WorkspaceStore {
     optInToWorkspaces(for: appState.userDID)
 
     do {
+      try await requireMembershipCheck(appState: appState)
       let actorDID = sessionResolution.effectiveMLSActorDID ?? appState.userDID
       let sequencerDID =
         CatbirdGatewayConfiguration.current.mlsServiceDID(for: actorDID)
@@ -173,6 +175,7 @@ extension WorkspaceStore {
     defer { isSubmitting = false }
 
     do {
+      try await requireMembershipCheck(appState: appState)
       let nextOrder = Int64((workspace.channels.map(\.order).max() ?? 0) + 10)
       let cleanTopic = draft.topic?.trimmingCharacters(in: .whitespacesAndNewlines)
       let input = CreateChannelInput(
@@ -218,14 +221,13 @@ extension WorkspaceStore {
       return true
     }
     let hasLegacyInviteSecret = !(channel.inviteLinkId ?? "").isEmpty && !(channel.inviteSecret ?? "").isEmpty
-    let useOd1cDelegation =
-      od1cEnforcementEnabled
-      || (channelOd1cEnabledByConversationID[channel.conversationId] ?? false)
-      || !hasLegacyInviteSecret
-    if useOd1cDelegation {
-      return await joinChannelViaOd1c(appState: appState, workspace: workspace, channel: channel)
+    // A channel that still has an invite link may have no group registered with the delivery service, and the
+    // service refuses a join without a link there. Joining by link works either way, because the library adds the
+    // membership token when the service asks for one.
+    if hasLegacyInviteSecret {
+      return await joinChannelViaLegacyInvite(appState: appState, workspace: workspace, channel: channel)
     }
-    return await joinChannelViaLegacyInvite(appState: appState, workspace: workspace, channel: channel)
+    return await joinChannelViaOd1c(appState: appState, workspace: workspace, channel: channel)
   }
 
   private func joinChannelViaOd1c(
