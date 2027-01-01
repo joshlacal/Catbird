@@ -48,8 +48,11 @@ enum FeedRowMetrics {
     /// Between a translated post's original words, the line and the reason a translation failed
     /// (`Post`'s VStack spacing).
     static let translationSpacing: CGFloat = 6
-    /// Around the reason a translation failed.
+    /// Around what the box of a failed translation holds, and between its parts
+    /// (`PostTranslationErrorBanner`).
     static let translationErrorPadding: CGFloat = Space.sm
+    static let translationErrorSpacing: CGFloat = Space.sm
+    static let translationErrorSymbol = "exclamationmark.triangle.fill"
   static let actionBarHeight: CGFloat = 45   // FeedActionBar.height
   static let actionBarBottom: CGFloat = 3
   static let dividerHeight: CGFloat = 0.5
