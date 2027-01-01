@@ -67,95 +67,15 @@ enum Typography {
         static let largeTitle: CGFloat = 34
     }
     
-    // Font weights
-    enum Weight {
-        static let ultraLight = Font.Weight.ultraLight
-        static let thin = Font.Weight.thin
-        static let light = Font.Weight.light
-        static let regular = Font.Weight.regular
-        static let medium = Font.Weight.medium
-        static let semibold = Font.Weight.semibold
-        static let bold = Font.Weight.bold
-        static let heavy = Font.Weight.heavy
-        static let black = Font.Weight.black
-    }
-    
-    // Font designs
-    enum Design {
-        case `default`
-        case serif
-        case rounded
-        case monospaced
-        
-        var fontDesign: Font.Design {
-            switch self {
-            case .default: return .default
-            case .serif: return .serif
-            case .rounded: return .rounded
-            case .monospaced: return .monospaced
-            }
-        }
-    }
-    
-    // Line heights (as multipliers) - generous spacing for excellent readability
-    enum LineHeight {
-        static let tight: CGFloat = 1.3   // For headlines
-        static let snug: CGFloat = 1.4    // For subheadings  
-        static let normal: CGFloat = 1.5  // For UI text
-        static let relaxed: CGFloat = 1.7 // For body reading
-        static let loose: CGFloat = 1.9   // For long-form reading
-    }
-    
     // Letter spacing
     enum LetterSpacing {
-        static let tighter: CGFloat = -0.5
-        static let tight: CGFloat = -0.25
-        static let normal: CGFloat = 0
         static let wide: CGFloat = 0.25
-        static let wider: CGFloat = 0.5
-    }
-}
-
-// MARK: - Font Extensions
-
-extension Font {
-    /// Creates an SF Pro font with specified size and weight
-    static func sfPro(size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        return .system(size: size, weight: weight, design: .default)
-    }
-    
-    /// Creates an SF Pro Rounded font with specified size and weight
-    static func sfProRounded(size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        return .system(size: size, weight: weight, design: .rounded)
-    }
-    
-    /// Creates an SF Pro Text font optimized for smaller sizes
-    static func sfProText(size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        // SF Pro Text is optimized for sizes below 20pt
-        return .system(size: min(size, 19), weight: weight, design: .default)
-    }
-    
-    /// Creates an SF Pro Display font optimized for larger sizes
-    static func sfProDisplay(size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        // SF Pro Display is optimized for sizes 20pt and above
-        return .system(size: max(size, 20), weight: weight, design: .default)
-    }
-    
-    /// Creates a custom scaled font with specified width variant
-    static func sfProWidth(size: CGFloat, weight: Font.Weight = .regular, width: Any? = nil) -> Font {
-        // Width variants would need to be registered if using custom fonts
-        return .system(size: size, weight: weight, design: .default)
     }
 }
 
 // MARK: - View Extensions for Typography
 
 extension View {
-    /// Applies text scaling more precisely than the default `.textScale` modifier
-    func customTextScale(_ scale: CGFloat) -> some View {
-        self.transformEffect(CGAffineTransform(scaleX: scale, y: scale))
-    }
-    
     /// Applies a modern gradient text effect
     func gradientText(colors: [Color]) -> some View {
         self.overlay(
@@ -177,68 +97,9 @@ extension View {
     func textGlow(color: Color = .white, radius: CGFloat = 2) -> some View {
         self.shadow(color: color, radius: radius)
     }
-    
-    /// Applies custom OpenType features to text (when available in the font)
-    #if canImport(UIKit)
-    func openTypeFeatures(_ features: [UIFontDescriptor.FeatureKey: Int]) -> some View {
-        // This modifier would need UIViewRepresentable for full implementation
-        // A simplified version that applies basic text styling
-        self
-    }
-    #elseif canImport(AppKit)
-    func openTypeFeatures(_ features: [NSFontDescriptor.FeatureKey: Int]) -> some View {
-        // macOS version - simplified implementation
-        self
-    }
-    #endif
-    
-    /// Applies kerning to specific letter pairs (a simplified version)
-    func customKerning(pairs: [String: CGFloat]) -> some View {
-        // This would need a custom text renderer for full implementation
-        // A simplified version that applies general tracking
-        self.tracking(pairs.values.first ?? 0)
-    }
 }
 
 // MARK: - Custom Text Modifiers
-
-/// Custom font modifier that supports width variants and optical sizing (legacy)
-struct CustomFontModifier: ViewModifier {
-    let size: CGFloat?
-    let weight: Font.Weight
-    let design: Font.Design
-    let width: CGFloat?   // Note: Changed type to CGFloat for precision control
-    let relativeTo: Font.TextStyle?
-    
-    init(
-        size: CGFloat? = nil,
-        weight: Font.Weight = .regular,
-        design: Font.Design = .default,
-        width: CGFloat? = nil,
-        relativeTo: Font.TextStyle? = nil
-    ) {
-        self.size = size
-        self.weight = weight
-        self.design = design
-        self.width = width
-        self.relativeTo = relativeTo
-    }
-    
-    func body(content: Content) -> some View {
-        if let textStyle = relativeTo {
-            content.font(.system(textStyle, design: design).weight(weight))
-        } else if let explicitSize = size {
-            // Use our custom font if a width is provided.
-            if let width = width {
-                content.font(Font.customSystemFont(size: explicitSize, weight: weight, width: width, design: design))
-            } else {
-                content.font(.system(size: explicitSize, weight: weight, design: design))
-            }
-        } else {
-            content.font(.system(size: 17, weight: weight, design: design))
-        }
-    }
-}
 
 /// FontManager-integrated custom font modifier that supports width variants and accessibility scaling
 struct FontManagerCustomFontModifier: ViewModifier {
@@ -588,64 +449,6 @@ extension Font {
     #endif
 }
 
-// MARK: - Accessibility-Aware Text Modifiers
-
-extension View {
-    /// Apply accessibility-aware text styling that respects contrast and bold text settings
-    func accessibleText(appState: AppState?) -> some View {
-        self.modifier(AccessibleTextModifier(appState: appState))
-    }
-    
-    /// Apply comprehensive accessibility styling including font, contrast, and scaling
-    func accessibilityStyledText(appState: AppState?) -> some View {
-        self.modifier(ComprehensiveAccessibilityModifier(appState: appState))
-    }
-}
-
-/// A view modifier that applies accessibility text settings
-struct AccessibleTextModifier: ViewModifier {
-    let appState: AppState?
-    @Environment(\.legibilityWeight) private var legibilityWeight
-    @Environment(\.colorSchemeContrast) private var accessibilityContrast
-    
-    func body(content: Content) -> some View {
-        let settings = appState?.appSettings
-        let shouldIncreaseContrast = accessibilityContrast == .increased || (settings?.effectiveIncreaseContrast ?? false)
-        let shouldUseBoldText = legibilityWeight == .bold || (settings?.effectiveBoldText ?? false)
-        
-        content
-            .fontWeight(adjustedFontWeight(shouldUseBoldText: shouldUseBoldText))
-            .foregroundStyle(shouldIncreaseContrast ? Color.adaptiveForeground(appState: appState, defaultColor: .primary) : Color.primary)
-            .contrastAwareBackground(appState: appState, defaultColor: .clear)
-    }
-    
-    private func adjustedFontWeight(shouldUseBoldText: Bool) -> Font.Weight {
-        guard shouldUseBoldText else { return .regular }
-        
-        // Apply appropriate bold weight adjustment
-        // Use semibold to avoid making text too heavy
-        return .semibold
-    }
-}
-
-/// A comprehensive view modifier that applies all accessibility settings
-struct ComprehensiveAccessibilityModifier: ViewModifier {
-    let appState: AppState?
-    @Environment(\.legibilityWeight) private var legibilityWeight
-    @Environment(\.colorSchemeContrast) private var accessibilityContrast
-    
-    func body(content: Content) -> some View {
-        let settings = appState?.appSettings
-        let shouldIncreaseContrast = accessibilityContrast == .increased || (settings?.effectiveIncreaseContrast ?? false)
-        let shouldUseBoldText = legibilityWeight == .bold || (settings?.effectiveBoldText ?? false)
-        
-        content
-            .fontWeight(shouldUseBoldText ? .semibold : .regular)
-            .foregroundStyle(shouldIncreaseContrast ? Color.adaptiveForeground(appState: appState, defaultColor: .primary) : Color.primary)
-            .contrastAwareBackground(appState: appState, defaultColor: .clear)
-    }
-}
-
 // MARK: - Preview Examples
 
 #Preview("Typography System") {
@@ -783,52 +586,6 @@ struct ComprehensiveAccessibilityModifier: ViewModifier {
     }
     .environment(\.fontManager, FontManager()) // Provide default FontManager for preview
 }
-/*
-extension Font {
-    /// Creates a custom font that supports a width variant by leveraging UIKit's UIFontDescriptor.
-    /// - Parameters:
-    ///   - size: The font size.
-    ///   - weight: The font weight.
-    ///   - width: A CGFloat representing the width trait. Negative values produce a condensed variant, while positive values produce an expanded variant.
-    ///   - design: The font design (default, serif, rounded, monospaced).
-    /// - Returns: A SwiftUI Font that applies the specified width variant.
-    static func customSystemFont(size: CGFloat, weight: Font.Weight, width: CGFloat? = nil, design: Font.Design = .default) -> Font {
-        // If no width is provided, fallback to the standard system font.
-        guard let width = width else {
-            return .system(size: size, weight: weight, design: design)
-        }
-        
-        // Convert SwiftUI weight to UIFont.Weight
-        let uiWeight: UIFont.Weight = {
-            switch weight {
-            case .ultraLight: return .ultraLight
-            case .thin:       return .thin
-            case .light:      return .light
-            case .regular:    return .regular
-            case .medium:     return .medium
-            case .semibold:   return .semibold
-            case .bold:       return .bold
-            case .heavy:      return .heavy
-            case .black:      return .black
-            default:          return .regular
-            }
-        }()
-        
-        // Create the base UIFont from the system font.
-        let baseUIFont = UIFont.systemFont(ofSize: size, weight: uiWeight)
-        
-        // Create a new font descriptor by adding the width trait.
-        let traits: [UIFontDescriptor.TraitKey: Any] = [.width: width]
-        let descriptor = baseUIFont.fontDescriptor.addingAttributes([UIFontDescriptor.AttributeName.traits: traits])
-        
-        // Create a new UIFont with the modified descriptor.
-        let customUIFont = UIFont(descriptor: descriptor, size: size)
-        
-        // Convert it to SwiftUI Font.
-        return Font(customUIFont)
-    }
-}
-*/
 
 #if canImport(UIKit) && (os(iOS) || targetEnvironment(macCatalyst))
 extension UIFont {

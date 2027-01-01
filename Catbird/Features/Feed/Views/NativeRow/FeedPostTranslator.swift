@@ -41,6 +41,7 @@
     private struct Entry {
       let id: UUID
       let text: String
+      let sourceLanguageCode: String
       var phase: Phase
     }
 
@@ -66,7 +67,14 @@
       return entry.phase
     }
 
-    /// Starts translating, or goes back to the original when the translation is showing.
+    /// The language the translation of `text` was asked for from, which the reader may have chosen.
+    func sourceLanguageCode(for key: Key, text: String) -> String? {
+      guard let entry = entries[key], entry.text == text else { return nil }
+      return entry.sourceLanguageCode
+    }
+
+    /// Starts translating, or goes back to the original when the translation is showing. Trying again
+    /// keeps the language the reader chose.
     func toggle(_ key: Key, text: String, sourceLanguageCode: String, target: Locale.Language) {
       if let phase = phase(for: key, text: text) {
         switch phase {
@@ -80,9 +88,15 @@
           break
         }
       }
+      let code = self.sourceLanguageCode(for: key, text: text) ?? sourceLanguageCode
+      translate(key, text: text, from: code, target: target)
+    }
+
+    /// Translates from a language the reader chose.
+    func translate(_ key: Key, text: String, from sourceLanguageCode: String, target: Locale.Language) {
       remove(key)
       let id = UUID()
-      entries[key] = Entry(id: id, text: text, phase: .waiting)
+      entries[key] = Entry(id: id, text: text, sourceLanguageCode: sourceLanguageCode, phase: .waiting)
       let source = Self.baseLanguage(Locale.Language(identifier: sourceLanguageCode))
       let target = Self.baseLanguage(target)
       tasks[key] = Task { [weak self] in

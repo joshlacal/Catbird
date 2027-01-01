@@ -5,13 +5,15 @@
 
   /// What a post written in another language shows under its text: the language's name, or a
   /// "Translate from" button behind a globe. Once the reader translates the post, the original words
-  /// stand above the button, which then goes back to them. A translation that failed says why below it.
+  /// stand above the button, which then goes back to them. A translation that failed says why below it,
+  /// with buttons to try again or from another language.
   final class FeedPostLanguageLineView: UIView {
     private let iconView = UIImageView()
     private let label = UILabel()
     private var originalLabel: UILabel?
-    private var errorBackground: UIView?
-    private var errorLabel: UILabel?
+    private var errorView: FeedPostTranslationErrorView?
+    /// Stands for the line itself while the view holds several things for VoiceOver.
+    private lazy var lineElement = LineElement(accessibilityContainer: self)
     private var currentIconFont: UIFont?
     private var appliedText: NSAttributedString?
     private var content: NativeFeedRowLanguageLineContent?
@@ -22,6 +24,8 @@
     private var lineFrame: CGRect = .zero
 
     var onTranslate: (() -> Void)?
+    /// The languages a failed translation offers instead.
+    var languageMenu: (() -> [UIMenuElement])?
 
     /// Whether the post's text has a link at a point in this view's coordinates. The touch area reaches
     /// over the end of the text, where a link keeps its own taps.
@@ -32,7 +36,7 @@
     // periphery:ignore - verified by FeedPostLanguageLineTests.
     var originalLabelForTesting: UILabel? { originalLabel }
     // periphery:ignore - verified by FeedPostLanguageLineTests.
-    var errorLabelForTesting: UILabel? { errorLabel }
+    var errorViewForTesting: FeedPostTranslationErrorView? { errorView }
 
     override init(frame: CGRect) {
       super.init(frame: frame)
@@ -47,7 +51,7 @@
       addSubview(label)
 
       isAccessibilityElement = true
-      addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
+      addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped(_:))))
     }
 
     @available(*, unavailable)
@@ -70,7 +74,7 @@
       iconView.isHidden = !content.showsGlobe
       if content.showsGlobe { configureIcon(color: content.globeColor, typography: typography) }
       configureOriginal(content.originalText)
-      configureError(content.errorText, fill: content.errorFill)
+      configureError(content.failure, typography: typography)
       if needsContentLayout { setNeedsLayout() }
     }
 
@@ -94,20 +98,33 @@
       Self.apply(text, to: originalLabel) { needsContentLayout = true }
     }
 
-    private func configureError(_ text: NSAttributedString?, fill: UIColor?) {
-      if errorLabel == nil, text != nil {
-        let background = UIView()
-        background.applyCatbirdCornerRadius(.sm)
-        let label = Self.makeLabel()
-        addSubview(background)
-        addSubview(label)
-        errorBackground = background
-        errorLabel = label
+    private func configureError(_ failure: NativeFeedRowTranslationFailure?, typography: FeedRowTypography) {
+      guard let failure else {
+        errorView?.isHidden = true
+        isAccessibilityElement = true
+        accessibilityElements = nil
+        return
       }
-      guard let errorLabel, let errorBackground else { return }
-      Self.apply(text, to: errorLabel) { needsContentLayout = true }
-      errorBackground.isHidden = text == nil
-      errorBackground.backgroundColor = fill
+      let view = ensureErrorView()
+      if view.isHidden || view.messageLabel.attributedText != failure.message { needsContentLayout = true }
+      view.isHidden = false
+      view.configure(failure, typography: typography)
+      lineElement.accessibilityLabel = accessibilityLabel
+      lineElement.accessibilityTraits = accessibilityTraits
+      isAccessibilityElement = false
+      accessibilityElements = [lineElement, view.messageLabel, view.retryButton, view.languageButton]
+    }
+
+    private func ensureErrorView() -> FeedPostTranslationErrorView {
+      if let errorView { return errorView }
+      let view = FeedPostTranslationErrorView()
+      view.isHidden = true
+      view.onRetry = { [weak self] in self?.onTranslate?() }
+      view.languageMenu = { [weak self] in self?.languageMenu?() ?? [] }
+      lineElement.onActivate = { [weak self] in self?.accessibilityActivate() ?? false }
+      addSubview(view)
+      errorView = view
+      return view
     }
 
     private static func makeLabel() -> UILabel {
@@ -127,6 +144,7 @@
 
     func prepareForReuse() {
       onTranslate = nil
+      languageMenu = nil
     }
 
     override func layoutSubviews() {
@@ -139,10 +157,9 @@
         content.layoutInput, width: bounds.width, typography: typography, scale: max(traitCollection.displayScale, 1))
       lineFrame = layout.lineFrame
       if let frame = layout.originalFrame { originalLabel?.frame = frame }
-      if let frame = layout.errorFrame {
-        errorBackground?.frame = frame
-        let padding = FeedRowMetrics.translationErrorPadding
-        errorLabel?.frame = frame.insetBy(dx: padding, dy: padding)
+      if let error = layout.error {
+        errorView?.apply(error)
+        lineElement.accessibilityFrameInContainerSpace = lineFrame
       }
 
       guard content.showsGlobe, let icon = iconView.image else {
@@ -172,11 +189,16 @@
     }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+      if let errorView, !errorView.isHidden, errorView.point(inside: convert(point, to: errorView), with: event) {
+        return true
+      }
       guard effectiveHitTargetBounds.contains(point) else { return false }
       return point.y >= bounds.minY || textHasLink?(point) != true
     }
 
-    @objc private func tapped() {
+    @objc private func tapped(_ recognizer: UITapGestureRecognizer) {
+      // The buttons of a failed translation answer their own taps.
+      guard effectiveHitTargetBounds.contains(recognizer.location(in: self)) else { return }
       onTranslate?()
     }
 
@@ -185,5 +207,12 @@
       onTranslate()
       return true
     }
+  }
+
+  /// The globe and its words for VoiceOver, while a failed translation's buttons stand below them.
+  private final class LineElement: UIAccessibilityElement {
+    var onActivate: (() -> Bool)?
+
+    override func accessibilityActivate() -> Bool { onActivate?() ?? false }
   }
 #endif
