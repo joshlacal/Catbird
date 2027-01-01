@@ -88,7 +88,7 @@
       let colors = NativeFeedRowCoordinator.RowColors(
         themeManager: context.appState.themeManager, increaseContrast: false)
       func show(_ phase: FeedPostTranslator.Phase) -> (FeedPostLanguageLineView, NativeFeedRowLanguageLineContent) {
-        let shown = line.showing(phase, original: Self.french, typography: typography, colors: colors)
+        let shown = line.showing(phase, original: Self.french, from: "fr", typography: typography, colors: colors)
         let layout = FeedRowLayoutEngine.languageLineLayout(
           shown.layoutInput, width: Self.width, typography: typography, scale: 3)
         let view = FeedPostLanguageLineView(frame: CGRect(x: 0, y: 0, width: Self.width, height: layout.height))
@@ -107,7 +107,7 @@
       #expect(translatedContent.layoutInput.translatedText?.string == "Good morning everyone.")
 
       let (failed, _) = show(.failed("Try again later."))
-      let error = try #require(failed.errorLabelForTesting)
+      let error = try #require(failed.errorViewForTesting)
       #expect(error.frame.minY > failed.iconViewForTesting.frame.maxY)
       #expect(error.frame.maxY < failed.bounds.maxY)
       #expect(failed.isUserInteractionEnabled)
@@ -121,6 +121,8 @@
       #expect(original.isHidden)
       failed.configure(runningContent, typography: typography)
       #expect(error.isHidden)
+      #expect(failed.isAccessibilityElement)
+      #expect(failed.accessibilityElements == nil)
     }
 
     // MARK: - Against the SwiftUI row

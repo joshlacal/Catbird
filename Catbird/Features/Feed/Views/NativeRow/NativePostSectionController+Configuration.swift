@@ -186,6 +186,7 @@
       setFrame(view, to: lineFrame, origin: context.origin)
       view.configure(line, typography: context.typography)
       view.onTranslate = translateHandler
+      view.languageMenu = translationLanguageMenu
       if view.isHidden { view.isHidden = false }
       return true
     }

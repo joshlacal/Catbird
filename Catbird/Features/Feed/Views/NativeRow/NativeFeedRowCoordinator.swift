@@ -549,6 +549,10 @@ final class NativeFeedRowCoordinator {
     private lazy var sharedTranslateForRow: (String, FeedRowSection) -> Void = { [weak self] postID, section in
       self?.toggleTranslation(SectionKey(postID: postID, section: section))
     }
+    private lazy var sharedTranslationLanguagesForRow: (String, FeedRowSection) -> [UIMenuElement] = {
+      [weak self] postID, section in
+      self?.translationLanguageMenu(for: SectionKey(postID: postID, section: section)) ?? []
+    }
     private lazy var sharedPlayExternalForRow: (String, FeedRowSection) -> Void = { [weak self] postID, section in
       self?.playExternalMedia(SectionKey(postID: postID, section: section))
     }
@@ -804,6 +808,26 @@ final class NativeFeedRowCoordinator {
         key, text: post.text.string, sourceLanguageCode: language, target: Locale.current.language)
     }
 
+    /// The languages to try after a translation failed: the ones the post names, or else the common ones.
+    func translationLanguageMenu(for key: SectionKey) -> [UIMenuElement] {
+      guard let post = nativeRow(forPostID: key.postID)?.post(in: key.section) else { return [] }
+      let record = post.postBox.post.record.decoded(AppBskyFeedPost.self)
+      let languages = Post.selectableSourceLanguages(
+        declared: record?.langs?.map(\.lang) ?? [], target: Locale.current.language)
+      return languages.map { language in
+        UIAction(title: Post.languageName(for: language, locale: .current)) { [weak self] _ in
+          self?.translate(key, from: language)
+        }
+      }
+    }
+
+    func translate(_ key: SectionKey, from language: Locale.Language) {
+      guard let post = nativeRow(forPostID: key.postID)?.post(in: key.section) else { return }
+      PlatformHaptics.light()
+      translator.translate(
+        key, text: post.text.string, from: language.minimalIdentifier, target: Locale.current.language)
+    }
+
     /// The line under a post, with the post's translation if the reader asked for one.
     private func languageLine(
       of post: any PreparedPostSection, key: SectionKey, settings: Settings
@@ -812,7 +836,9 @@ final class NativeFeedRowCoordinator {
         return post.languageLine
       }
       return line.showing(
-        phase, original: post.text.string, typography: settings.typography, colors: settings.colors)
+        phase, original: post.text.string,
+        from: translator.sourceLanguageCode(for: key, text: post.text.string) ?? line.sourceLanguageCode ?? "",
+        typography: settings.typography, colors: settings.colors)
     }
 
     /// A media link's card was tapped: opens the site's player in its place, asks whether to load the
@@ -1694,6 +1720,7 @@ final class NativeFeedRowCoordinator {
       optionsMenuForRow: sharedOptionsMenuForRow,
       layoutWidthChangedForRow: sharedLayoutWidthChangedForRow,
         translateForRow: sharedTranslateForRow,
+        translationLanguagesForRow: sharedTranslationLanguagesForRow,
         playExternalForRow: sharedPlayExternalForRow,
         linkedGifFailedForRow: sharedLinkedGifFailedForRow,
       linkPreviewBrowser: sceneContext.urlHandler)
@@ -1724,6 +1751,7 @@ final class NativeFeedRowCoordinator {
       },
       layoutWidthChanged: { [weak self] _, width in self?.cellWidthChanged(postID: postID, to: width) },
         translateForRow: sharedTranslateForRow,
+        translationLanguagesForRow: sharedTranslationLanguagesForRow,
         playExternalForRow: sharedPlayExternalForRow,
         linkedGifFailedForRow: sharedLinkedGifFailedForRow,
       linkPreviewBrowser: sceneContext.urlHandler)
