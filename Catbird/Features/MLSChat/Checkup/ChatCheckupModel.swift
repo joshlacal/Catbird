@@ -222,7 +222,7 @@ final class ChatCheckupModel {
     // Backup. A change that hasn't reached the account's server is sent again.
     currentItem = .backup
     let backup = BackupHubViewModel(coordinator: coordinator, currentDeviceId: deviceId)
-    await backup.refreshStatus(appState: appState)
+    await backup.refreshStatus(appState: appState, scope: .chatCheckup)
     if backup.status?.directoryPublicationStalled == true || backup.status?.pendingDirectoryEpoch != nil {
       do {
         _ = try await coordinator.flushLabyrinthQueue()
@@ -230,7 +230,7 @@ final class ChatCheckupModel {
         logger.error(
           "Chat Checkup: sending the backup change again failed: \(error.localizedDescription, privacy: .public)")
       }
-      await backup.refreshStatus(appState: appState)
+      await backup.refreshStatus(appState: appState, scope: .chatCheckup)
       if backup.status != nil,
         backup.status?.directoryPublicationStalled != true,
         backup.status?.pendingDirectoryEpoch == nil
