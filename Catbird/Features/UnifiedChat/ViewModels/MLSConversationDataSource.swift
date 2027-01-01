@@ -90,7 +90,9 @@ struct MLSMessageActionPerformer {
     )?
   var fetchChannelScrollback:
     (
-      @MainActor (_ conversationID: String, _ beforeSeq: UInt64?, _ limit: UInt32?) async throws -> ChannelScrollbackPage
+      @MainActor (
+        _ conversationID: String, _ beforeSeq: UInt64?, _ limit: UInt32?
+      ) async throws -> ChannelScrollbackPage
     )?
 }
 
@@ -1641,9 +1643,9 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       // Fast no-op check: when a self-send or duplicate wake already updated in-memory rows
       // identically, skip rebuilding adapters and avoid redundant @Observable churn.
       if hasReceivedInitialMessages,
-         optimisticReactionsByMessageID.isEmpty,
-         computedHasMoreMessages(localHasMore: window.hasMore) == hasMoreMessages,
-         rowsMatchLoadedSnapshot(window.rows)
+        optimisticReactionsByMessageID.isEmpty,
+        computedHasMoreMessages(localHasMore: window.hasMore) == hasMoreMessages,
+        rowsMatchLoadedSnapshot(window.rows)
       {
         if maxSeq > lastMarkedReadSeq, mayMarkReadNow(maxSeq: maxSeq) {
           await markReadLocally(through: maxSeq, using: coordinator)

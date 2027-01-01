@@ -147,33 +147,7 @@
           .frame(minWidth: 460, minHeight: 520)
         }
         .sheet(item: $blockTarget) { target in
-          let isChannel =
-            controller.workspaceChannelContext != nil
-            || appState.workspaceStore.channelContext(for: conversationId) != nil
-            || appState.effectiveMLSAppState.workspaceStore.channelContext(for: conversationId) != nil
-          BlockChatSenderSheet(
-            senderDid: target.did,
-            senderHandle: target.handle,
-            senderDisplayName: target.displayName,
-            conversationId: conversationId,
-            isWorkspaceChannel: isChannel,
-            onBlocked: {},
-            onCompleted: { didLeave in
-              if didLeave && !isChannel {
-                showingGroupInfo = false
-                membershipSheets.dismissAll()
-                NotificationCenter.default.post(
-                  name: Notification.Name("MLSConversationLeft"),
-                  object: conversationId
-                )
-              } else {
-                Task { @MainActor in
-                  await controller.dataSource?.loadMessages()
-                }
-              }
-            }
-          )
-          .environment(appState)
+          blockSenderSheet(for: target)
         }
         .confirmationDialog("Attach", isPresented: $showingAttachmentMenu) {
           Button("Photo or File") { showingImageImporter = true }
@@ -330,6 +304,41 @@
           comment: "Fallback navigation title for an unnamed encrypted chat"
         )
       )
+    }
+
+    /// Blocking someone in a workspace channel never leaves the channel, because membership belongs to
+    /// the workspace; the transcript reloads instead so their messages are hidden.
+    private var isWorkspaceChannel: Bool {
+      controller.workspaceChannelContext != nil
+        || appState.workspaceStore.channelContext(for: conversationId) != nil
+        || appState.effectiveMLSAppState.workspaceStore.channelContext(for: conversationId) != nil
+    }
+
+    fileprivate func blockSenderSheet(for target: MLSConversationModerationTarget) -> some View {
+      let isChannel = isWorkspaceChannel
+      return BlockChatSenderSheet(
+        senderDid: target.did,
+        senderHandle: target.handle,
+        senderDisplayName: target.displayName,
+        conversationId: conversationId,
+        isWorkspaceChannel: isChannel,
+        onBlocked: {},
+        onCompleted: { didLeave in
+          if didLeave && !isChannel {
+            showingGroupInfo = false
+            membershipSheets.dismissAll()
+            NotificationCenter.default.post(
+              name: Notification.Name("MLSConversationLeft"),
+              object: conversationId
+            )
+          } else {
+            Task { @MainActor in
+              await controller.dataSource?.loadMessages()
+            }
+          }
+        }
+      )
+      .environment(appState)
     }
 
     fileprivate func consumePendingInspectorRequest() {
