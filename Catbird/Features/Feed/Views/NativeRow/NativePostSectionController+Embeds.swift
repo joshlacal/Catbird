@@ -139,6 +139,7 @@
       context: NativePostSectionConfigureContext
     ) {
       let card = ensureQuoteCardView()
+      card.reducesMotion = content.actionBarState.reduceMotion
       setFrame(card, to: layout.frame, origin: context.origin)
       card.configure(
         quoteContent, layout: layout, typography: context.typography,
@@ -179,6 +180,7 @@
       context: NativePostSectionConfigureContext
     ) {
       let carousel = ensureGalleryCarouselView()
+      carousel.reducesMotion = content.actionBarState.reduceMotion
       currentPrimaryImages = images
       setFrame(carousel, to: frame, origin: context.origin)
       carousel.configure(
