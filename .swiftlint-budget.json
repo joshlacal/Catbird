@@ -212,7 +212,6 @@
     "Catbird/Core/State/FontManager.swift": {
       "cyclomatic_complexity": 1,
       "file_length": 1,
-      "identifier_name": 2,
       "type_body_length": 1
     },
     "Catbird/Core/State/ListManager.swift": {
@@ -230,8 +229,6 @@
       "type_body_length": 1
     },
     "Catbird/Core/State/ThemeManager.swift": {
-      "file_length": 1,
-      "identifier_name": 6,
       "type_body_length": 1
     },
     "Catbird/Core/Telemetry/MLSSentryBridge.swift": {
@@ -282,7 +279,7 @@
     },
     "Catbird/Core/UI/ThemeColors.swift": {
       "file_length": 1,
-      "identifier_name": 7,
+      "identifier_name": 1,
       "type_body_length": 1
     },
     "Catbird/Core/UI/VerificationBadgeView.swift": {
@@ -2277,7 +2274,6 @@
       "file_length": 1,
       "function_body_length": 3,
       "function_parameter_count": 1,
-      "identifier_name": 2,
       "redundant_string_enum_value": 12,
       "type_body_length": 1
     },
@@ -2315,7 +2311,7 @@
       "cyclomatic_complexity": 1,
       "file_length": 1,
       "function_body_length": 1,
-      "identifier_name": 8,
+      "identifier_name": 1,
       "implicit_optional_initialization": 1,
       "type_body_length": 1
     },
@@ -2462,7 +2458,7 @@
     },
     "Catbird/Core/UI/ThemeColors.swift": {
       "file_length": 1,
-      "identifier_name": 7,
+      "identifier_name": 1,
       "trailing_comma": 1,
       "type_body_length": 1
     },
