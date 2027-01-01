@@ -78,6 +78,54 @@
       #expect(layout.languageLineFrame == nil)
     }
 
+    @Test("A translated post stacks the original words, the button and an error without overlap")
+    func translationPartsStack() async throws {
+      let context = try await Self.coordinatorContext(contentSize: .large)
+      defer { context.tearDown() }
+      let cached = try FeedRowTestPosts.cachedPost(text: Self.french, langs: ["fr"], postKey: "stack")
+      let line = try #require(try context.content(of: cached, width: Self.width).languageLine)
+      let typography = try #require(context.coordinator.typography)
+      let colors = NativeFeedRowCoordinator.RowColors(
+        themeManager: context.appState.themeManager, increaseContrast: false)
+      func show(_ phase: FeedPostTranslator.Phase) -> (FeedPostLanguageLineView, NativeFeedRowLanguageLineContent) {
+        let shown = line.showing(phase, original: Self.french, from: "fr", typography: typography, colors: colors)
+        let layout = FeedRowLayoutEngine.languageLineLayout(
+          shown.layoutInput, width: Self.width, typography: typography, scale: 3)
+        let view = FeedPostLanguageLineView(frame: CGRect(x: 0, y: 0, width: Self.width, height: layout.height))
+        view.configure(shown, typography: typography)
+        view.layoutIfNeeded()
+        return (view, shown)
+      }
+
+      let (translated, translatedContent) = show(.translated("Good morning everyone."))
+      let original = try #require(translated.originalLabelForTesting)
+      #expect(original.text == Self.french)
+      #expect(translated.iconViewForTesting.frame.minY > original.frame.maxY)
+      #expect(translated.iconViewForTesting.frame.maxY <= translated.bounds.maxY)
+      #expect(translated.accessibilityLabel == "Show original")
+      #expect(translated.accessibilityValue == Self.french)
+      #expect(translatedContent.layoutInput.translatedText?.string == "Good morning everyone.")
+
+      let (failed, _) = show(.failed("Try again later."))
+      let error = try #require(failed.errorViewForTesting)
+      #expect(error.frame.minY > failed.iconViewForTesting.frame.maxY)
+      #expect(error.frame.maxY <= failed.bounds.maxY)
+      #expect(error.retryButton.frame.maxY < error.bounds.maxY)
+      #expect(failed.isUserInteractionEnabled)
+
+      let (running, runningContent) = show(.translating)
+      #expect(!running.isUserInteractionEnabled)
+      #expect(!running.iconViewForTesting.isHidden)
+
+      // The same view shows a plain line again, as a reused cell does.
+      translated.configure(runningContent, typography: typography)
+      #expect(original.isHidden)
+      failed.configure(runningContent, typography: typography)
+      #expect(error.isHidden)
+      #expect(failed.isAccessibilityElement)
+      #expect(failed.accessibilityElements == nil)
+    }
+
     // MARK: - Against the SwiftUI row
 
     private struct ParityCase: CustomTestStringConvertible, Sendable {
@@ -157,7 +205,7 @@
       #expect(line.maxY < parent.actionBarFrame.minY)
 
       let typography = try #require(context.coordinator.typography)
-      var asked: [(postID: String, isParent: Bool)] = []
+      var asked: [(postID: String, section: FeedRowSection)] = []
       let actions = NativeFeedRowActions(
         openPost: { _ in }, openProfile: { _ in }, openLink: { _ in },
         actionBar: { _ in NativeFeedRowTestFactory.noOpActionBarActions }, optionsMenu: { _ in [] },
@@ -168,7 +216,7 @@
       #expect(!view.isHidden)
       #expect(cell.languageLineViewForTesting?.isHidden != false)
       #expect(view.accessibilityActivate())
-      #expect(asked.map(\.isParent) == [true])
+      #expect(asked.map(\.section) == [.parent])
       #expect(asked.first?.postID == cached.id)
     }
 
@@ -211,11 +259,15 @@
       return CoordinatorContext(
         appState: appState, sceneContext: sceneContext, coordinator: coordinator, traits: traits)
     }
+  }
 
+  // MARK: - Tapping
+
+  extension FeedPostLanguageLineTests {
     @Test("Tapping Translate from asks for that row; the plain name takes no touches")
     func tapAsksForTranslation() throws {
       let typography = NativeFeedRowTestFactory.typography(contentSize: .large)
-      var asked: [(postID: String, isParent: Bool)] = []
+      var asked: [(postID: String, section: FeedRowSection)] = []
       let actions = NativeFeedRowActions(
         openPost: { _ in }, openProfile: { _ in }, openLink: { _ in },
         actionBar: { _ in NativeFeedRowTestFactory.noOpActionBarActions }, optionsMenu: { _ in [] },
@@ -235,7 +287,7 @@
       #expect(cell.contentView.hitTest(CGPoint(x: frame.minX + 20, y: frame.midY), with: nil) === view)
       #expect(view.accessibilityActivate())
       #expect(asked.map(\.postID) == ["tap"])
-      #expect(asked.first?.isParent == false)
+      #expect(asked.first?.section == .main)
 
       let label = try Self.content(
         text: "ok", line: Self.line("French", translates: false, typography: typography), postKey: "label")

@@ -276,7 +276,7 @@ struct DraftImageWrite: Sendable, Equatable {
 }
 
 /// The draft file written for one image attachment's bytes.
-struct DraftImageFile {
+struct DraftImageFile: Sendable {
   let data: Data
   let urlString: String
 
@@ -313,8 +313,13 @@ struct CodableMediaItem: Codable, Hashable, Sendable {
   }
 
   /// `persistedImageURLString` is a draft file already written for `mediaItem.rawData`.
-  /// Without one, the bytes are hashed and written here.
-  init(from mediaItem: PostComposerViewModel.MediaItem, persistedImageURLString: String?) {
+  /// Without one, the bytes are hashed and written here when `allowSynchronousImageWrite` is true;
+  /// otherwise the existing `rawImageURL` reference is preserved until an off-main write completes.
+  init(
+    from mediaItem: PostComposerViewModel.MediaItem,
+    persistedImageURLString: String?,
+    allowSynchronousImageWrite: Bool = true
+  ) {
     self.attachmentID = mediaItem.id
     self.altText = mediaItem.altText
     self.aspectRatio = mediaItem.aspectRatio
@@ -325,9 +330,15 @@ struct CodableMediaItem: Codable, Hashable, Sendable {
     self.caption = mediaItem.caption
     // Persist image data to a temp file so it survives draft serialization (e.g. account switch)
     if let rawData = mediaItem.rawData {
-      self.rawImageURLString = persistedImageURLString
-        ?? CodableMediaItem.persistImageData(rawData)
-        ?? mediaItem.rawImageURL?.absoluteString
+      if let persistedImageURLString {
+        self.rawImageURLString = persistedImageURLString
+      } else if allowSynchronousImageWrite {
+        self.rawImageURLString =
+          CodableMediaItem.persistImageData(rawData)
+          ?? mediaItem.rawImageURL?.absoluteString
+      } else {
+        self.rawImageURLString = mediaItem.rawImageURL?.absoluteString
+      }
     } else {
       self.rawImageURLString = mediaItem.rawImageURL?.absoluteString
     }
@@ -408,20 +419,58 @@ struct CodableMediaItem: Codable, Hashable, Sendable {
     return draftsDir
   }()
   
-  func toMediaItem() -> PostComposerViewModel.MediaItem {
+  /// Result of reading and decoding a saved draft image off the main actor.
+  struct HydratedImage: Sendable {
+    let data: Data
+    let preview: ComposerImagePreparation.Preview?
+  }
+
+  /// Reads raw bytes from `url` and decodes a thumbnail preview off the main actor.
+  /// Failed GIF conversions (`isGifConversion && !hasVideoURL`) load raw bytes without decoding a
+  /// still preview so they remain retryable video sources.
+  static func hydrateImage(
+    from url: URL,
+    isGifConversion: Bool,
+    hasVideoURL: Bool
+  ) async -> HydratedImage? {
+    await Task.detached(priority: .userInitiated) {
+      guard !Task.isCancelled, let data = try? Data(contentsOf: url) else { return nil }
+      if isGifConversion && !hasVideoURL {
+        return HydratedImage(data: data, preview: nil)
+      }
+      guard
+        !Task.isCancelled,
+        let preview = ComposerImagePreparation.makePreviewSynchronously(from: data)
+      else {
+        return nil
+      }
+      return HydratedImage(data: data, preview: preview)
+    }.value
+  }
+
+  /// Restores attachment metadata without disk I/O or image decoding.
+  /// Attachments with a `rawImageURL` start with `isLoading = true` until off-main hydration completes.
+  func toMediaItemPlaceholder() -> PostComposerViewModel.MediaItem {
     var item = PostComposerViewModel.MediaItem(id: attachmentID ?? UUID())
     item.altText = altText
     item.aspectRatio = aspectRatio
-    // A serialized flag does not restore the task that owned it.
-    item.isLoading = false
     item.rawImageURL = rawImageURLString.flatMap(URL.init(string:))
     item.isAudioVisualizerVideo = isAudioVisualizerVideo
     item.isGifConversion = isGifConversion
     if let rawVideoURLString, let url = URL(string: rawVideoURLString) {
       item.rawVideoURL = url
     }
-    if let rawImageURLString, let url = URL(string: rawImageURLString),
-       let data = try? Data(contentsOf: url) {
+    item.isLoading = item.rawImageURL != nil
+    item.caption = caption
+    return item
+  }
+
+  // periphery:ignore - used by unit tests for synchronous draft media restoration.
+  func toMediaItem() -> PostComposerViewModel.MediaItem {
+    var item = toMediaItemPlaceholder()
+    // A serialized flag does not restore the task that owned it.
+    item.isLoading = false
+    if let url = item.rawImageURL, let data = try? Data(contentsOf: url) {
       if isGifConversion && rawVideoURLString == nil {
         // Failed GIF preparation remains a retryable video source, never a still image post.
         item.rawData = data
@@ -432,7 +481,6 @@ struct CodableMediaItem: Codable, Hashable, Sendable {
         item.isLoading = false
       }
     }
-    item.caption = caption
     return item
   }
 }
@@ -504,13 +552,25 @@ struct CodableThreadEntry: Codable, Hashable, Sendable {
     self.quotedPostCID = threadEntry.draftQuotedPostCID ?? quote?.cid.string
   }
   
+  /// Restores thread entry metadata and non-I/O media placeholders for progressive async hydration.
+  func toThreadEntryPlaceholder() -> ThreadEntry {
+    toThreadEntry(transformMedia: { $0.toMediaItemPlaceholder() })
+  }
+
+  // periphery:ignore - used by unit tests for synchronous thread entry restoration.
   func toThreadEntry() -> ThreadEntry {
+    toThreadEntry(transformMedia: { $0.toMediaItem() })
+  }
+
+  private func toThreadEntry(
+    transformMedia: (CodableMediaItem) -> PostComposerViewModel.MediaItem
+  ) -> ThreadEntry {
     var entry = ThreadEntry()
     entry.id = draftEntryID ?? UUID()
     entry.topic = topic
     entry.text = text
-    entry.mediaItems = mediaItems.map { $0.toMediaItem() }
-    entry.videoItem = videoItem?.toMediaItem()
+    entry.mediaItems = mediaItems.map(transformMedia)
+    entry.videoItem = videoItem.map(transformMedia)
     entry.selectedGif = selectedGif
     entry.detectedURLs = detectedURLs
     entry.urlCards = urlCards

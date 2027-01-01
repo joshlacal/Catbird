@@ -6,7 +6,7 @@
   // MARK: - Native Post Section Controller
 
   /// Shared post-section rendering controller for `NativeFeedPostCell` (main post) and
-  /// `FeedPostParentSectionView` (parent post in a 2-post reply row).
+  /// `FeedPostParentSectionView` (a post above it in a reply or thread row).
   ///
   /// Owns the 6 eager subviews (`avatarView`, `headerView`, `textView`, `actionBar`,
   /// `optionsButton`, `optionsGlyph`) and 6 lazily allocated optional subviews
@@ -42,6 +42,10 @@
       let hasQuoteCard: Bool
       let hasVideoEmbed: Bool
       let hasGalleryCarousel: Bool
+      var showsText = true
+      var showsReadingTime = false
+      /// The SwiftUI views the post shows.
+      var leaves: Set<FeedRowLeafSlot> = []
 
       static let plain = PostAccessibilityFlags(
         hasReplyIndicator: false,
@@ -73,11 +77,14 @@
     var quoteCardView: FeedPostQuoteCardView?
     var videoEmbedView: FeedPostVideoEmbedView?
     var galleryCarouselView: FeedPostGalleryCarouselView?
+    var leafViews: [FeedRowLeafSlot: FeedRowLeafView] = [:]
+    var readingTimeLabel: UILabel?
 
     // MARK: - State
 
     weak var hostView: UIView?
-    let isParent: Bool
+    /// Which post of the row this draws.
+    var section: FeedRowSection
     let shadowObservation = NativePostShadowObservation()
     var hasShadowObservation = false
     var sectionLayout: FeedRowPostSectionLayout?
@@ -116,15 +123,19 @@
     }
     lazy var translateHandler: () -> Void = { [weak self] in
       guard let self, let postID = self.currentPostID else { return }
-      self.actions?.translateForRow?(postID, self.isParent)
+      self.actions?.translateForRow?(postID, self.section)
+    }
+    lazy var translationLanguageMenu: () -> [UIMenuElement] = { [weak self] in
+      guard let self, let postID = self.currentPostID else { return [] }
+      return self.actions?.translationLanguagesForRow?(postID, self.section) ?? []
     }
     lazy var externalPlayHandler: () -> Void = { [weak self] in
       guard let self, let postID = self.currentPostID else { return }
-      self.actions?.playExternalForRow?(postID, self.isParent)
+      self.actions?.playExternalForRow?(postID, self.section)
     }
     lazy var linkedGifFailedHandler: () -> Void = { [weak self] in
       guard let self, let postID = self.currentPostID else { return }
-      self.actions?.linkedGifFailedForRow?(postID, self.isParent)
+      self.actions?.linkedGifFailedForRow?(postID, self.section)
     }
     lazy var primaryImageSelectHandler: (Int) -> Void = { [weak self] index in
       guard let self, let images = self.currentPrimaryImages, let actions = self.actions else { return }
@@ -170,7 +181,7 @@
     lazy var optionsMenuProvider: () -> [UIMenuElement] = { [weak self] in
       guard let self, let post = self.post, let actions = self.actions else { return [] }
       if let postID = self.currentPostID, let handler = actions.optionsMenuForRow {
-        return handler(post, postID, self.isParent)
+        return handler(post, postID, self.section != .main)
       }
       return actions.optionsMenu(post)
     }
@@ -179,6 +190,8 @@
       toggleRepost: { [weak self] in self?.resolvedActionBarActions()?.toggleRepost() },
       quote: { [weak self] in self?.resolvedActionBarActions()?.quote() },
       toggleLike: { [weak self] in self?.resolvedActionBarActions()?.toggleLike() },
+      likeAsAccount: { [weak self] in self?.resolvedActionBarActions()?.likeAsAccount?() },
+      repostAsAccount: { [weak self] in self?.resolvedActionBarActions()?.repostAsAccount?() },
       sendViaChat: { [weak self] in self?.resolvedActionBarActions()?.sendViaChat() },
       copyLink: { [weak self] in self?.resolvedActionBarActions()?.copyLink() },
       canShareImage: { [weak self] in self?.resolvedActionBarActions()?.canShareImage() == true },
@@ -189,10 +202,14 @@
     // MARK: - Accessors & Initialization
 
     var postURI: String? { currentPostURI ?? postBox?.post.uri.uriString() }
+    // periphery:ignore - verified by the native row tests.
+    var leafIDsForTesting: [FeedRowLeafID] {
+      FeedRowLeafSlot.allCases.compactMap { leafViews[$0]?.leafID }
+    }
     var hasOptionsMenu: Bool { optionsButton.makeItems != nil }
 
-    init(isParent: Bool) {
-      self.isParent = isParent
+    init(section: FeedRowSection) {
+      self.section = section
     }
 
     func matchesPostURI(_ uri: String) -> Bool {
@@ -224,7 +241,7 @@
         hostView.addSubview(view)
       }
       optionsGlyph.contentMode = .center
-      // The hosted row draws the glyph in the environment's font, the system body style.
+      // The SwiftUI row draws the glyph in the environment's font, the system body style.
       optionsGlyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body)
       optionsGlyph.tintColor = .secondaryLabel
       optionsGlyph.isAccessibilityElement = false
@@ -245,7 +262,7 @@
       hostView.accessibilityCustomActions = [openPostAction]
       textView.rowAccessibilityActions = [openPostAction]
       headerView.nameAccessibilityActions = [openPostAction]
-      // VoiceOver reads the row in the hosted row's order: the avatar, the header line, the options
+      // VoiceOver reads the row in the SwiftUI row's order: the avatar, the header line, the options
       // button that ends it, the text, then the action bar.
       hostView.accessibilityElements = [avatarView, headerView, optionsButton, textView, actionBar]
       lastAccessibilityShape = .plain
@@ -273,24 +290,9 @@
     }
 
     /// Clears the cached accessibility shape when the host tears down its external
-    /// `postAccessibilityContainer` on reuse so the next container-hosted row rebuilds its elements.
+    /// `postAccessibilityContainer` on reuse so the next row with a container rebuilds its elements.
     func resetAccessibilityShape() {
       lastAccessibilityShape = nil
-    }
-
-    func buildPostAccessibilityElements() -> [UIView] {
-      var postElements: [UIView] = [avatarView, headerView, optionsButton]
-      if currentPostFlags.hasReplyIndicator, let replyIndicatorView { postElements.append(replyIndicatorView) }
-      postElements.append(textView)
-      if currentPostFlags.hasLanguageLine, let languageLineView { postElements.append(languageLineView) }
-      if currentPostFlags.hasImageGrid, let imageGridView { postElements.append(imageGridView) }
-      if currentPostFlags.hasGalleryCarousel, let galleryCarouselView { postElements.append(galleryCarouselView) }
-      if currentPostFlags.hasExternalEmbed, let externalEmbedView { postElements.append(externalEmbedView) }
-      if currentPostFlags.hasVideoEmbed, let videoEmbedView { postElements.append(videoEmbedView) }
-      if currentPostFlags.hasQuoteCard, let quoteCardView { postElements.append(quoteCardView) }
-      postElements.append(actionBar)
-      if let knownLikersControl, !knownLikersControl.isHidden { postElements.append(knownLikersControl) }
-      return postElements
     }
 
     /// Applies a live optimistic shadow update directly to the action bar without spawning per-cell
@@ -338,6 +340,7 @@
       hideReplyIndicatorIfNeeded()
       hideLanguageLineIfNeeded()
       hideAllEmbedsIfNeeded()
+      for view in leafViews.values where view.leafID != nil { view.clear() }
       textView.onOpenLink = nil
       textView.linkPreviewBrowser = nil
       actionBar.actions = nil
@@ -360,6 +363,7 @@
       quoteCardView?.clearImages()
       videoEmbedView?.clearImages()
       galleryCarouselView?.clearImages()
+      for view in leafViews.values { view.clear() }
     }
 
     private func resetConfiguredState() {

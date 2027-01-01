@@ -28,8 +28,11 @@ extension AskCatbirdSettingsView: SettingsFormContent {}
 extension AutomationLabelSettingsView: SettingsFormContent {}
 extension ChatSettingsView: SettingsFormContent {}
 extension ChatTroubleshootingSettingsView: SettingsFormContent {}
+extension CommunityExampleResetSection: SettingsFormContent {}
 extension DataBackupSettingsView: SettingsFormContent {}
 extension DefaultPostInteractionSettingsView: SettingsFormContent {}
+extension DeviceLimitNoticeSection: SettingsFormContent {}
+extension DeviceManagementListSections: SettingsFormContent {}
 extension DeviceManagementView: SettingsFormContent {}
 extension DeviceRevocationReceiptSheet: SettingsFormContent {}
 extension DiscoverySettingsView: SettingsFormContent {}

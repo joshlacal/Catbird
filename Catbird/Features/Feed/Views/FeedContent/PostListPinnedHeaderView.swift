@@ -13,12 +13,19 @@ import UIKit
 /// - On iOS 26 and later the scroll view's soft top edge effect goes behind it, carried down by
 ///   a `UIScrollEdgeElementContainerInteraction`. The interaction is attached only while pinned:
 ///   it carries the effect down to the header wherever the header is, so at rest it would blur
-  ///   everything above it. The effect fades out across the header. While pinned, the list's
-  ///   canvas fills the header, including the gaps between controls.
+  ///   everything above it. Profile tabs let this effect fade across the picker. Filter chips
+  ///   keep a canvas behind the gaps between controls.
 /// - Earlier systems have no edge effect, and the profile hides its navigation bar background,
 ///   so the header draws a bar material from the top of the screen to its own bottom, with a
 ///   hairline: a navigation bar with the header as its extension.
 final class PostListPinnedHeaderView: UICollectionViewListCell {
+    enum PinnedBackground {
+      case canvas
+      case scrollEdge
+    }
+
+    var pinnedBackground: PinnedBackground = .canvas
+
   private var isPinned = false
   private var barHeight: CGFloat = 0
   private var backdrop: UIVisualEffectView?
@@ -53,7 +60,7 @@ final class PostListPinnedHeaderView: UICollectionViewListCell {
         backdrop?.alpha = 0
 
         var background = UIBackgroundConfiguration.clear()
-        if isPinned {
+        if isPinned, pinnedBackground == .canvas {
           background.backgroundColor = CatbirdUIKitBackdrop.opaqueFillColor(
             themeManager: themeManager, traitCollection: traitCollection, surface: .canvas
           )
@@ -144,13 +151,9 @@ final class PostListPinnedHeaderView: UICollectionViewListCell {
       hairline?.backgroundColor = resolvedHairlineColor()
       let targetAlpha: CGFloat = isPinned ? 1 : 0
       guard pinStateChanged || needsCreation || backdrop.alpha != targetAlpha else { return }
-      if UIAccessibility.isReduceMotionEnabled {
+      CatbirdUIMotion.animate(.instant, animated: !CatbirdUIMotion.isReduceMotionEnabled) {
         backdrop.alpha = targetAlpha
-      } else {
-        UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
-          backdrop.alpha = targetAlpha
-        }
-    }
+      }
   }
 
   private func makeBackdrop() -> UIVisualEffectView {

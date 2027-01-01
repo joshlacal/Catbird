@@ -11,10 +11,10 @@ protocol NativeFeedRowPreparerDelegate: AnyObject {
   var preparationSettings: NativeFeedRowCoordinator.Settings? { get }
   /// The post's content signature in the current snapshot; `nil` when the post is not in it.
   func preparationSignature(forPostID postID: String) -> FeedPostContentSignature?
-  /// Whether the post needs nothing prepared for `signature`: it is already decided as hosted.
+    /// Whether the post needs nothing prepared for `signature`: its entry is known to be unreadable.
   func preparationIsSettled(postID: String, signature: FeedPostContentSignature) -> Bool
   /// What preparing the post starts from: the decision already made for `signature`, or the
-  /// post's classification input; `nil` when the post is not in the snapshot.
+    /// post's entry; `nil` when the post is not in the snapshot.
   func preparationEntry(forPostID postID: String, signature: FeedPostContentSignature) -> NativeFeedRowPreparation.Entry?
   /// Stores a prepared post. Its signature is the snapshot's.
   func store(_ prepared: NativeFeedRowPreparation.Prepared)

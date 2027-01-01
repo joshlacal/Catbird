@@ -5,15 +5,16 @@ import UIKit
 
 // MARK: - Feed Post Gallery Carousel View
 
-/// Pure UIKit horizontal carousel for 5+ photo `app.bsky.embed.gallery#view` embeds in native feed
-/// rows (`GalleryEmbedView.swift` renders 1–4 items as `FeedPostImageGridView` and 5+ items as a
-/// fixed-height horizontal scroll strip of aspect-clamped tiles).
-///
-/// Pools `GalleryTileView` items lazily, paints Nuke memory-cached thumbnails synchronously on
-/// frame 0 with the exact `GalleryEmbedView` cache key, cancels stale async loads on reuse, and
-/// routes tile taps to `EnhancedImageViewer` via `onSelectImage`.
-@MainActor
-final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
+  /// Pure UIKit horizontal carousel for 5+ photo `app.bsky.embed.gallery#view` embeds in native feed
+  /// rows (`GalleryEmbedView.swift` renders 1–4 items as `FeedPostImageGridView` and 5+ items as a
+  /// fixed-height horizontal scroll strip of aspect-clamped tiles).
+  ///
+  /// Pools `GalleryTileView` items lazily, paints Nuke memory-cached thumbnails synchronously on
+  /// frame 0 with the exact `GalleryEmbedView` cache key, cancels stale async loads on reuse, and
+  /// routes tile taps to `EnhancedImageViewer` via `onSelectImage`. `FeedPostGalleryScrubber` shows
+  /// which photo the carousel is at and steps through them.
+  @MainActor
+  final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
   nonisolated static let itemSpacing: CGFloat = Space.sm
   nonisolated static let minItemAspectRatio: CGFloat = 2.0 / 3.0
   nonisolated static let maxItemAspectRatio: CGFloat = 3.0 / 2.0
@@ -41,6 +42,15 @@ final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
   private var accessibilityElementCount = -1
   private var lastGalleryIdentity: String?
   private var cornerRadius: Radius = .md
+    private var scrubber: FeedPostGalleryScrubber?
+    /// The photo the scrubber went to, until something else scrolls the carousel. The last photos can't
+    /// reach the leading edge, so the offset alone doesn't tell which one was chosen.
+    private var chosenIndex: Int?
+    private var chosenOffsetX: CGFloat = 0
+    private var distanceToChosen: CGFloat = 0
+
+    /// Jumps to a photo instead of scrolling to it.
+    var reducesMotion = false
 
   var onSelectImage: ((Int) -> Void)?
 
@@ -49,6 +59,11 @@ final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
     guard tiles.indices.contains(index) else { return nil }
     return tiles[index]
   }
+
+    // periphery:ignore - verified by FeedPostGalleryScrubberTests.
+    var scrubberForTesting: FeedPostGalleryScrubber? { scrubber }
+    // periphery:ignore - verified by FeedPostGalleryScrubberTests.
+    var scrollViewForTesting: UIScrollView { scrollView }
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -78,7 +93,12 @@ final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
     if scrollView.frame != bounds {
       scrollView.frame = bounds
       loadVisibleTilesIfNeeded()
+        updateScrubberPosition()
     }
+      if let scrubber, !scrubber.isHidden {
+        let target = scrubber.frame(inCarousel: bounds)
+        if scrubber.frame != target { scrubber.frame = target }
+      }
   }
 
     /// The caller's pre-parsed thumbnail URL for `index`, or `nil` when the caller supplied none for it.
@@ -118,6 +138,7 @@ final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
       let identity = Self.galleryIdentity(images: images, thumbURLs: thumbURLs)
     if lastGalleryIdentity != identity {
       lastGalleryIdentity = identity
+        forgetChosenPhoto()
       if scrollView.contentOffset != .zero {
         scrollView.setContentOffset(.zero, animated: false)
       }
@@ -149,7 +170,6 @@ final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
           index: index,
           totalCount: count,
           targetSize: targetFrame.size,
-          counterFont: typography.altBadgeRegular,
           colors: colors,
           loadImmediately: loadImmediately
         )
@@ -169,15 +189,89 @@ final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
       scrollView.contentSize = targetContentSize
     }
     activeCount = count
+      configureScrubber(typography: typography, colors: colors)
     if accessibilityElementCount != count || accessibilityElements == nil {
       accessibilityElementCount = count
-      accessibilityElements = count > 0 ? Array(tiles[0..<count]) : []
+        var elements: [UIView] = Array(tiles[0..<count])
+        if count > 1, let scrubber { elements.append(scrubber) }
+        accessibilityElements = elements
     }
   }
 
   func scrollViewDidScroll(_ scrollView: UIScrollView) {
     loadVisibleTilesIfNeeded()
+      forgetChosenPhotoIfMovingAway()
+      updateScrubberPosition()
   }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+      forgetChosenPhoto()
+      updateScrubberPosition()
+    }
+
+    // MARK: - Scrubber
+
+    private func configureScrubber(typography: FeedRowTypography, colors: NativeFeedRowCardColors) {
+      guard activeCount > 1 else {
+        scrubber?.isHidden = true
+        return
+      }
+      let scrubber = ensureScrubber()
+      scrubber.apply(font: typography.altBadgeRegular, colors: colors)
+      if scrubber.isHidden {
+        scrubber.isHidden = false
+        setNeedsLayout()
+      }
+      updateScrubberPosition()
+    }
+
+    private func ensureScrubber() -> FeedPostGalleryScrubber {
+      if let scrubber { return scrubber }
+      let created = FeedPostGalleryScrubber()
+      created.onSelectIndex = { [weak self] index in self?.scrollToPhoto(at: index) }
+      addSubview(created)
+      scrubber = created
+      return created
+    }
+
+    private var maximumOffsetX: CGFloat { max(0, scrollView.contentSize.width - scrollView.bounds.width) }
+
+    /// The photo the scrubber says the carousel is at: the one it went to, or else the first that is at
+    /// least half in view. At the end of the carousel that is the last photo.
+    private var currentIndex: Int {
+      if let chosenIndex, chosenIndex < activeCount { return chosenIndex }
+      let offset = scrollView.contentOffset.x
+      if scrollView.bounds.width > 0, maximumOffsetX > 0, offset >= maximumOffsetX - 1 { return activeCount - 1 }
+      return tiles.prefix(activeCount).firstIndex { $0.frame.midX > offset } ?? max(0, activeCount - 1)
+    }
+
+    private func updateScrubberPosition() {
+      guard let scrubber, activeCount > 1 else { return }
+      scrubber.show(index: currentIndex, of: activeCount)
+    }
+
+    private func scrollToPhoto(at index: Int) {
+      guard index < activeCount else { return }
+      chosenIndex = index
+      chosenOffsetX = min(tiles[index].frame.minX, maximumOffsetX)
+      distanceToChosen = abs(scrollView.contentOffset.x - chosenOffsetX)
+      let animates = window != nil && !reducesMotion && !UIAccessibility.isReduceMotionEnabled
+      scrollView.setContentOffset(CGPoint(x: chosenOffsetX, y: 0), animated: animates)
+      updateScrubberPosition()
+    }
+
+    private func forgetChosenPhoto() {
+      chosenIndex = nil
+    }
+
+    /// VoiceOver scrolls the carousel without a drag. Only the scrubber's own scroll keeps getting
+    /// closer to the photo it chose.
+    private func forgetChosenPhotoIfMovingAway() {
+      guard chosenIndex != nil else { return }
+      let distance = abs(scrollView.contentOffset.x - chosenOffsetX)
+      if distance > distanceToChosen + 1 { chosenIndex = nil }
+      distanceToChosen = distance
+    }
 
   private func loadVisibleTilesIfNeeded() {
     guard activeCount > 0, loadedTileCount < activeCount else { return }
@@ -201,6 +295,8 @@ final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
     onSelectImage = nil
     currentImages = []
     lastGalleryIdentity = nil
+      forgetChosenPhoto()
+      scrubber?.cancelDrag()
     activeCount = 0
     loadedTileCount = 0
     if scrollView.contentOffset != .zero {
@@ -236,6 +332,7 @@ final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
     guard !tile.isHidden else { return nil }
     let visibleRect = CGRect(origin: scrollView.contentOffset, size: scrollView.bounds.size)
     if !visibleRect.intersects(tile.frame), scrollView.bounds.width > 0 {
+        forgetChosenPhoto()
       scrollView.scrollRectToVisible(tile.frame, animated: false)
     }
     tile.loadImageIfNeeded()
@@ -276,7 +373,6 @@ final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
   @MainActor
   private final class GalleryTileView: UIView {
     private let imageView = UIImageView()
-    private let counterLabel = UILabel()
     private var errorGlyph: UIImageView?
     private var task: ImageTask?
     private var requestToken = 0
@@ -284,10 +380,7 @@ final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
     private var pendingTargetSize: CGSize = .zero
     private var errorTintColor: UIColor = .secondaryLabel
     private(set) var hasRequestedImage = false
-    private var lastCounterFont: UIFont?
-    private var lastCounterText: String?
     private var lastLaidOutBounds: CGSize = .zero
-    private var needsCounterLayout = false
     private var tileIndex = 0
     private var tileTotalCount = 0
     private var altText = ""
@@ -317,12 +410,6 @@ final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
       imageView.clipsToBounds = true
       addSubview(imageView)
 
-      counterLabel.textAlignment = .center
-      counterLabel.clipsToBounds = true
-      counterLabel.isUserInteractionEnabled = false
-      counterLabel.isAccessibilityElement = false
-      addSubview(counterLabel)
-
       let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
       addGestureRecognizer(tap)
 
@@ -343,7 +430,6 @@ final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
         index: Int,
         totalCount: Int,
         targetSize: CGSize,
-        counterFont: UIFont,
         colors: NativeFeedRowCardColors,
         loadImmediately: Bool
       ) {
@@ -359,28 +445,6 @@ final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
       tileTotalCount = totalCount
       altText = image.alt
       isConfigured = true
-
-      let counterText = "\(index + 1)/\(totalCount)"
-      if lastCounterText != counterText {
-        lastCounterText = counterText
-        counterLabel.text = counterText
-        needsCounterLayout = true
-      }
-      if lastCounterFont !== counterFont {
-        lastCounterFont = counterFont
-        counterLabel.font = counterFont
-        needsCounterLayout = true
-      }
-      if counterLabel.textColor !== colors.mediaBadgeForeground {
-        counterLabel.textColor = colors.mediaBadgeForeground
-      }
-      if counterLabel.backgroundColor !== colors.mediaBadgeBackground {
-        counterLabel.backgroundColor = colors.mediaBadgeBackground
-      }
-      if counterLabel.isHidden {
-        counterLabel.isHidden = false
-        needsCounterLayout = true
-      }
 
       if let task {
         task.cancel()
@@ -398,7 +462,7 @@ final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
       } else if imageView.image != nil {
         imageView.image = nil
       }
-      if needsCounterLayout || bounds.size != lastLaidOutBounds { setNeedsLayout() }
+        if bounds.size != lastLaidOutBounds { setNeedsLayout() }
     }
 
     func loadImageIfNeeded() {
@@ -458,7 +522,6 @@ final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
 
     override func layoutSubviews() {
       super.layoutSubviews()
-      let boundsChanged = bounds.size != lastLaidOutBounds
       lastLaidOutBounds = bounds.size
       if imageView.frame != bounds {
         imageView.frame = bounds
@@ -472,23 +535,6 @@ final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
           height: side
         )
         if errorGlyph.frame != target { errorGlyph.frame = target }
-      }
-      if !counterLabel.isHidden, bounds.width > 0, bounds.height > 0, boundsChanged || needsCounterLayout {
-        needsCounterLayout = false
-        let intrinsic = counterLabel.intrinsicContentSize
-        let w = ceil(intrinsic.width) + Space.sm * 2
-        let h = ceil(intrinsic.height) + Space.hairline * 2
-        let inset = Space.xs
-        let target = CGRect(
-          x: max(inset, bounds.width - inset - w),
-          y: inset,
-          width: w,
-          height: h
-        )
-        if counterLabel.frame != target {
-          counterLabel.frame = target
-          counterLabel.applyCatbirdCapsuleRadius()
-        }
       }
     }
 

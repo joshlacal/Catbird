@@ -581,7 +581,7 @@ final class AppState {
   @ObservationIgnored let feedFilterSettings: FeedFilterSettings
 
   /// Notification manager for handling push notifications
-  @ObservationIgnored let notificationManager = NotificationManager()
+  @ObservationIgnored var notificationManager = NotificationManager()
 
   /// Activity subscription manager for app-level access
   @ObservationIgnored
@@ -628,6 +628,9 @@ final class AppState {
   var totalMessagesUnreadCount: Int {
     chatUnreadCount + mlsUnreadCount
   }
+
+  /// Centralized OS app icon and macOS Dock badge coordinator for this account
+  @MainActor @ObservationIgnored lazy var badgeCoordinator: AppBadgeCoordinator = makeBadgeCoordinator()
 
   /// Chat manager for handling Bluesky chat operations
   @ObservationIgnored let chatManager: ChatManager
@@ -984,7 +987,6 @@ final class AppState {
     graphManager.cancelInFlightCacheRefreshes()
     ageAccess.suspend()
     timedMuteManager.deactivate()
-    onboardingManager.cancelAllDetachedCommitTasks()
     feedFeedbackManager.discardPending()
     trendingTopicMediaStore.invalidateForSuspension()
     settingsUpdateDebounceTimer?.invalidate()
@@ -1085,6 +1087,7 @@ final class AppState {
     mlsStartupTask = nil
     startMLSIfEnabled()
     scheduleGraphCacheHydration()
+    badgeCoordinator.reconcile(force: true)
   }
 
   /// Whether MLS / Spaces runtime work is permitted for this account: encrypted chat is on
@@ -1159,6 +1162,7 @@ final class AppState {
     let retirement = Task { @MainActor [self] in
       try await suspendForAccountSwitch()
       ageAccess.suspend()
+      notificationManager.clearLocalNotificationState()
     }
     accountRetirementTask = retirement
     try await retirement.value
@@ -1248,7 +1252,6 @@ final class AppState {
     graphManager.cancelInFlightCacheRefreshes()
     ageAccess.suspend()
     timedMuteManager.deactivate()
-    onboardingManager.cancelAllDetachedCommitTasks()
     feedFeedbackManager.discardPending()
     trendingTopicMediaStore.invalidateForSuspension()
     settingsUpdateDebounceTimer?.invalidate()
@@ -1285,6 +1288,7 @@ final class AppState {
     circleCapabilityProbeState = .notStarted
     circleCapability = .unknown
     circleEnablementUnconfirmed = false
+    resetUnreadCountsForAccountCleanup()
 
     Task {
       await coordinator?.close()
@@ -1752,13 +1756,15 @@ final class AppState {
       return cached
     }
     let crypto = coordinator.circleCrypto()
+    let epochs = RepoAuthorEpochResolver.live(client: client)
     let manager = CircleKeyManager(
       crypto: crypto,
       // I5: the account's one store, shared with every manager made for
       // this DID (including one a closed coordinator still holds).
       store: CircleKeyStoreRegistry.shared.store(accountDID: userDID) { SystemCircleKeychain() },
       transport: GatewayCircleTransport(client: client),
-      ownerDID: accountDID
+      ownerDID: accountDID,
+      memberHead: { try await epochs.currentHead(did: $0) }
     )
     let context = CircleEncryptionContext(
       keyManager: manager,
@@ -1780,15 +1786,28 @@ final class AppState {
   /// Circles this account owns that wait for the owner (`resumeOwnedCircles`).
   private(set) var circleAttention: [SpaceRef: CircleAttention] = [:]
   @ObservationIgnored private var circleResume: Task<Void, Never>?
+  @ObservationIgnored private var circleRefreshThrottle = CircleRefreshThrottle()
+
+  /// `resumeOwnedCircles` while the app stays open: when it returns to the
+  /// foreground and when a Circle feed loads. At most once per
+  /// `CircleRefreshThrottle.interval`, counted from the last run of either.
+  @MainActor
+  func refreshOwnedCirclesIfDue() async {
+    // Before the chat library is up nothing can run, so nothing is counted.
+    guard circleEncryptionContext() != nil, circleRefreshThrottle.isDue(account: userDID, now: Date()) else { return }
+    await resumeOwnedCircles()
+  }
 
   /// Finishes open member and key changes in the encrypted Circles this account
-  /// owns, on launch and after a device or recovery method lost access. A call
+  /// owns and gives members who published new keys their access back, on launch
+  /// and after a device or recovery method lost access. A call
   /// while one runs waits for it and then runs again, so a change made meanwhile
   /// is never missed.
   @MainActor
   func resumeOwnedCircles() async {
     let previous = circleResume
     let account = userDID
+    if circleEncryptionContext() != nil { circleRefreshThrottle.recordRun(account: account, at: Date()) }
     let task = Task { @MainActor [weak self] in
       await previous?.value
       guard let self, self.userDID == account else { return }
@@ -4389,6 +4408,7 @@ final class AppState {
     mlsConversationsDidChange += 1
     mlsSyncIncompleteConversationIDs = []
     mlsUnreadCount = 0
+    badgeCoordinator.updateMLSUnread(0)
     circleEncryptionCache.reset()
     circleOpenerCache.reset()
     await CircleKeyStoreRegistry.shared.invalidate(accountDID: userDID)
@@ -4484,6 +4504,9 @@ final class AppState {
   /// Marks every MLS conversation as read up to its latest known sequence number and refreshes unread counts.
   @MainActor
   func markAllMLSConversationsAsRead() async -> Bool {
+    ChatInboxTriageStore.clearAllManualUnread(accountDID: userDID)
+    updateChatUnreadCount()
+    updateMLSUnreadCount()
     guard isMLSRuntimeAllowed else { return true }
     guard let coordinator = await getOrOpenMLSCoordinator() else {
       return mlsConversations.isEmpty
@@ -4913,6 +4936,7 @@ final class AppState {
       ) { [weak self] _ in
         Task { @MainActor [weak self] in
           guard let self else { return }
+          self.badgeCoordinator.reconcile(force: true)
           self.notificationManager.scheduleUnreadCheck()
           self.scheduleGraphCacheHydration()
           self.resumeCircleStoryWork()
@@ -4930,6 +4954,7 @@ final class AppState {
       ) { [weak self] _ in
         Task { @MainActor [weak self] in
           guard let self else { return }
+          self.badgeCoordinator.reconcile(force: true)
           self.notificationManager.scheduleUnreadCheck()
           self.scheduleGraphCacheHydration()
           self.resumeCircleStoryWork()
@@ -4942,32 +4967,45 @@ final class AppState {
     #endif
   }
 
-  /// Update chat unread count from chat manager
+  /// Update chat unread count from chat manager plus any unmuted manually-unread Bluesky threads.
   @MainActor
   func updateChatUnreadCount() {
-    let newCount = chatManager.totalUnreadCount
+    let manualUnreadIDs = ChatInboxTriageStore.manualUnreadIDs(accountDID: userDID)
+    let extraManualUnread = chatManager.acceptedConversations.reduce(0) { sum, convo in
+      guard !convo.muted, convo.unreadCount == 0, manualUnreadIDs.contains(convo.id) else {
+        return sum
+      }
+      return sum + 1
+    }
+    let newCount = chatManager.totalUnreadCount + extraManualUnread
     if chatUnreadCount != newCount {
       chatUnreadCount = newCount
       logger.debug("Chat unread count updated: \(newCount)")
     }
+    badgeCoordinator.updateChatUnread(chatUnreadCount)
   }
 
   /// Update MLS unread count from current canonical conversation projection, leaving out
-  /// muted conversations
+  /// muted conversations and including manually-unread unmuted conversations.
   @MainActor
   func updateMLSUnreadCount() {
     let account = userDID
+    let manualUnreadIDs = ChatInboxTriageStore.manualUnreadIDs(accountDID: account)
     let unreadCountTotal = ChatUnreadBadge.total(
-      mlsConversations.map {
+      mlsConversations.map { convo in
         (
-          unread: $0.unreadCount,
-          isMuted: MLSConversationMuteStore.isMuted(accountDID: account, conversationID: $0.id)
+          unread: ChatUnreadBadge.effectiveUnread(
+            serverUnread: convo.unreadCount,
+            isManuallyUnread: manualUnreadIDs.contains(convo.id)
+          ),
+          isMuted: MLSConversationMuteStore.isMuted(accountDID: account, conversationID: convo.id)
         )
       })
     if mlsUnreadCount != unreadCountTotal {
       mlsUnreadCount = unreadCountTotal
       logger.debug("MLS unread count updated: \(unreadCountTotal)")
     }
+    badgeCoordinator.updateMLSUnread(mlsUnreadCount)
   }
 
   // MARK: - MLS (Encrypted Messaging)
@@ -6181,7 +6219,7 @@ final class AppState {
       return nil
     }
     let subscriptions = stored.labelers
-    let labelerDIDs = subscriptions.map { $0.did.didString() }
+    let labelerDIDs = effectiveModerationLabelerDIDs(from: subscriptions)
     moderationLabelerDIDs = labelerDIDs
     seedModerationDefinitionsFromDisk(labelerDIDs: labelerDIDs)
     applyModerationPolicy(

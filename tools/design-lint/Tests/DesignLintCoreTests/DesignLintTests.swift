@@ -1060,4 +1060,26 @@ struct DesignLintTests {
     let pkgViolations = linter.lint(source: src, relativePath: "Packages/CatbirdDesignSystem/Sources/Tokens.swift")
     #expect(pkgViolations.filter { $0.rule == LintRuleID.rawTransition.rawValue }.isEmpty)
   }
+
+  @Test("Scopes widget primitive raw_corner_radius and raw_font exemptions to CatbirdSharedUI")
+  func catbirdSharedUIPrimitiveExemptions() {
+    let sharedUI = FileRuleExemptions.forPath(
+      "Packages/CatbirdShared/Sources/CatbirdSharedUI/WidgetDesignPrimitives.swift"
+    )
+    #expect(sharedUI.exemptRules.contains(.rawCornerRadius))
+    #expect(sharedUI.exemptRules.contains(.rawFont))
+    #expect(!sharedUI.exemptRules.contains(.rawColor))
+
+    let feedWidget = FileRuleExemptions.forPath("CatbirdFeedWidget/Shared/WidgetDesignSystem.swift")
+    #expect(!feedWidget.exemptRules.contains(.rawCornerRadius))
+    #expect(!feedWidget.exemptRules.contains(.rawFont))
+    #expect(feedWidget.exemptRules.contains(.rawColor))
+
+    let notifWidget = FileRuleExemptions.forPath(
+      "CatbirdNotificationWidget/NotificationWidgetDesignSystem.swift"
+    )
+    #expect(!notifWidget.exemptRules.contains(.rawCornerRadius))
+    #expect(!notifWidget.exemptRules.contains(.rawFont))
+    #expect(notifWidget.exemptRules.contains(.rawColor))
+  }
 }

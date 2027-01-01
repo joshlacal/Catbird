@@ -143,7 +143,9 @@ struct ChatSettingsView: View {
   private var settingsContent: some View {
     SettingsFocusedForm(initialFocus: requestedFocus, isReady: isFocusReady) {
       SettingsScopeSection()
+      SettingsPersistenceStatusSection(settings: appState.appSettings)
       encryptedChatSection
+      encryptedChatSafetySection
       privacySection
       encryptedChatLinksSection
       if isOptedIn && !isLoadingOptInStatus {
@@ -321,6 +323,29 @@ struct ChatSettingsView: View {
     return EncryptedChatAccessSection(
       isOptedIn: optInBinding, busy: isLoadingOptInStatus || isTogglingOptIn, missingGrant: missingGrant
     ) { toggleOptInStatus(true) }
+  }
+
+  @ViewBuilder
+  private var encryptedChatSafetySection: some View {
+    if isOptedIn && !isLoadingOptInStatus {
+      Section {
+        Toggle(
+          "Scan Encrypted Chat Images",
+          isOn: Binding(
+            get: { appState.appSettings.sensitiveContentScanningEnabled },
+            set: { appState.appSettings.sensitiveContentScanningEnabled = $0 }
+          )
+        )
+        .disabled(!appState.appSettings.canEditPersistedSettings)
+        .settingsControl(.init(rawValue: "messages.sensitiveContentScanning"))
+      } header: {
+        Text("Encrypted Chat Safety")
+      } footer: {
+        Text(
+          "Scans decrypted chat images on this device and blurs potentially sensitive photos before you view them. Photos never leave your device."
+        )
+      }
+    }
   }
 
   @ViewBuilder
@@ -833,7 +858,7 @@ struct ChatDataExportView: View {
 
   var body: some View {
     NavigationStack {
-      VStack(spacing: 20) {
+      VStack(spacing: Space.xl) {
         Image(systemName: "square.and.arrow.up.circle")
           .appFont(size: 64)
           .foregroundStyle(.tint)
@@ -847,7 +872,7 @@ struct ChatDataExportView: View {
           .multilineTextAlignment(.center)
           .foregroundStyle(.secondary)
 
-        VStack(spacing: 12) {
+        VStack(spacing: Space.md) {
           if let fileSize {
             Text("File size: \(fileSize.formatted(.byteCount(style: .file)))", comment: "Exported chat data file size label (%@ = formatted byte count)")
               .appFont(AppTextRole.caption)

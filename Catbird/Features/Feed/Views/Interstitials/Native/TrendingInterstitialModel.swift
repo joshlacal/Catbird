@@ -47,7 +47,7 @@ struct TrendingInterstitialModel {
   let showTopics: Bool
   let showVideos: Bool
   let effectiveSource: TrendingTopicsSource
-  let canSwitchTopicSource: Bool
+    let availableSources: Set<TrendingTopicsSource>
   let topicsHeading: String
   let topics: [Topic]
   /// Previews the account's policy lets the carousel list.
@@ -56,7 +56,7 @@ struct TrendingInterstitialModel {
   let policy: ModerationPolicy
 
   static let empty = TrendingInterstitialModel(
-    showTopics: false, showVideos: false, effectiveSource: .global, canSwitchTopicSource: false,
+      showTopics: false, showVideos: false, effectiveSource: .global, availableSources: [],
     topicsHeading: TrendingInterstitialLayoutEngine.topicsHeading,
     topics: [], videos: [], videosState: .hidden, policy: .failClosed)
 
@@ -69,20 +69,15 @@ struct TrendingInterstitialModel {
 
     let mutedWords = (try? appState.preferencesManager.getLocalPreferences())?.mutedWords ?? []
     let preparedClusterTrends = ClusterTrendFilter.prepare(content.clusterTrends, mutedWords: mutedWords)
-    let hasClusterTrends = !preparedClusterTrends.isEmpty
-    let hasGlobalTrends = !content.trends.isEmpty
-    let canSwitchTopicSource = hasClusterTrends && hasGlobalTrends
+      var availableSources = Set<TrendingTopicsSource>()
+      if !content.trends.isEmpty { availableSources.insert(.global) }
+      if !preparedClusterTrends.isEmpty { availableSources.insert(.communities) }
     let requestedSource = appState.appSettings.resolvedTrendingTopicsSource
-    let effectiveSource: TrendingTopicsSource
-    if requestedSource == .communities && hasClusterTrends {
-      effectiveSource = .communities
-    } else if requestedSource == .global && hasGlobalTrends {
-      effectiveSource = .global
-    } else if hasClusterTrends {
-      effectiveSource = .communities
-    } else {
-      effectiveSource = .global
-    }
+      // Only fall back when there is at most one available list. Leave the
+      // reader's preference intact for the next refresh.
+      let effectiveSource =
+        availableSources.contains(requestedSource)
+        ? requestedSource : availableSources.first ?? .global
 
     let topicsHeading = effectiveSource == .communities
       ? TrendingInterstitialLayoutEngine.communitiesTopicsHeading
@@ -113,7 +108,7 @@ struct TrendingInterstitialModel {
     }
     return TrendingInterstitialModel(
       showTopics: showTopics, showVideos: showVideos,
-      effectiveSource: effectiveSource, canSwitchTopicSource: canSwitchTopicSource,
+        effectiveSource: effectiveSource, availableSources: availableSources,
       topicsHeading: topicsHeading, topics: topics, videos: videos,
       videosState: videosState, policy: policy)
   }
@@ -126,7 +121,7 @@ struct TrendingInterstitialModel {
     // participants (trend actors first, then preview authors).
     let categoryName = item.eyebrowText
     let description = item.description
-    let postCount = item.postCount > 0 ? postCountText(item.postCount) : nil
+      let postCount = item.postCount.flatMap { $0 > 0 ? postCountText($0) : nil }
     let participants = artwork.participants
     return Topic(
       item: item,

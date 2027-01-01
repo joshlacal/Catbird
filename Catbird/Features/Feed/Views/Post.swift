@@ -45,7 +45,6 @@ struct Post: View, Equatable {
     @Environment(AppState.self) private var appState
     @Environment(\.adultContentEnabled) private var adultContentEnabled
     @Environment(\.invalidateFeedRowHeight) private var invalidateFeedRowHeight
-  @Environment(\.requestedPostTranslation) private var requestedPostTranslation
     @Environment(\.catbirdTheme) private var catbirdTheme
     @State private var bluemojiEnriched: AttributedString?
     // Base styled text is cached in PostStyledTextCache.shared avoiding @State writes and re-renders
@@ -89,6 +88,26 @@ struct Post: View, Equatable {
     private var sourceLanguages: [Locale.Language] {
         post.langs?.map { $0.lang } ?? []
     }
+
+  private var selectableSourceLanguages: [Locale.Language] {
+    Self.selectableSourceLanguages(declared: sourceLanguages, target: targetLanguage)
+  }
+
+  /// The languages the reader can pick after a translation failed: the ones the post names, or else
+  /// the common ones.
+  nonisolated static func selectableSourceLanguages(
+    declared: [Locale.Language], target: Locale.Language
+  ) -> [Locale.Language] {
+    if !declared.isEmpty {
+      return declared
+    }
+    let targetBase = target.baseLanguageCode?.lowercased()
+    let fallbackCodes = ["en", "es", "ja", "fr", "de", "pt", "ko", "zh-Hans"]
+    return fallbackCodes.compactMap { code in
+      let language = Locale.Language(identifier: code)
+      return language.baseLanguageCode?.lowercased() == targetBase ? nil : language
+    }
+  }
     
     private var targetLanguage: Locale.Language {
         locale.language
@@ -142,10 +161,10 @@ struct Post: View, Equatable {
         }()
         let displayString = displayAttributedString(base: baseForBody, key: key)
 
-        VStack(alignment: .leading, spacing: 6) {
+    VStack(alignment: .leading, spacing: Space.sm) {
             // Main post content with translation inline
             if !post.text.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Space.xs) {
                     // Show translated text or original text
                     #if os(iOS)
                     if useUIKitSelectableText && isSelectable {
@@ -231,10 +250,6 @@ struct Post: View, Equatable {
             showLanguageSelection = false
             bluemojiEnriched = nil
     }
-    .onAppear {
-      guard let requestedPostTranslation, requestedPostTranslation.consume(for: post) else { return }
-      toggleTranslation()
-        }
         .task(id: BluemojiTaskKey(styledTextKey: key, adultContentEnabled: adultContentEnabled)) {
             let base = PostStyledTextCache.shared.get(for: key) ?? baseForBody
             if bluemojiEnriched != nil { bluemojiEnriched = nil }
@@ -252,7 +267,7 @@ struct Post: View, Equatable {
         .deferredPresentations(when: showLanguageSelection) { anchor in
             anchor
                 .confirmationDialog("Select Language", isPresented: $showLanguageSelection, titleVisibility: .visible) {
-                    ForEach(sourceLanguages, id: \.languageCode) { language in
+          ForEach(selectableSourceLanguages, id: \.languageCode) { language in
                         Button(languageName(for: language)) {
                             Task {
                                 await setupTranslation(sourceLanguage: language)
@@ -266,19 +281,29 @@ struct Post: View, Equatable {
                 }
         }
 
-            // Translation error with enhanced styling
-            if let error = translationError {
-                Text(error)
-                    .appFont(AppTextRole.caption)
-                    .foregroundStyle(catbirdTheme.semantic(.danger))
-                    .padding(8)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(Color.red.opacity(0.1))
-                    )
-            }
+    // Translation error with actionable recovery controls
+    if let error = translationError {
+      PostTranslationErrorBanner(
+        message: error,
+        onRetry: retryTranslation,
+        onSelectLanguage: {
+          showLanguageSelection = true
+        }
+      )
+      .padding(.horizontal, Self.bodyTextInset)
+    }
     // Out-of-band `post.tags` stay hidden on public posts (used for search/mute indexing only).
         }
+
+  private func retryTranslation() {
+    withoutRevealAnimation {
+      translationError = nil
+      showTranslation = false
+      translationConfig = nil
+      shouldPrepareTranslation = false
+    }
+    toggleTranslation()
+  }
     
     private var sourceLanguageNames: String {
         sourceLanguages
@@ -917,4 +942,43 @@ enum PostTranslationGate {
             .replacingOccurrences(of: #"#\S+"#, with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
+}
+
+private struct PostTranslationErrorBanner: View {
+  let message: String
+  let onRetry: () -> Void
+  let onSelectLanguage: () -> Void
+
+  @Environment(\.catbirdTheme) private var theme
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      HStack(alignment: .top, spacing: Space.sm) {
+        Image(systemName: "exclamationmark.triangle.fill")
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(theme.semantic(.danger))
+          .accessibilityHidden(true)
+
+        Text(message)
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(theme.text(.primary))
+          .fixedSize(horizontal: false, vertical: true)
+      }
+
+      HStack(spacing: Space.sm) {
+        Button(action: onRetry) {
+          Text("Retry", comment: "Button to retry failed post translation")
+        }
+        .buttonStyle(.catbird(.muted, size: .sm))
+
+        Button(action: onSelectLanguage) {
+          Text("Language", comment: "Button to choose a different source language for translation")
+        }
+        .buttonStyle(.catbird(.quiet, size: .sm))
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(Space.sm)
+    .catbirdCard(.notice(.danger), radius: .sm)
+  }
 }

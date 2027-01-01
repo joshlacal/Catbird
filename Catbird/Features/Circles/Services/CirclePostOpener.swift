@@ -102,7 +102,7 @@ enum CircleOpenedItem: Sendable {
 actor CirclePostOpener {
   static let defaultMaxConcurrentOpens = 2
 
-  private struct Envelope: Sendable {
+  struct Envelope: Sendable {
     let uri: ATProtocolURI
     let cid: CIDString
     let author: AppBskyActorDefs.ProfileViewBasic
@@ -115,9 +115,9 @@ actor CirclePostOpener {
     let labels: [ComAtprotoLabelDefs.Label]?
   }
 
-  private let logger = Logger(subsystem: "blue.catbird", category: "CirclePostOpener")
+  let logger = Logger(subsystem: "blue.catbird", category: "CirclePostOpener")
   private let crypto: any CircleCrypto
-  private let keys: CircleKeyManager
+  let keys: CircleKeyManager
   private let epochs: any AuthorEpochResolver
   private let accountDID: String
   private let cache: CircleFeedCache
@@ -125,15 +125,15 @@ actor CirclePostOpener {
   private let limiter: CircleOpenLimiter
   private let rawRecords: CircleRawRecordCache
   private var inFlight: [String: Task<Outcome, Never>] = [:]
-  private var failedOpens: [String: Date] = [:]
+  var failedOpens: [String: Date] = [:]
   /// When each Circle's keys were last fully refreshed for a batch. A post
   /// sealed under a version this device has not been sent yet stays pending
   /// across loads; without this every load, page and pull repeated the whole
   /// key sync for that Circle.
-  private var lastKeyRefresh: [String: Date] = [:]
+  var lastKeyRefresh: [String: Date] = [:]
   static let keyRefreshInterval: TimeInterval = 30
   /// The time source for the key-refresh and failed-open windows.
-  private let now: @Sendable () -> Date
+  let now: @Sendable () -> Date
 
   init(
     crypto: any CircleCrypto,
@@ -198,7 +198,7 @@ actor CirclePostOpener {
     do {
       return try await keys.refreshKeys(circle: circle)
     } catch {
-      logger.error("Circles: key refresh failed (\(String(describing: type(of: error)), privacy: .public))")
+      logger.error("Circles: key refresh failed (\(CircleErrorLabel.text(for: error), privacy: .public))")
       return try? await keys.latestLocalVersion(circle: circle)
     }
   }
@@ -261,7 +261,7 @@ actor CirclePostOpener {
     case retryLater
   }
 
-  private func open(envelope: Envelope, circle: CircleSummary) async -> CircleOpenedItem {
+  func open(envelope: Envelope, circle: CircleSummary, bypassFailureMemo: Bool = false) async -> CircleOpenedItem {
     let uri = envelope.uri
     // Guards run before any memo lookup: a memo never vouches for an envelope
     // presented under another Circle or at a non-canonical URI.
@@ -275,12 +275,17 @@ actor CirclePostOpener {
       await register(memo.media, circle: circle, authorDID: envelope.author.did, generation: generation)
       return .post(Self.feedViewPost(envelope, payload: memo), media: memo.media)
     }
-    let flightKey = "\(circle.uri.uriString())|\(uri.uriString())|\(envelope.cid.string)"
+    let flightKey =
+      "\(circle.uri.uriString())|\(uri.uriString())|\(envelope.cid.string)" + (bypassFailureMemo ? "|retry" : "")
     let outcome: Outcome
     if let running = inFlight[flightKey] {
       outcome = await running.value
     } else {
-      let task = Task { await self.perform(envelope: envelope, circle: circle, generation: generation) }
+      let task = Task {
+        await self.perform(
+          envelope: envelope, circle: circle, generation: generation, bypassFailureMemo: bypassFailureMemo
+        )
+      }
       inFlight[flightKey] = task
       outcome = await task.value
       inFlight[flightKey] = nil
@@ -302,7 +307,9 @@ actor CirclePostOpener {
     }
   }
 
-  private func perform(envelope: Envelope, circle: CircleSummary, generation: UUID) async -> Outcome {
+  private func perform(
+    envelope: Envelope, circle: CircleSummary, generation: UUID, bypassFailureMemo: Bool = false
+  ) async -> Outcome {
     let version = UInt64(envelope.record.keyVersion)
 
     let circleKey: Data
@@ -316,15 +323,12 @@ actor CirclePostOpener {
     } catch {
       // I3: the local key store failed (e.g. the Keychain before first
       // unlock). Not a verdict on the post, so not memoized.
-      logger.error("Circles: key lookup failed (\(String(describing: type(of: error)), privacy: .public))")
+      logger.error("Circles: key lookup failed (\(CircleErrorLabel.text(for: error), privacy: .public))")
       return .unavailable
     }
 
     let failureKey = Self.failureKey(envelope, space: circle.uri, circleKey: circleKey)
-    if let failedAt = failedOpens[failureKey] {
-      if now().timeIntervalSince(failedAt) < Self.failedOpenTTL { return .unverifiable }
-      failedOpens[failureKey] = nil
-    }
+    if isBlockedByFailureMemo(failureKey, bypass: bypassFailureMemo) { return .unverifiable }
 
     // Raw-bytes contract: the record exactly as the AppView served it.
     guard let rawRecord = rawRecords.record(uri: envelope.uri, cid: envelope.cid, envelope: envelope.record) else {
@@ -345,7 +349,7 @@ actor CirclePostOpener {
       return .unverifiable
     } catch {
       // Offline or the author's PDS unreachable: not a verification failure.
-      logger.notice("Circles: author epoch unavailable (\(String(describing: type(of: error)), privacy: .public))")
+      logger.notice("Circles: author epoch unavailable (\(CircleErrorLabel.text(for: error), privacy: .public))")
       return .retryLater
     }
     await limiter.acquire()
@@ -366,14 +370,14 @@ actor CirclePostOpener {
       if failure.isMemoizable { failedOpens[failureKey] = now() }
       switch failure {
       case .rejected:
-        logger.notice("Circles: opening a post failed (\(String(describing: type(of: error)), privacy: .public))")
+        logger.notice("Circles: opening a post failed (\(CircleErrorLabel.text(for: error), privacy: .public))")
         return .unverifiable
       case .untrusted, .ownerMismatch:
         logger.warning("Circles: a post's author could not be verified; retried on the next open")
         return .unverifiable
       case .transient:
         logger.notice(
-          "Circles: opening a post is unavailable right now (\(String(describing: type(of: error)), privacy: .public))")
+          "Circles: opening a post is unavailable right now (\(CircleErrorLabel.text(for: error), privacy: .public))")
         return .retryLater
       }
     }
@@ -440,7 +444,7 @@ actor CirclePostOpener {
   }
 
   /// The AAD binds the STANDARD form `at://<author-did>/blue.catbird.circle.post/<tid>`.
-  private static func isCanonical(uri: ATProtocolURI, authorDID: DID) -> Bool {
+  static func isCanonical(uri: ATProtocolURI, authorDID: DID) -> Bool {
     let prefix = "at://\(authorDID.didString())/\(CirclePostSealer.postCollection)/"
     let string = uri.uriString()
     guard string.hasPrefix(prefix) else { return false }

@@ -19,21 +19,21 @@ struct ExternalGif: Equatable, Sendable {
 
   /// `nil` when the link is not one of those sites', or names no video.
   init?(url: URL) {
-    let host = url.host ?? ""
-    if host.contains("tenor.com") {
+    guard let host = ExternalMediaURLPolicy.validatedHost(for: url) else { return nil }
+    if ExternalMediaURLPolicy.hostMatches(host, domain: "tenor.com") {
       guard let video = Self.tenorVideoURL(for: url) else { return nil }
       source = .tenor
       videoURL = video
       key = url.absoluteString
-    } else if host.contains("giphy.com") {
-      guard let id = Self.giphyID(in: url),
-        let video = URL(string: "https://media.giphy.com/media/\(id)/giphy.mp4")
+    } else if ExternalMediaURLPolicy.hostMatches(host, domain: "giphy.com") {
+      guard let giphyIdentifier = Self.giphyID(in: url, host: host),
+        let video = URL(string: "https://media.giphy.com/media/\(giphyIdentifier)/giphy.mp4")
       else { return nil }
       source = .giphy
       videoURL = video
-      key = id
-    } else if host.contains("klipy.com") {
-      guard let video = Self.klipyVideoURL(for: url) else { return nil }
+      key = giphyIdentifier
+    } else if ExternalMediaURLPolicy.isKlipyMediaHost(host) {
+      guard let video = ExternalMediaURLPolicy.klipyVideoURL(for: url) else { return nil }
       source = .klipy
       videoURL = video
       key = video.absoluteString
@@ -70,35 +70,35 @@ struct ExternalGif: Equatable, Sendable {
   }
 
   private static func tenorVideoURL(for url: URL) -> URL? {
-    guard let gifID = url.path.split(separator: "/").first else { return nil }
+    guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+      let rawGifID = components.percentEncodedPath.split(separator: "/").first
+    else { return nil }
+    let gifID = String(rawGifID)
+    guard ExternalMediaURLPolicy.isValidTenorID(gifID) else { return nil }
     let videoID = gifID.replacingOccurrences(of: "AAAAC", with: "AAAPo")
+    guard ExternalMediaURLPolicy.isValidTenorID(videoID) else { return nil }
     return URL(string: "https://media.tenor.com/\(videoID)/video.mp4")
   }
 
-  private static func giphyID(in url: URL) -> String? {
-    let components = url.path.split(separator: "/")
-    func component(after name: Substring) -> Substring? {
-      guard let index = components.firstIndex(of: name), index + 1 < components.count else { return nil }
-      return components[index + 1]
+  private static func giphyID(in url: URL, host: String) -> String? {
+    guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+    let segments = components.percentEncodedPath.split(separator: "/")
+    func segment(after name: Substring) -> Substring? {
+      guard let index = segments.firstIndex(of: name), index + 1 < segments.count else { return nil }
+      return segments[index + 1]
     }
     // media.giphy.com/media/{id}/giphy.gif, giphy.com/gifs/{name}-{id}, giphy.com/embed/{id}
-    if url.host?.contains("media.giphy.com") == true {
-      return component(after: "media").map(String.init)
+    let candidate: String?
+    if ExternalMediaURLPolicy.hostMatches(host, domain: "media.giphy.com") || segments.first == "media" {
+      candidate = segment(after: "media").map(String.init)
+    } else if segments.contains("gifs") {
+      candidate = segment(after: "gifs")?.split(separator: "-").last.map(String.init)
+    } else if segments.contains("embed") {
+      candidate = segment(after: "embed").map(String.init)
+    } else {
+      candidate = nil
     }
-    if url.path.contains("/gifs/") {
-      return component(after: "gifs")?.split(separator: "-").last.map(String.init)
-    }
-    return url.path.contains("/embed/") ? components.last.map(String.init) : nil
-  }
-
-  /// Klipy's `.gif` and `.mp4` files share a directory but not a name, so the composer stores the
-  /// `.gif` address, which other clients can draw, with the video's name in `mp4=`. Older posts link
-  /// the `.mp4` itself.
-  private static func klipyVideoURL(for url: URL) -> URL? {
-    if let name = url.queryParameters?["mp4"], !name.isEmpty {
-      return url.deletingLastPathComponent().appendingPathComponent("\(name).mp4")
-    }
-    let file = url.lastPathComponent.lowercased()
-    return file.hasSuffix(".mp4") || file.hasSuffix(".m4v") ? url : nil
+    guard let candidate, ExternalMediaURLPolicy.isValidGiphyID(candidate) else { return nil }
+    return candidate
   }
 }

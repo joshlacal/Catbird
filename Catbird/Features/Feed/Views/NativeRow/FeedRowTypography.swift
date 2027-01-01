@@ -239,6 +239,10 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
     let translateLabel: UIFont
     /// The size of the globe in front of "Translate from".
     let translateIconSize: CGSize
+    /// The font of the buttons under a failed translation (`AppTextRole.footnote`, semibold).
+    let translationButton: UIFont
+    /// The size of the warning sign in front of the reason a translation failed.
+    let translationErrorIconSize: CGSize
     /// The font of the play glyph over a playable link's thumbnail (`AppTextRole.title3`).
     let playBadge: UIFont
     /// The font that sizes the icon in front of "Play on", which has none of its own in the SwiftUI card.
@@ -253,7 +257,7 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
   let bodyLineSpacing: CGFloat
   let subheadlineLineSpacing: CGFloat
   let captionLineSpacing: CGFloat
-  /// Where the body, name and metadata (handle and time) lines draw at "Tight", which the hosted
+    /// Where the body, name and metadata (handle and time) lines draw at "Tight", which the SwiftUI
   /// row's `appFont` draws at a constant line height; nil at Normal and Relaxed.
   let bodyLine: AppLineHeightPlacement?
   let nameLine: AppLineHeightPlacement?
@@ -311,6 +315,7 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
       caption: UIFont? = nil,
       languageLabel: UIFont? = nil,
       translateLabel: UIFont? = nil,
+      translationButton: UIFont? = nil,
       playBadge: UIFont? = nil,
       playIcon: UIFont? = nil,
       altBadgeRegular: UIFont? = nil,
@@ -383,6 +388,11 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
       self.translateLabel = resolvedTranslateLabel
       let globe = NativeRowSymbolCache.image(systemName: "globe", font: resolvedTranslateLabel, scale: .small)
       self.translateIconSize = globe?.size ?? .zero
+      self.translationButton =
+        translationButton ?? name.withSize(max(10, body.pointSize * (Typography.Size.footnote / Typography.Size.body)))
+      let warning = NativeRowSymbolCache.image(
+        systemName: FeedRowMetrics.translationErrorSymbol, font: resolvedCaption)
+      self.translationErrorIconSize = warning?.size ?? .zero
       let resolvedPlayIcon = playIcon ?? body
       self.playBadge = playBadge ?? name.withSize(name.pointSize * (Typography.Size.title3 / Typography.Size.headline))
       self.playIcon = resolvedPlayIcon
@@ -575,6 +585,7 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
       && lhs.caption == rhs.caption
         && lhs.languageLabel == rhs.languageLabel
         && lhs.translateLabel == rhs.translateLabel
+        && lhs.translationButton == rhs.translationButton
         && lhs.languageLabelParagraphStyle == rhs.languageLabelParagraphStyle
         && lhs.translateLabelParagraphStyle == rhs.translateLabelParagraphStyle
       && lhs.bodyLineSpacing == rhs.bodyLineSpacing
@@ -597,7 +608,7 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
   }
 
   /// `contentSize` is the feed's trait collection's, which `FontManager` caps at the app's Dynamic
-  /// Type limit: the hosted row's environment font, and with it the options glyph and the "·"
+    /// Type limit: the SwiftUI row's environment font, and with it the options glyph and the "·"
   /// separator, follows it rather than the system setting.
   @MainActor
   static func resolved(fontManager: FontManager, boldText: Bool, contentSize: UIContentSizeCategory) -> FeedRowTypography {
@@ -630,6 +641,8 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
         fontManager, size: Typography.Size.micro, weight: .medium, textStyle: .caption2, boldText: boldText)
       let translateLabel = AppUIFont.font(
         fontManager, size: Typography.Size.footnote, weight: .regular, textStyle: .footnote, boldText: boldText)
+      let translationButton = AppUIFont.font(
+        fontManager, size: Typography.Size.footnote, weight: .semibold, textStyle: .footnote, boldText: boldText)
       let playBadge = AppUIFont.font(
         fontManager, size: Typography.Size.title3, weight: .semibold, textStyle: .title3, boldText: boldText)
       let altBadgeRegular = AppUIFont.font(
@@ -641,7 +654,7 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
     let resolved = FeedRowTypography(
       body: body, name: name, metadata: metadata,
       subheadline: subheadline, caption: caption,
-        languageLabel: languageLabel, translateLabel: translateLabel,
+        languageLabel: languageLabel, translateLabel: translateLabel, translationButton: translationButton,
         playBadge: playBadge, playIcon: Self.environmentFont(contentSize: contentSize),
       altBadgeRegular: altBadgeRegular, altBadgeLarge: altBadgeLarge,
       bodyLineSpacing: Self.bodyLineSpacing(fontManager: fontManager),
@@ -667,7 +680,7 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
     return resolved
   }
 
-  /// The line spacing the hosted row's `Text` gets from `AppFontModifier`: the spacing of the app's
+    /// The line spacing the SwiftUI row's `Text` gets from `AppFontModifier`: the spacing of the app's
   /// body size scaled by the line-spacing multiplier, the same at every Dynamic Type size. "Tight"
   /// adds none; it tightens the lines with `bodyLine`.
   @MainActor
@@ -677,8 +690,7 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
 
   /// The environment's font in the SwiftUI row: the system body style at `contentSize`.
   static func environmentFont(contentSize: UIContentSizeCategory) -> UIFont {
-    UIFont.preferredFont(
-      forTextStyle: .body, compatibleWith: UITraitCollection(preferredContentSizeCategory: contentSize))
+      AppUIFont.systemEnvironmentFont(forTextStyle: .body, contentSize: contentSize)
   }
 
   /// The options glyph's symbol configuration: the system body style at `contentSize`.

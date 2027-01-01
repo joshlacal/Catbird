@@ -57,10 +57,10 @@ struct PostListPaginationFooterView: View {
     case .loading:
       ProgressView()
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 16)
+        .padding(.vertical, Space.lg)
         .accessibilityLabel("Loading more posts")
     case .failed:
-      VStack(spacing: 8) {
+      VStack(spacing: Space.sm) {
         Text("Couldn’t load more posts.")
           .appFont(AppTextRole.subheadline)
           .foregroundStyle(.secondary)
@@ -69,7 +69,7 @@ struct PostListPaginationFooterView: View {
           .buttonStyle(.catbird(.tonal))
       }
       .frame(maxWidth: .infinity)
-      .padding(.vertical, 16)
+      .padding(.vertical, Space.lg)
     case .end, .hidden:
       EmptyView()
     }
@@ -157,6 +157,9 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
         self.headerSlot.updateContent(header)
       }
     }
+
+    /// Choose the pinned background before installing the first header.
+    var pinnedHeaderBackground: PostListPinnedHeaderView.PinnedBackground = .canvas
 
   /// A header that scrolls with the content until it reaches the navigation bar, then
   /// stays pinned under it (the profile tab picker). Lists without one keep one section.
@@ -262,8 +265,7 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
   /// bar instead of below it, where UIKit's automatic top inset would put it.
   var extendsUnderTopBar = false {
     didSet {
-      guard extendsUnderTopBar != oldValue, isViewLoaded else { return }
-      applyContentInsetBehavior()
+        if extendsUnderTopBar != oldValue, isViewLoaded { applyContentInsetBehavior() }
     }
   }
     /// Alias matching the direct UIKit configuration contract.
@@ -949,7 +951,7 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
   }
 
   func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
-    guard let appState, let client = appState.atProtoClient else { return }
+      guard let appState, appState.atProtoClient != nil else { return }
     let policy = appState.moderationPolicy
     let displayScale = max(collectionView.traitCollection.displayScale, 1)
     for indexPath in indexPaths {
@@ -962,16 +964,16 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
         switch entry {
         case .post(let box):
           await FeedPrefetchingManager.shared.prefetchPostData(
-            post: box.value, client: client, policy: policy, displayScale: displayScale)
+              post: box.value, policy: policy, displayScale: displayScale)
           await Self.prewarmVideo(for: box.value, appState: appState)
         case .feedPost(let box):
           await FeedPrefetchingManager.shared.prefetchPostData(
-            postBox: box, client: client, policy: policy, displayScale: displayScale)
+              postBox: box, policy: policy, displayScale: displayScale)
           await Self.prewarmVideo(for: box.value.post, appState: appState)
         case .bookmark(let box):
           if case .appBskyFeedDefsPostView(let post) = box.value.item {
             await FeedPrefetchingManager.shared.prefetchPostData(
-              post: post, client: client, policy: policy, displayScale: displayScale)
+                post: post, policy: policy, displayScale: displayScale)
             await Self.prewarmVideo(for: post, appState: appState)
           }
         }
@@ -1110,6 +1112,7 @@ extension PostListCollectionController {
     }
     .margins(.all, 0)
     if let collectionView {
+        view.pinnedBackground = pinnedHeaderBackground
         view.update(
           isPinned: isHeaderPinned,
           barHeight: pinnedLayout?.pinInset ?? 0,
@@ -1204,11 +1207,8 @@ extension PostListCollectionController {
     updatePinnedHeaderState()
   }
 
-  /// A list with a pinned header uses the soft top edge, so the blur behind the header fades
-  /// out instead of ending in a line; other lists keep the automatic style. Not the hard edge
-  /// while pinned: it would stay opaque down to the header, but it also takes the touches meant
-  /// for a header inside the scroll view, so the picker could not be used while pinned. The soft
-  /// edge fades out across the header, so the header backs its own translucent controls.
+    /// A soft edge fades behind the pinned controls. A hard edge would intercept taps.
+    /// Lists without a pinned section keep the automatic style.
   private func applyPinnedHeaderEdgeStyle() {
     if #available(iOS 26.0, *), let collectionView {
       let style: UIScrollEdgeEffect.Style = pinnedLayout?.pinnedSection != nil ? .soft : .automatic

@@ -44,21 +44,16 @@ struct NewPostsIndicator: View {
     return .prominent
   }
 
-  private var indicatorTransition: AnyTransition {
-    if reduceMotion {
-      return .opacity
-    }
-    return .asymmetric(
-      insertion: .scale(scale: 0.9).combined(with: .opacity),
-      removal: .opacity
-    )
-  }
-
   var body: some View {
     Group {
       if shouldRender {
         content
-          .transition(indicatorTransition)
+          .catbirdTransition(
+            .asymmetric(
+              insertion: .scale(scale: 0.9).combined(with: .opacity),
+              removal: .opacity
+            )
+          )
           .onAppear {
             indicatorLogger.debug("NewPostsIndicator appeared - count=\(newPostsCount), isVisible=\(isVisible)")
             handleAppear()

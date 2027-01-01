@@ -11,9 +11,27 @@
       content: NativePostSectionContent,
       context: NativePostSectionConfigureContext
     ) -> NativePostEmbedFlags {
-      let flags = activeEmbedFlags(embed, layout: layout, content: content, context: context)
+      let flags =
+        leafEmbedFlags(embed, layout: layout, content: content, context: context)
+        ?? activeEmbedFlags(embed, layout: layout, content: content, context: context)
       hideUnusedEmbeds(keeping: flags)
       return flags
+    }
+
+    /// Shows an embed that a SwiftUI view draws. `nil` for one the row draws itself.
+    private func leafEmbedFlags(
+      _ embed: NativeFeedRowEmbedContent?,
+      layout: FeedRowEmbedLayout?,
+      content: NativePostSectionContent,
+      context: NativePostSectionConfigureContext
+    ) -> NativePostEmbedFlags? {
+      guard case .leaf(let leaf, let quoteContent)? = embed, case .leaf(let frame, let quoteLayout)? = layout
+      else { return nil }
+      showLeaf(leaf, in: .embed, frame: frame, origin: context.origin)
+      if let quoteContent, let quoteLayout {
+        showQuoteCard(quoteContent, layout: quoteLayout, content: content, context: context)
+      }
+      return NativePostEmbedFlags(hasQuoteCard: quoteContent != nil && quoteLayout != nil, hasLeaf: true)
     }
 
     private func activeEmbedFlags(
@@ -121,6 +139,7 @@
       context: NativePostSectionConfigureContext
     ) {
       let card = ensureQuoteCardView()
+      card.reducesMotion = content.actionBarState.reduceMotion
       setFrame(card, to: layout.frame, origin: context.origin)
       card.configure(
         quoteContent, layout: layout, typography: context.typography,
@@ -161,6 +180,7 @@
       context: NativePostSectionConfigureContext
     ) {
       let carousel = ensureGalleryCarouselView()
+      carousel.reducesMotion = content.actionBarState.reduceMotion
       currentPrimaryImages = images
       setFrame(carousel, to: frame, origin: context.origin)
       carousel.configure(
@@ -176,6 +196,7 @@
       if !flags.hasQuoteCard { hideQuoteCardIfNeeded() }
       if !flags.hasVideoEmbed { hideVideoEmbedIfNeeded() }
       if !flags.hasGalleryCarousel { hideGalleryCarouselIfNeeded() }
+      if !flags.hasLeaf, let leaf = leafViews[.embed], leaf.leafID != nil { leaf.clear() }
     }
 
     // MARK: - Lazy Subview Allocation & Hiding

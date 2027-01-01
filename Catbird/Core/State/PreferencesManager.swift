@@ -1327,12 +1327,12 @@ final class PreferencesManager {
 
   @MainActor
   func addLabeler(_ did: DID, expectedAccountDID: String? = nil) async throws {
+    let includeCatbird = includeCatbirdSpamLabelerInHeader
     try await updateSpecificPreferences(preferenceType: "labelers", expectedAccountDID: expectedAccountDID) {
       (current: [AppBskyActorDefs.LabelerPrefItem]?) -> [AppBskyActorDefs.LabelerPrefItem]? in
       var labelers = current ?? []
       guard !labelers.contains(where: { $0.did == did }) else { return nil }
-      guard labelers.count < 19 else { throw PreferencesManagerError.labelerLimitExceeded }
-      labelers.append(.init(did: did))
+      try Self.appendLabeler(did, to: &labelers, includeCatbird: includeCatbird)
       return labelers
     }
   }
@@ -2113,7 +2113,7 @@ final class PreferencesManager {
       uniqueDIDs.compactMap { didString -> AcceptedLabeler? in
         guard let did = try? DID(didString: didString) else { return nil }
         return AcceptedLabeler(did: did, redact: didString == ModerationPrefs.blueskyModerationDID)
-      }.prefix(20)
+      }.prefix(maxAcceptedLabelers)
     )
   }
 
@@ -2123,11 +2123,11 @@ final class PreferencesManager {
   func setIncludeCatbirdSpamLabeler(_ enabled: Bool) async {
     guard includeCatbirdSpamLabelerInHeader != enabled else { return }
     includeCatbirdSpamLabelerInHeader = enabled
-    if let local = try? getLocalPreferences() {
-      await applyAcceptLabelersHeader(from: local)
-    } else if let confirmed = try? confirmedFeedFilterPreferences(), confirmed.accountDID == accountDID {
-      await applyAcceptLabelersHeader(from: confirmed)
+    let prefs = resolvedPreferencesForAcceptLabelersHeader()
+    if let prefs {
+      await applyAcceptLabelersHeader(from: prefs)
     }
+    if !accountDID.isEmpty { storedPreferencesDidChange?(accountDID) }
   }
 
   /// Applies `atproto-accept-labelers` from this account's stored, server-confirmed preferences, so
@@ -2343,18 +2343,6 @@ final class PreferencesManager {
     let storageKey = AppSettingsModel.scopedKey("MutedRepostAuthorDIDs", accountDID: did)
     let saved = sharedDefaults.stringArray(forKey: storageKey) ?? []
     return Set(saved.filter { !$0.isEmpty })
-  }
-
-  /// Atomically persists per-author `originalsOnly` rules to shared defaults across app relaunches.
-  @MainActor
-  func setOriginalsOnlyDIDs(_ dids: Set<String>, for did: String? = nil) {
-    let resolvedDID = did ?? accountDID
-    guard !resolvedDID.isEmpty else { return }
-    let cleaned = Set(dids.filter { !$0.isEmpty })
-    let storageKey = AppSettingsModel.scopedKey("MutedRepostAuthorDIDs", accountDID: resolvedDID)
-    let existing = Set(sharedDefaults.stringArray(forKey: storageKey) ?? [])
-    let merged = existing.union(cleaned)
-    sharedDefaults.set(Array(merged).sorted(), forKey: storageKey)
   }
 }
 

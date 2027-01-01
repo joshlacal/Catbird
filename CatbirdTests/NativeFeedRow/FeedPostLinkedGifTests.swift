@@ -74,28 +74,25 @@
       let url = try #require(URL(string: link))
       let provider = try #require(ExternalMediaSite.provider(for: url))
       #expect(MediaSettings().treatment(for: url) == .consent)
-      #expect(MediaSettings(consents: [provider: .hide]).treatment(for: url) == .hosted)
+      #expect(MediaSettings(consents: [provider: .hide]).treatment(for: url) == .card)
       #expect(MediaSettings(consents: [provider: .allow]).treatment(for: url) == .gif)
       #expect(MediaSettings(playsInPosts: false, consents: [provider: .allow]).treatment(for: url) == .gif)
     }
 
-    @Test("Only a GIF with a video, outside a quoted post, is native")
-    func whichPostsAreNative() throws {
-      func support(_ embed: AppBskyFeedDefs.PostViewEmbedUnion) throws -> NativeFeedRowSupport {
-        let consents = Dictionary(
-          uniqueKeysWithValues: ExternalMediaProvider.allCases.map { ($0, ExternalMediaConsent.allow) })
-        return NativeFeedRowSupport.classify(
-          try FeedRowTestPosts.cachedPost(text: "look", langs: ["en"], embed: embed), moderation: .empty,
-          settings: NativeFeedRowSupport.Settings(
-            isEnabled: true, deviceLanguageCode: "en", preferredContentLanguages: ["en"],
-            showLanguageIndicators: false, showReadingTimeEstimates: false,
-            externalMedia: MediaSettings(consents: consents)))
+    @Test("The row plays a GIF with a video, outside a quoted post; the link's card draws the rest")
+    func whichGifsTheRowDraws() throws {
+      let media = MediaSettings(
+        consents: Dictionary(
+          uniqueKeysWithValues: ExternalMediaProvider.allCases.map { ($0, ExternalMediaConsent.allow) }))
+      func draws(_ embed: AppBskyFeedDefs.PostViewEmbedUnion) -> Bool {
+        NativeFeedRowSupport.supportsEmbed(embed, moderation: .empty, policy: nil, media: media)
       }
-      #expect(try support(FeedRowTestPosts.externalEmbed(uri: Self.tenor)) == .native)
-      #expect(try support(FeedRowTestPosts.recordWithExternalEmbed(uri: Self.tenor)) == .native)
-      #expect(try support(FeedRowTestPosts.externalEmbed(uri: Self.stillKlipy)) == .hosted(.embed))
+      #expect(draws(FeedRowTestPosts.externalEmbed(uri: Self.tenor)))
+      let besideQuote = try FeedRowTestPosts.recordWithExternalEmbed(uri: Self.tenor)
+      #expect(draws(besideQuote))
+      #expect(!draws(FeedRowTestPosts.externalEmbed(uri: Self.stillKlipy)))
       let quoted = try FeedRowTestPosts.quoteEmbed(withExternal: true, externalURI: Self.tenor)
-      #expect(try support(quoted) == .hosted(.embed))
+      #expect(!draws(quoted))
     }
 
     // MARK: - The Space It Gets
@@ -156,7 +153,7 @@
       #expect(quote.frame.minY > frame.maxY)
     }
 
-    @Test("A site not asked about yet has a plain card, and a tap goes to the SwiftUI row")
+    @Test("A site not asked about yet has a plain card, and a tap asks")
     func undecidedSiteAsks() async throws {
       let context = try await PreparedRowContext(consent: .undecided)
       defer { context.tearDown() }
@@ -166,12 +163,12 @@
         Issue.record("Expected a link card")
         return
       }
-      #expect(external.opensInHostedRow)
+      #expect(external.asksToPlay)
       #expect(external.playAttributedText == nil)
     }
 
-    @Test("A GIF that does not load sends only its post to the SwiftUI row, and asks for nothing to play")
-    func failedGifIsHosted() async throws {
+    @Test("A GIF that does not load says so in its own row, and another row keeps its GIF")
+    func failedGifSaysSo() async throws {
       let context = try await PreparedRowContext(consent: .allow)
       defer { context.tearDown() }
       let first = try Self.post(uri: Self.tenor, postKey: "first")
@@ -194,9 +191,15 @@
       failed()
       failed()
       #expect(reconfigures == 1)
-      #expect(context.coordinator.nativeRow(forPostID: first.id) == nil)
-      #expect(context.coordinator.externalMediaRequest(forPostID: first.id) == nil)
-      #expect(context.coordinator.nativeRow(forPostID: second.id) != nil)
+      guard case .leaf(let leaf, nil)? = try context.content(of: first, width: Self.width).embed else {
+        Issue.record("Expected the notice in place of the GIF")
+        return
+      }
+      #expect(leaf.id.variant == "failedGif")
+      guard case .video? = try context.content(of: second, width: Self.width).embed else {
+        Issue.record("The other row must keep its GIF")
+        return
+      }
       cell.prepareForReuse()
     }
 

@@ -156,6 +156,7 @@
       ) { [weak self] _ in
         guard let self else { return }
         Task { @MainActor in
+          self.session.clearAllManualUnread(appState: self.appState)
           _ = await self.appState.chatManager.markAllConversationsAsRead()
           _ = await self.appState.markAllMLSConversationsAsRead()
         }
