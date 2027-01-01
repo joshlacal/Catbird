@@ -237,16 +237,6 @@ enum NavigationFontConfig {
         return finalFont
     }
     
-    /// Creates the custom large title font with Core Text variations (legacy method for backward compatibility)
-    static func createLargeTitleFont() -> UIFont {
-        return createLargeTitleFont(fontManager: resolveActiveFontManager())
-    }
-    
-    /// Creates the custom title font with Core Text variations (legacy method for backward compatibility)
-    static func createTitleFont() -> UIFont {
-        return createTitleFont(fontManager: resolveActiveFontManager())
-    }
-    
     // MARK: - Helper Methods
     
     /// Create a base font with the specified design
@@ -311,11 +301,6 @@ enum NavigationFontConfig {
         return true
     }
     
-    /// Apply custom fonts to a navigation bar appearance (legacy method for backward compatibility)
-    static func applyFonts(to appearance: UINavigationBarAppearance) {
-        applyFonts(to: appearance, fontManager: resolveActiveFontManager())
-    }
-    
     // MARK: - Early Initialization
     
     /// Apply navigation bar appearance proxy early at app launch to prevent font flicker.
@@ -377,12 +362,6 @@ enum NavigationFontConfig {
         }
     }
     
-    /// Force apply fonts to all current navigation bars in the app (legacy method for backward compatibility)
-    /// Call this after theme changes to ensure fonts are respected
-    static func forceApplyToAllNavigationBars() {
-        forceApplyToAllNavigationBars(fontManager: resolveActiveFontManager())
-    }
-    
     /// Perform the actual font update (must be called on main thread)
     private static func performFontUpdate(fontManager: FontManager) {
         signposter.emitEvent("NavFontApply")
@@ -392,11 +371,6 @@ enum NavigationFontConfig {
                 forceUpdateNavigationBarsRecursively(in: window.rootViewController, fontManager: fontManager)
             }
         }
-    }
-    
-    /// Perform the actual font update (must be called on main thread) - legacy method
-    private static func performFontUpdate() {
-        performFontUpdate(fontManager: resolveActiveFontManager())
     }
     
     /// Apply fonts to a specific navigation bar instance (for UIKit views) with FontManager integration
@@ -449,11 +423,6 @@ enum NavigationFontConfig {
         }
     }
     
-    /// Recursively find and update navigation bars with custom fonts - legacy method
-    private static func forceUpdateNavigationBarsRecursively(in viewController: UIViewController?) {
-        forceUpdateNavigationBarsRecursively(in: viewController, fontManager: resolveActiveFontManager())
-    }
-    
     #else
     // macOS stubs - navigation bar customization not available
     static func createLargeTitleFont(fontManager: FontManager) -> NSFont {
@@ -464,24 +433,12 @@ enum NavigationFontConfig {
         return NSFont.systemFont(ofSize: 17, weight: NSFont.Weight.semibold)
     }
 
-    static func createLargeTitleFont() -> NSFont {
-        return createLargeTitleFont(fontManager: FontManager())
-    }
-
-    static func createTitleFont() -> NSFont {
-        return createTitleFont(fontManager: FontManager())
-    }
-
     /// No-op on macOS (no font caching needed for navigation bars)
     static func invalidateCache() {
         // No-op on macOS
     }
 
     static func forceApplyToAllNavigationBars(fontManager: FontManager) {
-        // No-op on macOS
-    }
-
-    static func forceApplyToAllNavigationBars() {
         // No-op on macOS
     }
     #endif

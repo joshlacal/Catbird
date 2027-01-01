@@ -55,9 +55,6 @@
     "Catbird/Core/State/AppStateManager.swift" : {
       "raw_animation" : 2
     },
-    "Catbird/Core/State/ThemeManager.swift" : {
-      "raw_color" : 1
-    },
     "Catbird/Core/UI/AdaptiveGlassEffect.swift" : {
       "raw_color" : 1
     },
@@ -263,7 +260,7 @@
     "deprecated_foreground_color" : 23,
     "off_grid_spacing" : 9,
     "raw_animation" : 15,
-    "raw_color" : 71,
+    "raw_color" : 70,
     "raw_corner_radius" : 11,
     "raw_font" : 29,
     "raw_spacing" : 86,
@@ -276,5 +273,5 @@
     "swiftlint.no_raw_text_style_font" : 10
   },
   "schemaVersion" : 1,
-  "totalViolations" : 285
+  "totalViolations" : 284
 }
