@@ -152,13 +152,13 @@ struct RecordEmbedView: View {
         case .appBskyGraphDefsListView(let list):
             listView(list)
         case .appBskyLabelerDefsLabelerView(let labeler):
-            Button {
-                path.append(NavigationDestination.profile(labeler.creator.did.didString()))
-            } label: {
-                LabelerView(labeler: labeler)
-            }
-            .buttonStyle(.plain)
-            .modifier(ReadOnlyPostMediaModifier())
+      LabelerEmbedContainerView(
+        labeler: labeler,
+        isReadOnlyPreview: isReadOnlyPreview
+      ) {
+        path.append(NavigationDestination.profile(labeler.creator.did.didString()))
+      }
+      .modifier(ReadOnlyPostMediaModifier())
         case .appBskyGraphDefsStarterPackViewBasic(let starterPack):
       StarterPackCardView(starterPack: starterPack, path: $path)
         .modifier(ReadOnlyPostMediaModifier())
