@@ -37,6 +37,8 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
   private var currentColors: NativeFeedRowCardColors = .fallback
   private var appliedColors: NativeFeedRowCardColors?
   private var currentQuotedImages: [AppBskyEmbedImages.ViewImage]?
+    /// Passed on to a quoted gallery, which jumps between photos instead of scrolling.
+    var reducesMotion = false
   private var lastHasNestedMedia = false
   private var lastHasNestedExternal = false
   private var lastHasNestedVideo = false
@@ -481,6 +483,7 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
       }
       currentQuotedImages = gallery.images
       let carousel = ensureGalleryView()
+      carousel.reducesMotion = reducesMotion
       if carousel.frame != galleryFrame { carousel.frame = galleryFrame }
       if carousel.isHidden { carousel.isHidden = false }
       carousel.configure(

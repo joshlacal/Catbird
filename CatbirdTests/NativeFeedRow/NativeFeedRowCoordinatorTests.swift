@@ -762,7 +762,7 @@ struct NativeFeedRowCoordinatorTests {
       let before = try #require(coordinator.content(for: row, width: 402))
       let translate = try #require(coordinator.actions(for: row).translateForRow)
       translate(post.id, .main)
-      try await waitUntil { coordinator.content(for: row, width: 402)?.languageLine?.errorText != nil }
+      try await waitUntil { coordinator.content(for: row, width: 402)?.languageLine?.failure != nil }
       let failed = try #require(coordinator.content(for: row, width: 402))
       #expect(failed.text.string == before.text.string)
       #expect(failed.languageLine?.isButton == true, "another tap tries again")
@@ -770,7 +770,46 @@ struct NativeFeedRowCoordinatorTests {
 
       fixture.show([])
       fixture.show([post])
-      #expect(coordinator.content(for: row, width: 402)?.languageLine?.errorText == nil)
+      #expect(coordinator.content(for: row, width: 402)?.languageLine?.failure == nil)
+    }
+
+    @Test("A failed translation can be tried from another language, and trying again keeps that language")
+    func translationFromAnotherLanguage() async throws {
+      var sources: [String] = []
+      let fixture = try await Fixture(translate: { text, source, _ in
+        sources.append(source.languageCode?.identifier ?? "")
+        guard sources.count > 2 else { throw URLError(.unknown) }
+        return "Hello. \(text.count)"
+      })
+      defer { fixture.tearDown() }
+      let text = "Bonjour tout le monde, je suis très content de vous retrouver ce matin."
+      let post = try FeedRowTestPosts.cachedPost(text: text, langs: ["fr", "es"], postKey: "fr-es")
+      fixture.show([post])
+      let coordinator = fixture.coordinator
+      let row = try #require(coordinator.nativeRow(forPostID: post.id))
+      let actions = coordinator.actions(for: row)
+      let translate = try #require(actions.translateForRow)
+      let languages = try #require(actions.translationLanguagesForRow)
+      func line() -> NativeFeedRowLanguageLineContent? { coordinator.content(for: row, width: 402)?.languageLine }
+
+      translate(post.id, .main)
+      try await waitUntil { line()?.failure != nil }
+
+      let choices = languages(post.id, .main)
+      let names = ["fr", "es"].map { Post.languageName(for: Locale.Language(identifier: $0), locale: .current) }
+      #expect(Set(choices.map(\.title)) == Set(names))
+      #expect(languages("missing", .main).isEmpty)
+
+      let key = FeedPostTranslator.Key(postID: post.id, section: .main)
+      coordinator.translate(key, from: Locale.Language(identifier: "es"))
+      try await waitUntil { sources.count == 2 && line()?.failure != nil }
+      #expect(line()?.attributedText.string.contains(names[1]) == true)
+
+      translate(post.id, .main)
+      try await waitUntil { line()?.translatedText != nil }
+      #expect(sources == ["fr", "es", "es"])
+      #expect(line()?.attributedText.string.contains(names[1]) == true)
+      #expect(line()?.failure == nil)
     }
 
     private func waitUntil(_ condition: () -> Bool) async throws {
