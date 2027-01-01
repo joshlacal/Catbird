@@ -102,7 +102,7 @@ struct UnifiedEmbedView: View {
       .accessibilityHint("Opens the group invite")
       .contextMenu {
         Button {
-          Self.copyGroupInviteLink(code: code)
+          PlatformApplication.copyToClipboard("https://bsky.app/chat/\(code)")
         } label: {
           Label("Copy Invite Link", systemImage: "doc.on.doc")
         }

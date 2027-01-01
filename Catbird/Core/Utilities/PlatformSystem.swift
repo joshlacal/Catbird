@@ -261,7 +261,7 @@ public struct PlatformApplication {
     #if os(iOS)
     UIPasteboard.general.string = text
     #elseif os(macOS)
-    let pasteboard = NSPasteboard.general
+      let pasteboard = standardPasteboardForCopy()
     pasteboard.clearContents()
     pasteboard.setString(text, forType: .string)
     #endif

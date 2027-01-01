@@ -35,6 +35,20 @@ struct SensitiveClipboardAndInviteCacheTests {
     )
   }
 
+  private func makeBlueskyMessageView(id: String, text: String) throws -> ChatBskyConvoDefs.MessageView {
+    ChatBskyConvoDefs.MessageView(
+      id: id,
+      rev: "rev1",
+      text: text,
+      facets: nil,
+      embed: nil,
+      reactions: nil,
+      replyTo: nil,
+      sender: ChatBskyConvoDefs.MessageViewSender(did: try DID(didString: "did:plc:peer")),
+      sentAt: ATProtocolDate(date: Date(timeIntervalSince1970: 1_700_000_000))
+    )
+  }
+
   // MARK: - PlatformApplication.copySensitiveToClipboard
 
   #if os(iOS)
@@ -81,6 +95,23 @@ struct SensitiveClipboardAndInviteCacheTests {
     #expect(expirationDate <= after.addingTimeInterval(BackupClipboard.expiry + 1))
   }
 
+    private func makeHostedController<DataSource: UnifiedChatDataSource>(
+      dataSource: DataSource,
+      appState: AppState
+    ) -> (ChatCollectionViewController<DataSource>, UIWindow) {
+      let controller = ChatCollectionViewController(
+        dataSource: dataSource,
+        navigationPath: .constant(CatbirdNavigationPath()),
+        appState: appState,
+        sceneContext: SceneNavigationContext(appState: appState, sceneID: UUID())
+      )
+      let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+      window.rootViewController = controller
+      window.makeKeyAndVisible()
+      controller.loadViewIfNeeded()
+      return (controller, window)
+    }
+
     @Test("iOS UnifiedChat message copy delegates to copySensitiveToClipboard")
     func iosUnifiedChatMessageCopyUsesSensitiveClipboard() async throws {
       var capturedItems: [[String: Any]]?
@@ -111,22 +142,14 @@ struct SensitiveClipboardAndInviteCacheTests {
       )
       source.ingestConfirmedMessageForTesting(message)
 
-      let controller = ChatCollectionViewController(
-        dataSource: source,
-        navigationPath: .constant(CatbirdNavigationPath()),
-        appState: appState,
-        sceneContext: SceneNavigationContext(appState: appState, sceneID: UUID())
-      )
-      let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-      window.rootViewController = controller
-      window.makeKeyAndVisible()
-      controller.loadViewIfNeeded()
+      let (controller, window) = makeHostedController(dataSource: source, appState: appState)
       defer {
         window.isHidden = true
         window.rootViewController = nil
       }
 
       let before = Date()
+      #expect(source.copiesMessageTextAsSensitive == true)
       controller.performMessageMenuActionForTesting(.copy, messageID: message.diffableID)
       let after = Date()
 
@@ -138,28 +161,48 @@ struct SensitiveClipboardAndInviteCacheTests {
       #expect(expirationDate <= after.addingTimeInterval(121))
     }
 
-    @Test("iOS UnifiedEmbedView group invite copy delegates to copySensitiveToClipboard")
-    func iosUnifiedEmbedGroupInviteCopyUsesSensitiveClipboard() throws {
-      var capturedItems: [[String: Any]]?
-      var capturedOptions: [UIPasteboard.OptionsKey: Any]?
-      PlatformApplication.sensitivePasteboardWriterForTesting = { items, options in
-        capturedItems = items
-        capturedOptions = options
+    @Test("iOS Bluesky UnifiedChat message copy uses ordinary clipboard without expiry or sensitivity")
+    func iosBlueskyUnifiedChatMessageCopyUsesOrdinaryClipboard() async throws {
+      var sensitiveWriteCalled = false
+      PlatformApplication.sensitivePasteboardWriterForTesting = { _, _ in
+        sensitiveWriteCalled = true
       }
       defer { PlatformApplication.sensitivePasteboardWriterForTesting = nil }
 
-      let before = Date()
-      UnifiedEmbedView.copyGroupInviteLink(code: "invite-code-123")
-      let after = Date()
+      let previousPasteboard = UIPasteboard.general.string
+      defer { UIPasteboard.general.string = previousPasteboard }
+      UIPasteboard.general.string = ""
 
-      #expect(capturedItems?.count == 1)
-      #expect(
-        capturedItems?.first?[UTType.utf8PlainText.identifier] as? String == "https://bsky.app/chat/invite-code-123"
+      let userDID = "did:plc:ordinarycopytest"
+      let baseURL = try #require(URL(string: "https://example.com"))
+      let client = await ATProtoClient(baseURL: baseURL)
+      let appState = AppState(userDID: userDID, client: client)
+      let messageView = try makeBlueskyMessageView(id: "msg-bluesky-copy", text: "Regular Bluesky DM message")
+      let manager = ChatManager(
+        client: client,
+        messagePageLoader: { _, _ in
+          (200, .init(cursor: nil, messages: [.chatBskyConvoDefsMessageView(messageView)]))
+        }
       )
-      #expect(capturedOptions?[.localOnly] as? Bool == true)
-      let expirationDate = try #require(capturedOptions?[.expirationDate] as? Date)
-      #expect(expirationDate >= before.addingTimeInterval(119))
-      #expect(expirationDate <= after.addingTimeInterval(121))
+      defer { manager.stopAllPolling() }
+      let source = BlueskyConversationDataSource(
+        chatManager: manager,
+        convoID: "convo-bluesky-copy",
+        currentUserDID: userDID
+      )
+      await source.loadMessages()
+      #expect(source.copiesMessageTextAsSensitive == false)
+
+      let (controller, window) = makeHostedController(dataSource: source, appState: appState)
+      defer {
+        window.isHidden = true
+        window.rootViewController = nil
+      }
+
+      controller.performMessageMenuActionForTesting(.copy, messageID: messageView.id)
+
+      #expect(sensitiveWriteCalled == false)
+      #expect(UIPasteboard.general.string == "Regular Bluesky DM message")
     }
   #elseif os(macOS)
   @Test("macOS copySensitiveToClipboard sets TransientType and ConcealedType and clears after expiry when unchanged")
@@ -226,6 +269,7 @@ struct SensitiveClipboardAndInviteCacheTests {
         navigationPath: .constant(CatbirdNavigationPath())
       )
 
+      #expect(source.copiesMessageTextAsSensitive == true)
       view.performMenuActionForTesting(.copy, for: message)
 
       #expect(pasteboard.string(forType: .string) == "Top secret macOS MLS message")
@@ -238,28 +282,56 @@ struct SensitiveClipboardAndInviteCacheTests {
       #expect(pasteboard.string(forType: .string) == nil)
     }
 
-    @Test("macOS UnifiedEmbedView group invite copy delegates to copySensitiveToClipboard")
-    func macOSUnifiedEmbedGroupInviteCopyUsesSensitiveClipboard() async throws {
-      let pasteboard = NSPasteboard.withUniqueName()
-      defer { pasteboard.releaseGlobally() }
+    @Test("macOS Bluesky UnifiedChat message copy uses ordinary clipboard without expiry or sensitivity")
+    func macOSBlueskyUnifiedChatMessageCopyUsesOrdinaryClipboard() async throws {
+      let standardPasteboard = NSPasteboard.withUniqueName()
+      let sensitivePasteboard = NSPasteboard.withUniqueName()
+      defer {
+        standardPasteboard.releaseGlobally()
+        sensitivePasteboard.releaseGlobally()
+      }
 
-      PlatformApplication.sensitivePasteboardForTesting = pasteboard
+      PlatformApplication.standardPasteboardForTesting = standardPasteboard
+      PlatformApplication.sensitivePasteboardForTesting = sensitivePasteboard
       PlatformApplication.sensitivePasteboardExpiryForTesting = 0.15
       defer {
+        PlatformApplication.standardPasteboardForTesting = nil
         PlatformApplication.sensitivePasteboardForTesting = nil
         PlatformApplication.sensitivePasteboardExpiryForTesting = nil
       }
 
-      UnifiedEmbedView.copyGroupInviteLink(code: "invite-code-456")
+      let userDID = "did:plc:ordinarycopytest"
+      let baseURL = try #require(URL(string: "https://example.com"))
+      let client = await ATProtoClient(baseURL: baseURL)
+      let manager = ChatManager(client: client)
+      defer { manager.stopAllPolling() }
+      let source = BlueskyConversationDataSource(
+        chatManager: manager,
+        convoID: "convo-bluesky-copy-mac",
+        currentUserDID: userDID
+      )
+      let messageView = try makeBlueskyMessageView(
+        id: "msg-bluesky-copy-mac",
+        text: "Regular macOS Bluesky DM message"
+      )
+      let message = BlueskyMessageAdapter(messageView: messageView, currentUserDID: userDID)
+      let view = ChatListView(
+        dataSource: source,
+        navigationPath: .constant(CatbirdNavigationPath())
+      )
 
-      #expect(pasteboard.string(forType: .string) == "https://bsky.app/chat/invite-code-456")
-      let item = try #require(pasteboard.pasteboardItems?.first)
+      #expect(source.copiesMessageTextAsSensitive == false)
+      view.performMenuActionForTesting(.copy, for: message)
+
+      #expect(sensitivePasteboard.string(forType: .string) == nil)
+      #expect(standardPasteboard.string(forType: .string) == "Regular macOS Bluesky DM message")
+      let item = try #require(standardPasteboard.pasteboardItems?.first)
       #expect(item.types.contains(.string))
-      #expect(item.types.contains(PlatformApplication.transientPasteboardType))
-      #expect(item.types.contains(PlatformApplication.concealedPasteboardType))
+      #expect(!item.types.contains(PlatformApplication.transientPasteboardType))
+      #expect(!item.types.contains(PlatformApplication.concealedPasteboardType))
 
       try await Task.sleep(for: .milliseconds(350))
-      #expect(pasteboard.string(forType: .string) == nil)
+      #expect(standardPasteboard.string(forType: .string) == "Regular macOS Bluesky DM message")
     }
   #endif
 

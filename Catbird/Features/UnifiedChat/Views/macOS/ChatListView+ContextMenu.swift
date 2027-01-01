@@ -156,7 +156,11 @@
       case .reply:
         onReply?(message)
       case .copy:
-        PlatformApplication.copySensitiveToClipboard(message.text)
+        if dataSource.copiesMessageTextAsSensitive {
+          PlatformApplication.copySensitiveToClipboard(message.text)
+        } else {
+          PlatformApplication.copyToClipboard(message.text)
+        }
       case .edit:
         onEditMessage?(message)
       case .unsend:

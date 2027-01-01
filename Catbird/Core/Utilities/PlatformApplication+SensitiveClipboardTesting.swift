@@ -8,7 +8,17 @@
       static var sensitivePasteboardForTesting: NSPasteboard?
       // periphery:ignore - used by SensitiveClipboardAndInviteCacheTests on macOS.
       static var sensitivePasteboardExpiryForTesting: TimeInterval?
+      // periphery:ignore - used by SensitiveClipboardAndInviteCacheTests on macOS.
+      static var standardPasteboardForTesting: NSPasteboard?
     #endif
+
+    static func standardPasteboardForCopy() -> NSPasteboard {
+      #if DEBUG
+        standardPasteboardForTesting ?? .general
+      #else
+        .general
+      #endif
+    }
 
     static func copySensitiveToDefaultPasteboard(_ text: String, expiry: TimeInterval) {
       #if DEBUG
