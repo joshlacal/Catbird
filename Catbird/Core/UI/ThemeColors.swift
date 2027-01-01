@@ -1155,6 +1155,7 @@ extension Color {
     static let systemGroupedBackground = Color(platformColor: PlatformColor.platformSystemGroupedBackground)
     static let secondarySystemGroupedBackground = Color(platformColor: PlatformColor.platformSecondarySystemGroupedBackground)
     static let systemGray4 = Color(platformColor: PlatformColor.platformSystemGray4)
+  // periphery:ignore - EnhancedTextEditor uses Color.systemGray6 on macOS; the Periphery scan builds for iOS.
     static let systemGray6 = Color(platformColor: PlatformColor.platformSystemGray6)
     static let separator = Color(platformColor: PlatformColor.platformSeparator)
 }

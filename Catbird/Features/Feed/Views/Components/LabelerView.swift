@@ -5,316 +5,250 @@
 //  Created by Josh LaCalamito on 3/19/25.
 //
 
-import SwiftUI
-private enum LabelerDateFormatter {
-    nonisolated(unsafe) private static let formatter: RelativeDateTimeFormatter = {
-        let f = RelativeDateTimeFormatter()
-        f.unitsStyle = .short
-        return f
-    }()
-    private static let lock = NSLock()
-
-    static func string(for date: Date) -> String {
-        lock.withLock {
-            formatter.localizedString(for: date, relativeTo: Date())
-        }
-    }
-}
 import Petrel
+import SwiftUI
+
+private enum LabelerDateFormatter {
+  nonisolated(unsafe) private static let formatter: RelativeDateTimeFormatter = {
+    let formatter = RelativeDateTimeFormatter()
+    formatter.unitsStyle = .short
+    return formatter
+  }()
+  private static let lock = NSLock()
+
+  static func string(for date: Date) -> String {
+    lock.withLock {
+      formatter.localizedString(for: date, relativeTo: Date())
+    }
+  }
+}
 
 struct LabelerView: View {
-    let labeler: AppBskyLabelerDefs.LabelerView
-    let onLikeTapped: ((Bool) -> Void)?
-    @State private var isLiked: Bool
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.embedCornerRadius) private var embedCornerRadius
-    
-    init(labeler: AppBskyLabelerDefs.LabelerView, onLikeTapped: ((Bool) -> Void)? = nil) {
-        self.labeler = labeler
-        self.onLikeTapped = onLikeTapped
-        self._isLiked = State(initialValue: labeler.viewer?.like != nil)
+  let labeler: AppBskyLabelerDefs.LabelerView
+  let controlledIsLiked: Bool?
+  let controlledLikeCount: Int?
+  let isLikeBusy: Bool
+  let isSubscribed: Bool
+  let isSubscriptionBusy: Bool
+  let canSubscribe: Bool
+  let onLikeTapped: ((Bool) -> Void)?
+  let onSubscribeTapped: ((Bool) -> Void)?
+
+  @State private var localIsLiked: Bool
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.embedCornerRadius) private var embedCornerRadius
+
+  init(
+    labeler: AppBskyLabelerDefs.LabelerView,
+    isLiked: Bool? = nil,
+    likeCount: Int? = nil,
+    isLikeBusy: Bool = false,
+    isSubscribed: Bool = false,
+    isSubscriptionBusy: Bool = false,
+    canSubscribe: Bool = true,
+    onLikeTapped: ((Bool) -> Void)? = nil,
+    onSubscribeTapped: ((Bool) -> Void)? = nil
+  ) {
+    self.labeler = labeler
+    self.controlledIsLiked = isLiked
+    self.controlledLikeCount = likeCount
+    self.isLikeBusy = isLikeBusy
+    self.isSubscribed = isSubscribed
+    self.isSubscriptionBusy = isSubscriptionBusy
+    self.canSubscribe = canSubscribe
+    self.onLikeTapped = onLikeTapped
+    self.onSubscribeTapped = onSubscribeTapped
+    self._localIsLiked = State(initialValue: isLiked ?? (labeler.viewer?.like != nil))
+  }
+
+  private var effectiveIsLiked: Bool {
+    controlledIsLiked ?? localIsLiked
+  }
+
+  private var effectiveLikeCount: Int {
+    if let controlledLikeCount { return max(0, controlledLikeCount) }
+    let base = labeler.likeCount ?? 0
+    let initialLiked = labeler.viewer?.like != nil
+    if localIsLiked == initialLiked { return max(0, base) }
+    return max(0, base + (localIsLiked ? 1 : -1))
+  }
+
+  private var visibleLabels: [ComAtprotoLabelDefs.Label] {
+    (labeler.labels ?? []).filter { !$0.val.hasPrefix("!") }
+  }
+
+  private var showsActionBar: Bool {
+    onLikeTapped != nil || onSubscribeTapped != nil
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: Space.md) {
+      headerRow
+
+      if !visibleLabels.isEmpty {
+        labelsStrip(labels: visibleLabels)
+      }
+
+      if showsActionBar {
+        CatbirdHairline(extent: .fullWidth)
+        actionRow
+      }
     }
-    
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            // Header with profile info
-            HStack(spacing: 12) {
-                ProfileImageView(url: labeler.creator.finalAvatarURL(), size: 44)
-                
-                VStack(alignment: .leading, spacing: 2) {
-                    EmbeddedAuthorNameView(
-                        name: labeler.creator.displayName ?? labeler.creator.handle.description,
-                        verification: labeler.creator.verification,
-                        isAutomated: AutomationBadge.isSelfDeclared(labels: labeler.creator.labels, authorDID: labeler.creator.did)
-                    )
-                        .appFont(AppTextRole.headline)
-                        .fontWeight(.semibold)
-                    
-                    Text(verbatim: "@\(labeler.creator.handle)")
-                        .appFont(AppTextRole.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                
-                Spacer()
-                
-                dateView
-            }
-            
-            // Labels section (system labels starting with "!" are internal values)
-            let visibleLabels = (labeler.labels ?? []).filter { !$0.val.hasPrefix("!") }
-            if !visibleLabels.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Labels")
-                        .appFont(AppTextRole.headline)
-                        .fontWeight(.medium)
-                    
-                    labelsView(labels: visibleLabels)
-                }
-                .padding(.vertical, 4)
-            }
-            
-            // Action bar, only where the host can actually record a like
-            if onLikeTapped != nil {
-                HStack(spacing: 20) {
-                    likeButton
-                    
-                    Spacer()
-                }
-                .padding(.top, 8)
-            }
+    .padding(Space.lg)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .catbirdCard(.embed, radius: embedCornerRadius)
+    .catbirdElevation(.raised)
+  }
+
+  private var headerRow: some View {
+    HStack(alignment: .center, spacing: Space.md) {
+      CatbirdAvatar(
+        url: labeler.creator.finalAvatarURL(),
+        displayName: labeler.creator.displayName,
+        handle: labeler.creator.handle.description,
+        size: AvatarSize.md,
+        did: labeler.creator.did.didString(),
+        labels: labeler.creator.labels
+      )
+
+      VStack(alignment: .leading, spacing: Space.hairline) {
+        HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
+          EmbeddedAuthorNameView(
+            name: labeler.creator.displayName ?? labeler.creator.handle.description,
+            verification: labeler.creator.verification,
+            isAutomated: AutomationBadge.isSelfDeclared(
+              labels: labeler.creator.labels,
+              authorDID: labeler.creator.did
+            )
+          )
+          .appFont(AppTextRole.headline.weight(.semibold))
+          .foregroundStyle(theme.text(.primary))
+          .lineLimit(1)
+
+          dateView
         }
-        .padding(Space.lg)
-        .background(
-            embedCornerRadius.shape
-                .fill(colorScheme == .dark ? Color.systemGray6 : Color.systemBackground)
-                .shadow(color: Color.systemGray4.opacity(0.2), radius: 8, x: 0, y: 2)
+
+        Text(verbatim: "@\(labeler.creator.handle)")
+          .appFont(AppTextRole.subheadline)
+          .foregroundStyle(theme.text(.secondary))
+          .lineLimit(1)
+      }
+
+      Spacer(minLength: 0)
+    }
+  }
+
+  private var dateView: some View {
+    Text(formattedDate)
+      .appFont(AppTextRole.caption.monospacedDigits())
+      .foregroundStyle(theme.text(.secondary))
+      .lineLimit(1)
+      .layoutPriority(1)
+  }
+
+  private var formattedDate: String {
+    LabelerDateFormatter.string(for: labeler.indexedAt.date)
+  }
+
+  private func labelsStrip(labels: [ComAtprotoLabelDefs.Label]) -> some View {
+    LabelChipFlowLayout {
+      ForEach(labels, id: \.self) { label in
+        LabelChip(
+          title: label.val,
+          systemImage: labelSystemImage(for: label.val),
+          tone: labelTone(for: label.val)
         )
+      }
     }
-    
-    private var dateView: some View {
-        Text(formattedDate)
-            .appFont(AppTextRole.caption)
-            .foregroundStyle(.secondary)
-    }
-    
-    private var formattedDate: String {
-        LabelerDateFormatter.string(for: labeler.indexedAt.date)
-    }
-    
-    private func labelsView(labels: [ComAtprotoLabelDefs.Label]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(labels, id: \.self) { label in
-                    CatbirdBadge(Text(verbatim: label.val), tone: labelTone(for: label.val))
-                }
-            }
-        }
-    }
-    
-    private var likeButton: some View {
-        Button {
-            isLiked.toggle()
-            onLikeTapped?(isLiked)
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: isLiked ? "heart.fill" : "heart")
-                    .foregroundStyle(isLiked ? .red : .primary)
-                
-                if let likeCount = labeler.likeCount, likeCount > 0 {
-                    Text(likeCount, format: .number)
-                        .foregroundStyle(isLiked ? .red : .primary)
-                }
-            }
-            .contentTransition(.symbolEffect(.replace))
-        }
-        .buttonStyle(.plain)
-    }
-    
-    private func labelTone(for value: String) -> CatbirdBadgeTone {
-        switch value.lowercased() {
-        case "spam": return .danger
-        case "misleading": return .warning
-        case "sexual", "nudity", "legal": return .accent
-        default: return .success
-        }
-    }
+  }
 
-    private func labelColor(for value: String) -> Color {
-        // You might want to map specific label values to colors
-        switch value.lowercased() {
-        case "spam": return .red
-        case "misleading": return .orange
-        case "sexual": return .pink
-        case "nudity": return .purple
-        case "legal": return .blue
-        default: return .green
-        }
-    }
-}
+  private var actionRow: some View {
+    HStack(spacing: Space.md) {
+      if onLikeTapped != nil {
+        likeButton
+      }
 
-// Extended view for detailed labeler
-struct LabelerDetailedView: View {
-    let labeler: AppBskyLabelerDefs.LabelerViewDetailed
-    let onLikeTapped: ((Bool) -> Void)?
-    @State private var isLiked: Bool
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.embedCornerRadius) private var embedCornerRadius
-    
-    init(labeler: AppBskyLabelerDefs.LabelerViewDetailed, onLikeTapped: ((Bool) -> Void)? = nil) {
-        self.labeler = labeler
-        self.onLikeTapped = onLikeTapped
-        self._isLiked = State(initialValue: labeler.viewer?.like != nil)
+      Spacer(minLength: 0)
+
+      if onSubscribeTapped != nil {
+        subscribeControl
+      }
     }
-    
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            // Header with profile info
-            HStack(spacing: 12) {
-                ProfileImageView(url: labeler.creator.finalAvatarURL(), size: 44)
-                
-                VStack(alignment: .leading, spacing: 2) {
-                    EmbeddedAuthorNameView(
-                        name: labeler.creator.displayName ?? labeler.creator.handle.description,
-                        verification: labeler.creator.verification,
-                        isAutomated: AutomationBadge.isSelfDeclared(labels: labeler.creator.labels, authorDID: labeler.creator.did)
-                    )
-                        .appFont(AppTextRole.headline)
-                        .fontWeight(.semibold)
-                    
-                    Text(verbatim: "@\(labeler.creator.handle)")
-                        .appFont(AppTextRole.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                
-                Spacer()
-                
-                dateView
-            }
-            
-            // Policies section
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Policies")
-                    .appFont(AppTextRole.headline)
-                    .fontWeight(.medium)
-                
-                policiesView(policies: labeler.policies)
-            }
-            
-            // Labels section
-            if let labels = labeler.labels, !labels.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Labels")
-                        .appFont(AppTextRole.headline)
-                        .fontWeight(.medium)
-                    
-                    labelsView(labels: labels)
-                }
-            }
-            
-            // Reason types and subject types
-            if let reasonTypes = labeler.reasonTypes, !reasonTypes.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Reason Types")
-                        .appFont(AppTextRole.headline)
-                        .fontWeight(.medium)
-                    
-                    reasonTypesView(reasonTypes: reasonTypes)
-                }
-            }
-            
-            // Action bar
-            HStack(spacing: 20) {
-                likeButton
-                
-                Spacer()
-            }
-            .padding(.top, 8)
+  }
+
+  private var likeButton: some View {
+    Button {
+      let nextLiked = !effectiveIsLiked
+      if controlledIsLiked == nil {
+        localIsLiked = nextLiked
+      }
+      CatbirdFeedback.play(nextLiked ? .like : .unlike)
+      onLikeTapped?(nextLiked)
+    } label: {
+      HStack(spacing: Space.xs) {
+        Image(systemName: effectiveIsLiked ? "heart.fill" : "heart")
+          .catbirdSymbolReplace()
+        if effectiveLikeCount > 0 {
+          Text(effectiveLikeCount, format: .number)
+            .appFont(AppTextRole.footnote.weight(.medium).monospacedDigits())
         }
-        .padding(Space.lg)
-        .background(
-            embedCornerRadius.shape
-                .fill(colorScheme == .dark ? Color.systemGray6 : Color.systemBackground)
-                .shadow(color: Color.systemGray4.opacity(0.2), radius: 8, x: 0, y: 2)
+      }
+      .foregroundStyle(effectiveIsLiked ? theme.semantic(.danger) : theme.text(.secondary))
+      .catbirdMinHitTarget(alignment: .leading)
+    }
+    .buttonStyle(.plain)
+    .disabled(isLikeBusy)
+    .accessibilityLabel(
+      effectiveIsLiked
+        ? Text("Unlike moderation service", comment: "Accessibility label for liked labeler card button.")
+        : Text("Like moderation service", comment: "Accessibility label for unliked labeler card button.")
+    )
+    .accessibilityValue(
+      effectiveLikeCount > 0
+        ? Text("\(effectiveLikeCount) likes", comment: "Accessibility value announcing like count on a labeler card.")
+        : Text("")
+    )
+  }
+
+  @ViewBuilder
+  private var subscribeControl: some View {
+    if !canSubscribe {
+      CatbirdBadge("Always active", systemImage: "checkmark.shield.fill", tone: .accent)
+    } else {
+      Button {
+        let nextSubscribed = !isSubscribed
+        if nextSubscribed {
+          CatbirdFeedback.play(.follow)
+        }
+        onSubscribeTapped?(nextSubscribed)
+      } label: {
+        Label(
+          isSubscribed
+            ? String(localized: "Subscribed", comment: "Button title when subscribed to a moderation labeler.")
+            : String(localized: "Subscribe", comment: "Button title to subscribe to a moderation labeler."),
+          systemImage: isSubscribed ? "checkmark" : "plus"
         )
+        .catbirdSymbolReplace()
+      }
+      .buttonStyle(.catbird(isSubscribed ? .tonal : .primary, size: .sm, isLoading: isSubscriptionBusy))
+      .disabled(isSubscriptionBusy)
     }
-    
-    private var dateView: some View {
-        Text(formattedDate)
-            .appFont(AppTextRole.caption)
-            .foregroundStyle(.secondary)
-    }
-    
-    private var formattedDate: String {
-        LabelerDateFormatter.string(for: labeler.indexedAt.date)
-    }
-    
-    private func labelTone(for value: String) -> CatbirdBadgeTone {
-        switch value.lowercased() {
-        case "spam": return .danger
-        case "misleading": return .warning
-        case "sexual", "nudity", "legal": return .accent
-        default: return .success
-        }
-    }
+  }
 
-    private func policiesView(policies: AppBskyLabelerDefs.LabelerPolicies) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(policies.labelValues, id: \.self) { value in
-                    CatbirdBadge(Text(verbatim: value.rawValue), tone: .accent)
-                }
-            }
-        }
+  private func labelTone(for value: String) -> CatbirdTone {
+    switch value.lowercased() {
+    case "spam": return .danger
+    case "misleading": return .warning
+    case "sexual", "nudity", "legal": return .accent
+    default: return .success
     }
-    
-    private func labelsView(labels: [ComAtprotoLabelDefs.Label]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(labels, id: \.self) { label in
-                    CatbirdBadge(Text(verbatim: label.val), tone: labelTone(for: label.val))
-                }
-            }
-        }
+  }
+
+  private func labelSystemImage(for value: String) -> String {
+    switch value.lowercased() {
+    case "spam": return "exclamationmark.octagon.fill"
+    case "misleading": return "exclamationmark.triangle.fill"
+    default: return "tag"
     }
-    
-    private func reasonTypesView(reasonTypes: [ComAtprotoModerationDefs.ReasonType]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(reasonTypes, id: \.self) { reason in
-                    CatbirdBadge(Text(verbatim: String(describing: reason)), tone: .accent)
-                }
-            }
-        }
-    }
-    
-    private var likeButton: some View {
-        Button {
-            isLiked.toggle()
-            onLikeTapped?(isLiked)
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: isLiked ? "heart.fill" : "heart")
-                    .foregroundStyle(isLiked ? .red : .primary)
-                
-                if let likeCount = labeler.likeCount, likeCount > 0 {
-                    Text(likeCount, format: .number)
-                        .foregroundStyle(isLiked ? .red : .primary)
-                }
-            }
-            .contentTransition(.symbolEffect(.replace))
-        }
-        .buttonStyle(.plain)
-    }
-    
-    private func labelColor(for value: String) -> Color {
-        // You might want to map specific label values to colors
-        switch value.lowercased() {
-        case "spam": return .red
-        case "misleading": return .orange
-        case "sexual": return .pink
-        case "nudity": return .purple
-        case "legal": return .blue
-        default: return .green
-        }
-    }
+  }
 }
