@@ -549,9 +549,9 @@ final class NativeFeedRowCoordinator {
     private lazy var sharedTranslateForRow: (String, FeedRowSection) -> Void = { [weak self] postID, section in
       self?.toggleTranslation(SectionKey(postID: postID, section: section))
     }
-  private lazy var sharedLanguagesForRow: (String, FeedRowSection) -> [UIMenuElement] = { [weak self] postID, section in
-    self?.translationLanguageMenu(for: SectionKey(postID: postID, section: section)) ?? []
-  }
+    private lazy var languagesForRow: (String, FeedRowSection) -> [UIMenuElement] = { [weak self] postID, section in
+      self?.translationLanguageMenu(for: SectionKey(postID: postID, section: section)) ?? []
+    }
     private lazy var sharedPlayExternalForRow: (String, FeedRowSection) -> Void = { [weak self] postID, section in
       self?.playExternalMedia(SectionKey(postID: postID, section: section))
     }
@@ -1719,7 +1719,7 @@ final class NativeFeedRowCoordinator {
       optionsMenuForRow: sharedOptionsMenuForRow,
       layoutWidthChangedForRow: sharedLayoutWidthChangedForRow,
         translateForRow: sharedTranslateForRow,
-        translationLanguagesForRow: sharedLanguagesForRow,
+        translationLanguagesForRow: languagesForRow,
         playExternalForRow: sharedPlayExternalForRow,
         linkedGifFailedForRow: sharedLinkedGifFailedForRow,
       linkPreviewBrowser: sceneContext.urlHandler)
@@ -1750,7 +1750,7 @@ final class NativeFeedRowCoordinator {
       },
       layoutWidthChanged: { [weak self] _, width in self?.cellWidthChanged(postID: postID, to: width) },
         translateForRow: sharedTranslateForRow,
-        translationLanguagesForRow: sharedLanguagesForRow,
+        translationLanguagesForRow: languagesForRow,
         playExternalForRow: sharedPlayExternalForRow,
         linkedGifFailedForRow: sharedLinkedGifFailedForRow,
       linkPreviewBrowser: sceneContext.urlHandler)
