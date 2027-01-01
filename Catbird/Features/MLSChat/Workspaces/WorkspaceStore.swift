@@ -127,11 +127,8 @@ final class WorkspaceStore {
   func syncLocalBlockedDids(appState: AppState) async {
     guard sessionResolution.allowsMLSRuntime else { return }
     let targetState = appState.effectiveMLSAppState
-    var blocked = await targetState.graphManager.blockCache
-    if blocked.isEmpty {
-      _ = try? await targetState.graphManager.refreshBlockCache()
-      blocked = await targetState.graphManager.blockCache
-    }
+    // A list that failed to load is not an empty list: syncing it would unhide everyone blocked.
+    guard let blocked = await targetState.graphManager.loadedBlockList() else { return }
     try? await operations.syncLocalBlockedDids(appState, Array(blocked))
   }
 

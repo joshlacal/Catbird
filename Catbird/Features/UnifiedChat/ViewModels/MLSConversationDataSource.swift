@@ -201,7 +201,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   @ObservationIgnored private var collapsedBlockedMessageIDs: Set<String> = []
   @ObservationIgnored private var localBlockedSenderDIDs: Set<String> = []
   @ObservationIgnored private var isWorkspaceChannelFlag: Bool
-  @ObservationIgnored private var hasAttemptedBlockCacheWarmup = false
+  @ObservationIgnored private var nextBlockListAttempt = Date.distantPast
   @ObservationIgnored private var archiveScrollbackRowsByID: [String: MLSMessageRow] = [:]
   @ObservationIgnored private var hasExhaustedLocalWindow = false
   private(set) var channelScrollbackState = WorkspaceChannelScrollbackState()
@@ -468,7 +468,8 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     var merged = localRows
     var localIDs = Set(localRows.map(\.messageId))
     merged.reserveCapacity(localRows.count + archiveScrollbackRowsByID.count)
-    for (id, row) in archiveScrollbackRowsByID where localIDs.insert(id).inserted {
+    for (id, row) in archiveScrollbackRowsByID
+    where !deletedMessageIDs.contains(id) && localIDs.insert(id).inserted {
       merged.append(row)
     }
     return merged
@@ -485,12 +486,21 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
 
   private func handleUserGraphChanged() async {
     guard resolvedIsWorkspaceChannel, let appState else { return }
-    let cachedBlocks = await appState.graphManager.blockCache
-    localBlockedSenderDIDs = Set(cachedBlocks.map { MLSProfileEnricher.canonicalDID($0) })
-    if let coordinator = activeCoordinator {
-      try? await coordinator.setLocalBlockedDids(Array(cachedBlocks))
-    }
+    nextBlockListAttempt = .distantPast
+    await applyBlockList(from: appState.graphManager, using: activeCoordinator)
     await loadMessages()
+  }
+
+  /// Hides messages from blocked accounts. When the block list cannot be loaded, the last known one
+  /// stays in place, because an empty list would show every blocked account's messages again.
+  private func applyBlockList(from graphManager: GraphManager, using coordinator: MLSClientCoordinator?) async {
+    guard Date() >= nextBlockListAttempt else { return }
+    guard let blocks = await graphManager.loadedBlockList() else {
+      nextBlockListAttempt = Date().addingTimeInterval(30)
+      return
+    }
+    localBlockedSenderDIDs = Set(blocks.map { MLSProfileEnricher.canonicalDID($0) })
+    try? await coordinator?.setLocalBlockedDids(Array(blocks))
   }
 
   /// Returns `true` when an authoritative, non-empty member roster excludes the local account.
@@ -1297,7 +1307,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     }
   }
 
-  private func applyChannelScrollbackPage(_ page: ChannelScrollbackPage) {
+  func applyChannelScrollbackPage(_ page: ChannelScrollbackPage) {
     channelScrollbackState.apply(page)
     if let owningStore = owningWorkspaceStore {
       owningStore.channelScrollbackStateByConversationID[conversationId] = channelScrollbackState
@@ -1605,14 +1615,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     do {
       let isWorkspaceChannel = resolvedIsWorkspaceChannel
       if isWorkspaceChannel, let appState {
-        var cachedBlocks = await appState.graphManager.blockCache
-        if cachedBlocks.isEmpty && !hasAttemptedBlockCacheWarmup {
-          hasAttemptedBlockCacheWarmup = true
-          _ = try? await appState.graphManager.refreshBlockCache()
-          cachedBlocks = await appState.graphManager.blockCache
-        }
-        localBlockedSenderDIDs = Set(cachedBlocks.map { MLSProfileEnricher.canonicalDID($0) })
-        try? await coordinator.setLocalBlockedDids(Array(cachedBlocks))
+        await applyBlockList(from: appState.graphManager, using: coordinator)
       }
       var blockedFlaggedIDs = Set<String>()
       let window = try await Self.readMessageWindow(minimumCount: requestedRowCount, through: oldestLoadedSeq) { cursor, limit in
@@ -2208,8 +2211,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
 
       let isLocallyBlocked =
         !cached.isCurrentUser
-        && (collapsedBlockedMessageIDs.contains(row.messageId)
-          || localBlockedSenderDIDs.contains(cached.canonicalSenderDID))
+        && isHiddenByLocalBlock(messageID: row.messageId, canonicalSenderDID: cached.canonicalSenderDID)
 
       // Reuse existing adapter in O(1) when row content, profile, reactions, reply, and diffableID are unchanged.
       if let existingIdx = confirmedIndexByID[row.messageId] {
@@ -2901,6 +2903,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     confirmedIndexByID.removeValue(forKey: messageID)
     sortedLoadedRows.removeAll { $0.messageId == messageID }
     loadedRowsByID.removeValue(forKey: messageID)
+    archiveScrollbackRowsByID.removeValue(forKey: messageID)
     decodedRowCache.removeValue(forKey: messageID)
     pendingIDAliases.removeValue(forKey: messageID)
     optimisticReactionsByMessageID.removeValue(forKey: messageID)
@@ -3163,6 +3166,11 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     }
   }
 
+  private func isHiddenByLocalBlock(messageID: String, canonicalSenderDID: String) -> Bool {
+    !MLSCredentialBinding.isSameAccount(canonicalSenderDID, as: currentUserDID)
+      && (collapsedBlockedMessageIDs.contains(messageID) || localBlockedSenderDIDs.contains(canonicalSenderDID))
+  }
+
   private func makeHydratedReplyContext(_ target: ReplyTargetSnapshot) -> UnifiedMessageReplyContext {
     if target.isTombstone {
       return makeDeletedReplyContext()
@@ -3171,7 +3179,13 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       return makeUnavailableReplyContext()
     }
     let senderDisplayName = profileDisplayName(forCanonicalDID: target.canonicalSenderDID)
-    let previewText = Self.replyPreviewText(text: target.text, embed: target.embed)
+    let previewText =
+      isHiddenByLocalBlock(messageID: target.targetID, canonicalSenderDID: target.canonicalSenderDID)
+      ? String(
+        localized: "Message from a blocked account",
+        comment: "Collapsed placeholder shown for a locally blocked sender in a workspace channel."
+      )
+      : Self.replyPreviewText(text: target.text, embed: target.embed)
     return UnifiedMessageReplyContext(
       kind: .message(
         id: target.targetID,

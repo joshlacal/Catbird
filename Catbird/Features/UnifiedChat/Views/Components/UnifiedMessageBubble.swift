@@ -254,7 +254,8 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
       sender: sender,
       text: message.text,
       time: ChatTimestampFormatter.label(for: message.sentAt),
-      hasEmbed: message.embed != nil
+      hasEmbed: message.embed != nil,
+      isHidden: showsCollapsedLocalBlockPlaceholder
     )
   }
 
