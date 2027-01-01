@@ -109,7 +109,8 @@
       let (failed, _) = show(.failed("Try again later."))
       let error = try #require(failed.errorViewForTesting)
       #expect(error.frame.minY > failed.iconViewForTesting.frame.maxY)
-      #expect(error.frame.maxY < failed.bounds.maxY)
+      #expect(error.frame.maxY <= failed.bounds.maxY)
+      #expect(error.retryButton.frame.maxY < error.bounds.maxY)
       #expect(failed.isUserInteractionEnabled)
 
       let (running, runningContent) = show(.translating)
