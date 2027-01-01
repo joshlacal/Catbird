@@ -21,6 +21,7 @@ extension WorkspaceStore {
 
     do {
       try await requireMembershipCheck(appState: appState)
+      let handle = try WorkspaceOperations.fullWorkspaceHandle(draft.handle, hostOrigin: host.origin)
       let admissionToken =
         draft.useCustomHost ? nil : try await operations.requestWorkspaceAdmission(appState, host.did)
       let actorDID = sessionResolution.effectiveMLSActorDID ?? appState.userDID
@@ -31,7 +32,7 @@ extension WorkspaceStore {
       let input = CreateWorkspaceInput(
         hostOrigin: host.origin,
         hostDid: host.did,
-        handle: draft.handle.trimmingCharacters(in: .whitespacesAndNewlines),
+        handle: handle,
         displayName: draft.displayName.trimmingCharacters(in: .whitespacesAndNewlines),
         description: (cleanDescription?.isEmpty ?? true) ? nil : cleanDescription,
         joinPolicy: draft.joinPolicy,
