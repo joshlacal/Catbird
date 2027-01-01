@@ -45,7 +45,6 @@ struct Post: View, Equatable {
     @Environment(AppState.self) private var appState
     @Environment(\.adultContentEnabled) private var adultContentEnabled
     @Environment(\.invalidateFeedRowHeight) private var invalidateFeedRowHeight
-  @Environment(\.requestedPostTranslation) private var requestedPostTranslation
     @Environment(\.catbirdTheme) private var catbirdTheme
     @State private var bluemojiEnriched: AttributedString?
     // Base styled text is cached in PostStyledTextCache.shared avoiding @State writes and re-renders
@@ -243,10 +242,6 @@ struct Post: View, Equatable {
             showLanguageSelection = false
             bluemojiEnriched = nil
     }
-    .onAppear {
-      guard let requestedPostTranslation, requestedPostTranslation.consume(for: post) else { return }
-      toggleTranslation()
-        }
         .task(id: BluemojiTaskKey(styledTextKey: key, adultContentEnabled: adultContentEnabled)) {
             let base = PostStyledTextCache.shared.get(for: key) ?? baseForBody
             if bluemojiEnriched != nil { bluemojiEnriched = nil }
