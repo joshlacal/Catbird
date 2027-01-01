@@ -5,16 +5,16 @@ import UIKit
 
 // MARK: - Feed Post Gallery Carousel View
 
-/// Pure UIKit horizontal carousel for 5+ photo `app.bsky.embed.gallery#view` embeds in native feed
-/// rows (`GalleryEmbedView.swift` renders 1–4 items as `FeedPostImageGridView` and 5+ items as a
-/// fixed-height horizontal scroll strip of aspect-clamped tiles).
-///
-/// Pools `GalleryTileView` items lazily, paints Nuke memory-cached thumbnails synchronously on
-/// frame 0 with the exact `GalleryEmbedView` cache key, cancels stale async loads on reuse, and
-/// routes tile taps to `EnhancedImageViewer` via `onSelectImage`. `FeedPostGalleryScrubber` shows
-/// which photo the carousel is at and steps through them.
-@MainActor
-final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
+  /// Pure UIKit horizontal carousel for 5+ photo `app.bsky.embed.gallery#view` embeds in native feed
+  /// rows (`GalleryEmbedView.swift` renders 1–4 items as `FeedPostImageGridView` and 5+ items as a
+  /// fixed-height horizontal scroll strip of aspect-clamped tiles).
+  ///
+  /// Pools `GalleryTileView` items lazily, paints Nuke memory-cached thumbnails synchronously on
+  /// frame 0 with the exact `GalleryEmbedView` cache key, cancels stale async loads on reuse, and
+  /// routes tile taps to `EnhancedImageViewer` via `onSelectImage`. `FeedPostGalleryScrubber` shows
+  /// which photo the carousel is at and steps through them.
+  @MainActor
+  final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
   nonisolated static let itemSpacing: CGFloat = Space.sm
   nonisolated static let minItemAspectRatio: CGFloat = 2.0 / 3.0
   nonisolated static let maxItemAspectRatio: CGFloat = 3.0 / 2.0
@@ -462,7 +462,7 @@ final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
       } else if imageView.image != nil {
         imageView.image = nil
       }
-      if bounds.size != lastLaidOutBounds { setNeedsLayout() }
+        if bounds.size != lastLaidOutBounds { setNeedsLayout() }
     }
 
     func loadImageIfNeeded() {
