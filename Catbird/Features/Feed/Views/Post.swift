@@ -90,10 +90,18 @@ struct Post: View, Equatable {
     }
 
   private var selectableSourceLanguages: [Locale.Language] {
-    if !sourceLanguages.isEmpty {
-      return sourceLanguages
+    Self.selectableSourceLanguages(declared: sourceLanguages, target: targetLanguage)
+  }
+
+  /// The languages the reader can pick after a translation failed: the ones the post names, or else
+  /// the common ones.
+  nonisolated static func selectableSourceLanguages(
+    declared: [Locale.Language], target: Locale.Language
+  ) -> [Locale.Language] {
+    if !declared.isEmpty {
+      return declared
     }
-    let targetBase = targetLanguage.baseLanguageCode?.lowercased()
+    let targetBase = target.baseLanguageCode?.lowercased()
     let fallbackCodes = ["en", "es", "ja", "fr", "de", "pt", "ko", "zh-Hans"]
     return fallbackCodes.compactMap { code in
       let language = Locale.Language(identifier: code)
