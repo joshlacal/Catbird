@@ -261,7 +261,7 @@ public struct PlatformApplication {
     #if os(iOS)
     UIPasteboard.general.string = text
     #elseif os(macOS)
-    let pasteboard = NSPasteboard.general
+      let pasteboard = standardPasteboardForCopy()
     pasteboard.clearContents()
     pasteboard.setString(text, forType: .string)
     #endif
@@ -310,7 +310,7 @@ public struct PlatformApplication {
     #endif
     UIPasteboard.general.setItems(items, options: options)
     #elseif os(macOS)
-    copySensitiveToClipboard(text, expiry: expiry, pasteboard: .general)
+      copySensitiveToDefaultPasteboard(text, expiry: expiry)
     #endif
   }
 
