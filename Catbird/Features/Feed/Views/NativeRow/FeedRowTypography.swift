@@ -239,6 +239,10 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
     let translateLabel: UIFont
     /// The size of the globe in front of "Translate from".
     let translateIconSize: CGSize
+    /// The font of the buttons under a failed translation (`AppTextRole.footnote`, semibold).
+    let translationButton: UIFont
+    /// The size of the warning sign in front of the reason a translation failed.
+    let translationErrorIconSize: CGSize
     /// The font of the play glyph over a playable link's thumbnail (`AppTextRole.title3`).
     let playBadge: UIFont
     /// The font that sizes the icon in front of "Play on", which has none of its own in the SwiftUI card.
@@ -311,6 +315,7 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
       caption: UIFont? = nil,
       languageLabel: UIFont? = nil,
       translateLabel: UIFont? = nil,
+      translationButton: UIFont? = nil,
       playBadge: UIFont? = nil,
       playIcon: UIFont? = nil,
       altBadgeRegular: UIFont? = nil,
@@ -383,6 +388,11 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
       self.translateLabel = resolvedTranslateLabel
       let globe = NativeRowSymbolCache.image(systemName: "globe", font: resolvedTranslateLabel, scale: .small)
       self.translateIconSize = globe?.size ?? .zero
+      self.translationButton =
+        translationButton ?? name.withSize(max(10, body.pointSize * (Typography.Size.footnote / Typography.Size.body)))
+      let warning = NativeRowSymbolCache.image(
+        systemName: FeedRowMetrics.translationErrorSymbol, font: resolvedCaption)
+      self.translationErrorIconSize = warning?.size ?? .zero
       let resolvedPlayIcon = playIcon ?? body
       self.playBadge = playBadge ?? name.withSize(name.pointSize * (Typography.Size.title3 / Typography.Size.headline))
       self.playIcon = resolvedPlayIcon
@@ -575,6 +585,7 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
       && lhs.caption == rhs.caption
         && lhs.languageLabel == rhs.languageLabel
         && lhs.translateLabel == rhs.translateLabel
+        && lhs.translationButton == rhs.translationButton
         && lhs.languageLabelParagraphStyle == rhs.languageLabelParagraphStyle
         && lhs.translateLabelParagraphStyle == rhs.translateLabelParagraphStyle
       && lhs.bodyLineSpacing == rhs.bodyLineSpacing
@@ -630,6 +641,8 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
         fontManager, size: Typography.Size.micro, weight: .medium, textStyle: .caption2, boldText: boldText)
       let translateLabel = AppUIFont.font(
         fontManager, size: Typography.Size.footnote, weight: .regular, textStyle: .footnote, boldText: boldText)
+      let translationButton = AppUIFont.font(
+        fontManager, size: Typography.Size.footnote, weight: .semibold, textStyle: .footnote, boldText: boldText)
       let playBadge = AppUIFont.font(
         fontManager, size: Typography.Size.title3, weight: .semibold, textStyle: .title3, boldText: boldText)
       let altBadgeRegular = AppUIFont.font(
@@ -641,7 +654,7 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
     let resolved = FeedRowTypography(
       body: body, name: name, metadata: metadata,
       subheadline: subheadline, caption: caption,
-        languageLabel: languageLabel, translateLabel: translateLabel,
+        languageLabel: languageLabel, translateLabel: translateLabel, translationButton: translationButton,
         playBadge: playBadge, playIcon: Self.environmentFont(contentSize: contentSize),
       altBadgeRegular: altBadgeRegular, altBadgeLarge: altBadgeLarge,
       bodyLineSpacing: Self.bodyLineSpacing(fontManager: fontManager),
