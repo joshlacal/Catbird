@@ -662,6 +662,7 @@ extension CircleFeedModelTests {
       return
     }
     #expect(version == 2)
+    #expect(model.isWaitingForAccess)
     #expect(await harness.keyTransport.getKeysCalls == 1)  // one refresh for the Circle, not one per item
     #expect(model.ownerHandle(for: CircleOpenFixtures.circle) == "owner.test")
     #expect(await harness.crypto.openCalls.isEmpty)
@@ -682,6 +683,7 @@ extension CircleFeedModelTests {
       Issue.record("expected the second item to open too")
       return
     }
+    #expect(!model.isWaitingForAccess)
     #expect(await harness.keyTransport.getKeysCalls == 2)
     #expect(await harness.crypto.openCalls.allSatisfy { $0.circleKey == CircleOpenFixtures.key(2) })
   }

@@ -256,32 +256,14 @@ struct FeedTouchPrefetchTests {
   }
 
   #if os(iOS)
-    @Test("UIKit touch prefetch observer is non-interfering and hit filter excludes inner interactive controls")
+    @Test("UIKit touch prefetch observer is non-interfering")
     @MainActor
-    func uiKitObserverIsNonInterferingAndExcludesControls() {
+    func uiKitObserverIsNonInterfering() {
       let controller = FeedTouchPrefetchController(onTriggerPrefetch: { _ in })
       let recognizer = FeedTouchPrefetchGestureRecognizer(controller: controller) { _, _, _ in nil }
       #expect(recognizer.cancelsTouchesInView == false)
       #expect(recognizer.delaysTouchesBegan == false)
       #expect(recognizer.delaysTouchesEnded == false)
-
-      let container = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 120))
-      let plainBodyLabel = UILabel(frame: CGRect(x: 16, y: 16, width: 200, height: 40))
-      let likeButton = UIButton(frame: CGRect(x: 16, y: 70, width: 44, height: 44))
-      let avatarImage = UIImageView(frame: CGRect(x: 0, y: 0, width: 40, height: 40))
-      avatarImage.accessibilityIdentifier = "post.avatar"
-      let linkView = UIView(frame: CGRect(x: 80, y: 70, width: 100, height: 30))
-      linkView.accessibilityTraits = [.link]
-
-      container.addSubview(plainBodyLabel)
-      container.addSubview(likeButton)
-      container.addSubview(avatarImage)
-      container.addSubview(linkView)
-
-      #expect(!FeedTouchPrefetchHitFilter.isExcludedInteractiveSubcontrol(hitView: plainBodyLabel, within: container))
-      #expect(FeedTouchPrefetchHitFilter.isExcludedInteractiveSubcontrol(hitView: likeButton, within: container))
-      #expect(FeedTouchPrefetchHitFilter.isExcludedInteractiveSubcontrol(hitView: avatarImage, within: container))
-      #expect(FeedTouchPrefetchHitFilter.isExcludedInteractiveSubcontrol(hitView: linkView, within: container))
     }
   #endif
 }

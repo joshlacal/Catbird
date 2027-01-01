@@ -10,16 +10,12 @@
   struct FeedPostQuotedGalleryTests {
     private static let width: CGFloat = 402
 
-    @Test("A quoted gallery stays in the native row however many photos it has", arguments: [1, 4, 5, 12])
+    @Test("A quoted gallery is drawn in UIKit however many photos it has", arguments: [1, 4, 5, 12])
     func classifiesNative(count: Int) throws {
       for beside in [false, true] {
         let post = try Self.post(count: count, besideRecord: beside)
-        #expect(
-          NativeFeedRowSupport.classify(
-            post, moderation: .empty,
-            settings: NativeFeedRowSupport.Settings(
-              isEnabled: true, deviceLanguageCode: "en", preferredContentLanguages: ["en"],
-              showLanguageIndicators: false, showReadingTimeEstimates: false)) == .native)
+        let embed = try #require(try post.feedViewPost.post.embed)
+        #expect(NativeFeedRowSupport.supportsEmbed(embed, moderation: .empty, policy: nil))
       }
     }
 

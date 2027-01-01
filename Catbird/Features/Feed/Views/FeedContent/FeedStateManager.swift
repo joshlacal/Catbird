@@ -442,6 +442,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
             && sharesOptionalDataStorage(sig.serializedSliceItems, post.serializedSliceItems)
     }
 
+  // periphery:ignore - used by the macOS feed list.
     /// Gets or creates a ViewModel for a post, preserving existing UI state
     func viewModel(for post: CachedFeedViewPost) -> FeedPostViewModel {
         if let existing = viewModelCache[post.id] {
