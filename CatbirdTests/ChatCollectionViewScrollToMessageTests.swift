@@ -143,7 +143,7 @@
         edit: { _, _, _ in },
         unsend: { _, _ in },
         listMessages: { _, _, beforeSeq in
-          pageProvider.nextPage(beforeSeq: beforeSeq.map(Int64.init))
+          pageProvider.nextPage(beforeSeq: Int64(beforeSeq))
         }
       )
       let dataSource = MLSConversationDataSource(
