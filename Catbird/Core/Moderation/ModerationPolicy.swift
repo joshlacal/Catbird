@@ -404,7 +404,17 @@ struct ModerationPolicy: Sendable, Equatable {
   var adultContentEnabled: Bool { prefs.adultContentEnabled }
 
   func options(now: Date = Date()) -> ModerationOptions {
-    ModerationOptions(userDid: parsedAccountDID, prefs: prefs, labelDefs: labelDefinitions, now: now)
+    var safeDefinitions: [DID: [InterpretedLabelValueDefinition]] = [:]
+    safeDefinitions.reserveCapacity(labelDefinitions.count)
+    for (did, defs) in labelDefinitions {
+      let filtered = defs.filter {
+        InterpretedLabelValueDefinition.isValidCustomIdentifier($0.identifier)
+          && !InterpretedLabelValueDefinition.isReservedIdentifier($0.identifier)
+          && $0.definedBy == did
+      }
+      if !filtered.isEmpty { safeDefinitions[did] = filtered }
+    }
+    return ModerationOptions(userDid: parsedAccountDID, prefs: prefs, labelDefs: safeDefinitions, now: now)
   }
 
   /// Adds only a platform restriction. Call on the unchanged confirmed base policy,

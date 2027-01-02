@@ -82,7 +82,9 @@ struct AgeModerationCeilingTests {
     #expect(base.prefs.labels["porn"] == .warn)
     #expect(base.prefs.labels["graphic-media"] == .hide)
     #expect(
-      base.prefs.labelers.map { $0.did.didString() } == [ModerationPrefs.blueskyModerationDID, Self.labelerB, Self.labelerA]
+      base.prefs.labelers.map { $0.did.didString() } == [
+        ModerationPrefs.blueskyModerationDID, Self.labelerB, Self.labelerA
+      ]
     )
     #expect(base.prefs.labelers.first(where: { $0.did.didString() == Self.labelerA })?.labels["spoiler"] == .hide)
     #expect(base.prefs.labelers.first(where: { $0.did.didString() == Self.labelerB })?.labels["spoiler"] == .ignore)

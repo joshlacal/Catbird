@@ -254,7 +254,7 @@ enum LabelerLabelSettings {
     let parsedLabelerDID = try? DID(didString: labelerDID)
     let custom =
       parsedLabelerDID.map { did in
-        definitions.map { Moderation.interpretLabelValueDefinition($0, definedBy: did) }
+        InterpretedLabelValueDefinition.interpretAllValidated(definitions, definedBy: did)
       } ?? []
     let labelerPrefs = prefs.labelers.first { $0.did.didString() == labelerDID }
     var seen: Set<String> = []

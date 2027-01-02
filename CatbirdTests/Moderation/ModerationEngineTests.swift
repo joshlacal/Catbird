@@ -209,9 +209,12 @@ struct ModerationEngineTests {
     let forged = InterpretedLabelValueDefinition(
       identifier: "porn", severity: "none", blurs: "none", defaultSetting: .ignore, adultOnly: false,
       locales: [], definedBy: srcDID, configurable: true, flags: [], behaviors: .init())
-    let options = ModerationFixtures.options(
-      adult: true, settings: ["porn": .hide],
-      labelers: [ModerationPrefsLabeler(did: srcDID)], definitions: [srcDID: [forged]])
+    let policy = ModerationPolicy(
+      accountDID: nil,
+      prefs: ModerationPrefs(adultContentEnabled: true, labels: ["porn": .hide], labelers: [ModerationPrefsLabeler(did: srcDID)]),
+      labelDefinitions: [srcDID: [forged]],
+      isConfirmed: true)
+    let options = policy.options(now: ModerationFixtures.fixedNow)
     let label = try ModerationFixtures.postLabel("porn", name: author, src: src)
     let found = try causes([label], options: options)
     let cause = try #require(found.first?.labelCause)
@@ -236,8 +239,12 @@ struct ModerationEngineTests {
     #expect(try causes([fromOther], options: options).isEmpty)
 
     // A definition filed under the wrong labeler key is rejected too.
-    let misfiled = ModerationFixtures.options(
-      labelers: [ModerationPrefsLabeler(did: otherDID)], definitions: [otherDID: [definition]])
+    let misfiledPolicy = ModerationPolicy(
+      accountDID: nil,
+      prefs: ModerationPrefs(adultContentEnabled: true, labels: [:], labelers: [ModerationPrefsLabeler(did: otherDID)]),
+      labelDefinitions: [otherDID: [definition]],
+      isConfirmed: true)
+    let misfiled = misfiledPolicy.options(now: ModerationFixtures.fixedNow)
     #expect(try causes([fromOther], options: misfiled).isEmpty)
   }
 
