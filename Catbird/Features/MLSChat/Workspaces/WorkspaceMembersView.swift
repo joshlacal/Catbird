@@ -143,6 +143,15 @@ struct WorkspaceMembersView: View {
       }
       if model.busyDIDs.contains(member.did) {
         BirdSpinner(size: AvatarSize.xs)
+      } else if canManage, !isViewer {
+        CatbirdIconButton(
+          systemImage: "person.badge.minus",
+          label: Text("Remove from Workspace", comment: "Button removing a workspace member."),
+          style: .quiet
+        ) {
+          removalCandidate = member
+        }
+        .accessibilityIdentifier("workspaces.members.remove.\(member.did)")
       }
     }
     .swipeActions(edge: .trailing, allowsFullSwipe: false) {

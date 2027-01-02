@@ -238,10 +238,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
 
   var composerPlaceholder: String {
     if isRemovedFromGroup {
-      return String(
-        localized: "You’re no longer in this group",
-        comment: "Composer state bar copy when the local user has been removed from an encrypted group"
-      )
+      return MLSRemovedFromConversationCopy.composer(isChannel: resolvedIsWorkspaceChannel)
     }
     if isWaitingForGroupMembers {
       return String(

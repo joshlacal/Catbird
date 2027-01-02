@@ -25,7 +25,8 @@ struct MLSWorkspaceChannelBannersView: View {
       .accessibilityIdentifier("mls-workspace-d1-verification-status")
     }
     if let scrollbackPresentation = self.controller.workspaceChannelContext?.scrollbackState?.presentation
-      ?? self.controller.dataSource?.channelScrollbackState.presentation
+      ?? self.controller.dataSource?.channelScrollbackState.presentation,
+      scrollbackPresentation.needsAttention
     {
       HStack(spacing: Space.sm) {
         WorkspaceChannelScrollbackSourceBadge(presentation: scrollbackPresentation)
@@ -110,9 +111,11 @@ struct MLSPrimaryStatusBannersView: View {
     if self.dataSource.isRemovedFromGroup {
       CatbirdNotice(
         tone: .warning,
-        title: "You Were Removed From This Group",
-        message:
-          "You can still read your saved messages here, but you can no longer send messages or receive new ones."
+        title: Text(
+          verbatim: MLSRemovedFromConversationCopy.bannerTitle(
+            isChannel: self.controller.workspaceChannelContext != nil)),
+        message: Text(
+          "You can still read your saved messages here, but you can no longer send messages or receive new ones.")
       )
       .accessibilityIdentifier("mls-removed-from-group-banner")
     } else if let blockedNotice {

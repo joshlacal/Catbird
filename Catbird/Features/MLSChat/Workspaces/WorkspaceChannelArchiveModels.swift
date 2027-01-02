@@ -132,6 +132,13 @@ struct WorkspaceScrollbackSourcePresentation: Equatable, Sendable {
   let detailMessage: String
   let didFallbackToShards: Bool
 
+  /// Only a recovery worth knowing about interrupts the conversation. A routine, verified load
+  /// of older messages stays out of the way; Workspace Settings still shows where it came from.
+  var needsAttention: Bool {
+    if case .warning = tone { return true }
+    return false
+  }
+
   init(
     source: ChannelScrollbackSource,
     fallbackReason: String? = nil,
