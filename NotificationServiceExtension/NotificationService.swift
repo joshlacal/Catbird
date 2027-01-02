@@ -884,8 +884,10 @@ class NotificationService: UNNotificationServiceExtension {
     channel: ChannelPushName? = nil,
     hasFilteringEntitlement: Bool = NotificationService.hasManagedNotificationFilteringEntitlement
   ) -> UNNotificationContent {
-    let channel = channel ?? ChannelPushNameCache.name(
-      conversationID: wake.conversationId, accountDID: recipientAccountDID)
+    let channel =
+      channel
+      ?? ChannelPushNameCache.name(
+        conversationID: wake.conversationId, accountDID: recipientAccountDID)
     // The engine returns text only for a message it decrypted and whose sender leaf matches a
     // DID-rooted device key. `receiptVerified` is false when that message came from the wake
     // alone, with no sequencer receipt fetched: it is shown, and the app syncs it for real on
