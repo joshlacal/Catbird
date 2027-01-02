@@ -22,6 +22,11 @@ struct MLSVoiceSenderTests {
     #expect(session.resetOwners.isEmpty)
   }
 
+  @Test("Voice uploads name a media type that a PDS stores unchanged")
+  func uploadMediaTypeHasNoParameters() {
+    #expect(MLSVoiceSender.uploadMimeType == "audio/ogg")
+  }
+
   @Test("Start and cancel execute AVAudioSession activation and deactivation off the main thread")
   func activationAndDeactivationRunOffMainThread() async throws {
     let driver = ThreadCheckingAudioSessionDriver()

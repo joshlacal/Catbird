@@ -1386,6 +1386,10 @@ final class MLSVoiceSender {
 
   private static let sampleRate: Double = 48_000
 
+  /// The voice upload's media type, without a `codecs` parameter. A PDS drops parameters from the
+  /// type it stores for a blob, then refuses a record whose type differs from the stored one.
+  nonisolated static let uploadMimeType = "audio/ogg"
+
   init(
     audioSession: any AudioRecordingSession = AudioSessionManager.shared,
     requestPermission: @escaping @MainActor () async -> Bool = { await MLSVoiceSender.requestMicrophonePermission() },
@@ -1649,7 +1653,7 @@ final class MLSVoiceSender {
       let uploaded = try await activeCoordinator.uploadConversationAttachment(
         conversationId: convoId,
         plaintext: prepared.opusData,
-        mimeType: "audio/ogg; codecs=opus"
+        mimeType: Self.uploadMimeType
       )
       let embed = MLSAudioEmbed(
         blobId: uploaded.locator,

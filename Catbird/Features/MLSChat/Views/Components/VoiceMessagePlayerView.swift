@@ -378,7 +378,7 @@ struct VoiceMessagePlayerView: View {
         key: Data(),
         iv: Data(),
         sha256: "abc",
-        contentType: "audio/ogg; codecs=opus",
+        contentType: MLSVoiceSender.uploadMimeType,
         size: 5000,
         durationMs: 42000,
         waveform: (0..<48).map { _ in Float.random(in: 0.15...1.0) },
