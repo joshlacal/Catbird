@@ -126,6 +126,7 @@ private final class TabReselectionSlot {
     currentTabIndex = index
   }
 
+  // periphery:ignore - called from the Mac sidebar; the scan builds for iOS.
   /// Marks a non-tab surface (such as a custom feed or Bookmarks in the macOS sidebar) as active
   /// so untargeted pushes land on that surface's stack instead of Timeline's tab path.
   func setActiveCustomSurface(_ surfaceID: AnyHashable?) {

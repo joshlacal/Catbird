@@ -42,6 +42,7 @@ final class WorkspaceMentionTracker {
 
   private struct Signature: Equatable {
     let unread: Int
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let lastSeq: Int64
     let handle: String
   }

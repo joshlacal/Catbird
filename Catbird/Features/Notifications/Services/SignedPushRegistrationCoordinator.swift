@@ -62,6 +62,7 @@ final class SignedPushRegistrationCoordinator {
 
   nonisolated init() {}
 
+  // periphery:ignore - used by the registration tests.
   var hasPendingGatewayRegistration: Bool {
     pendingGateway != nil
   }
