@@ -17,6 +17,8 @@ final class WorkspaceStore {
 
   var collapsedCategoryKeys: Set<String> = []
   var driftReportsByConversationID: [String: WorkspaceDriftReport] = [:]
+  /// When each channel was last confirmed to hold no one who has left its workspace.
+  var cleanMembershipCheckByConversationID: [String: Date] = [:]
   var hostOutageByGroupDID: [String: String] = [:]
   var channelUnreadCounts: [String: Int] = [:]
   var channelMentionCounts: [String: Int] = [:]
@@ -45,7 +47,7 @@ final class WorkspaceStore {
   var actingGroupPlaceholder: JoinedGroupWithoutChannels?
 
   @ObservationIgnored let operations: WorkspaceOperations
-  @ObservationIgnored private let settings: ExperimentalSettings
+  @ObservationIgnored let settings: ExperimentalSettings
   @ObservationIgnored let logger = Logger(subsystem: "blue.catbird", category: "WorkspaceStore")
   @ObservationIgnored private(set) var boundAccountDID: String?
 
@@ -228,6 +230,8 @@ final class WorkspaceStore {
     do {
       let result = try await operations.discoverJoinedGroupsPartitioned(appState)
       applyDiscoveryResult(result)
+      settings.rememberWorkspaceChannels(
+        result.workspaces.flatMap { $0.channels.map(\.conversationId) }, for: appState.userDID)
       Task { await self.retryPendingJoins(appState: appState) }
       await syncLocalBlockedDids(appState: appState)
       lastDiscoveredAt = Date()
@@ -276,6 +280,7 @@ extension WorkspaceStore {
     workspaces = []
     groupsWithoutChannels = []
     driftReportsByConversationID = [:]
+    cleanMembershipCheckByConversationID = [:]
     hostOutageByGroupDID = [:]
     channelUnreadCounts = [:]
     channelMentionCounts = [:]

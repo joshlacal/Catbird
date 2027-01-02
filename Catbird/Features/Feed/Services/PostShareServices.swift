@@ -123,7 +123,8 @@ struct PostShareLiveServices {
       accountDID: accountDID,
       isOriginValid: { isOriginValid },
       sendMessage: { conversationID, messageID, body in
-        _ = try await coordinator.sendMessage(conversationId: conversationID, messageId: messageID, text: body)
+        _ = try await coordinator.sendChecked(
+          appState: appState, conversationId: conversationID, messageId: messageID, text: body)
       }
     )
   }
