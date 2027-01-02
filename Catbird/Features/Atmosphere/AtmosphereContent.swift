@@ -143,7 +143,7 @@ struct AtmosphereContent: Identifiable {
     if !embedded, ExternalEmbedSystemLabelVisibility.resolve(labels) != .show { return false }
     var decision = ModerationDecision()
     let options = policy.options()
-    for label in labels { decision.addLabel(label, target: .content, options: options) }
+    for label in labels { decision.addLabel(.content, label, options: options) }
     let list = decision.ui(.contentList)
     let media = decision.ui(.contentMedia)
     return !list.filter && !media.filter && (embedded || (!list.blur && !media.blur))

@@ -24,7 +24,7 @@ extension ChatRecordEmbedStore {
     _ record: Record, policy: ModerationPolicy, definitionsLoading: Bool
   ) -> Bool {
     guard definitionsLoading else { return false }
-    let trusted = Set(policy.prefs.labelers.map(\.did))
+    let trusted = Set(policy.prefs.labelers.map { $0.did.didString() })
     let now = Date()
     return labels(in: record, depth: 2).contains { label in
       label.neg != true && (label.exp.map { $0.date > now } ?? true)

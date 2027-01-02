@@ -57,10 +57,10 @@ struct ModerationPreferencesTests {
   // MARK: Defaults
 
   @Test("Empty preferences seed the builtin defaults and the Bluesky labeler")
-  func defaults() {
+  func defaults() throws {
     let result = prefs()
     #expect(result.labels == ["porn": .hide, "sexual": .warn, "nudity": .ignore, "graphic-media": .warn])
-    #expect(result.labelers == [LabelerModerationPrefs(did: bluesky)])
+    #expect(result.labelers == [ModerationPrefsLabeler(did: try DID(didString: bluesky))])
     #expect(result.adultContentEnabled == false)
     #expect(ModerationPrefs.builtinDefaultLabels == result.labels)
   }
@@ -186,7 +186,7 @@ struct ModerationPreferencesTests {
     let result = prefs(
       [
         try pref("porn", "block", labeler: bluesky), try pref("nudity", "hide"), try pref("nudity", "", labeler: bluesky),
-        try pref("sexual", "hide", labeler: bluesky), try pref("sexual", "", labeler: bluesky),
+        try pref("sexual", "hide", labeler: bluesky), try pref("sexual", "", labeler: bluesky)
       ])
     #expect(result.labelers.first?.labels == ["porn": .warn])
   }
@@ -195,9 +195,11 @@ struct ModerationPreferencesTests {
 
   @Test("Labelers start with Bluesky, keep subscription order, and are deduplicated")
   func labelerOrder() {
-    #expect(prefs(labelers: []).labelers.map(\.did) == [bluesky])
-    #expect(prefs(labelers: [otherLabeler]).labelers.map(\.did) == [bluesky, otherLabeler])
-    #expect(prefs(labelers: [otherLabeler, bluesky, otherLabeler, "did:plc:third"]).labelers.map(\.did) == [bluesky, otherLabeler, "did:plc:third"])
+    #expect(prefs(labelers: []).labelers.map { $0.did.didString() } == [bluesky])
+    #expect(prefs(labelers: [otherLabeler]).labelers.map { $0.did.didString() } == [bluesky, otherLabeler])
+    #expect(
+      prefs(labelers: [otherLabeler, bluesky, otherLabeler, "did:plc:third"]).labelers.map { $0.did.didString() }
+        == [bluesky, otherLabeler, "did:plc:third"])
   }
 
   @Test("Global and labeler-scoped preferences are stored separately")
@@ -206,19 +208,19 @@ struct ModerationPreferencesTests {
       [
         try pref("porn", "ignore"),
         try pref("porn", "hide", labeler: otherLabeler),
-        try pref("x-custom", "warn", labeler: otherLabeler),
+        try pref("x-custom", "warn", labeler: otherLabeler)
       ], labelers: [otherLabeler])
     #expect(result.labels["porn"] == .ignore)
-    let other = result.labelers.first { $0.did == otherLabeler }
+    let other = result.labelers.first { $0.did.didString() == otherLabeler }
     #expect(other?.labels == ["porn": .hide, "x-custom": .warn])
-    #expect(result.labelers.first { $0.did == bluesky }?.labels == [:])
+    #expect(result.labelers.first { $0.did.didString() == bluesky }?.labels == [:])
     #expect(result.labels["x-custom"] == nil, "a scoped preference never becomes global")
   }
 
   @Test("A scoped preference for an unsubscribed labeler is dropped")
   func unsubscribedScopedDropped() throws {
     let result = prefs([try pref("porn", "ignore", labeler: otherLabeler)], labelers: [])
-    #expect(result.labelers == [LabelerModerationPrefs(did: bluesky)])
+    #expect(result.labelers == [ModerationPrefsLabeler(did: try DID(didString: bluesky))])
     #expect(result.labels["porn"] == .hide)
   }
 
@@ -251,13 +253,13 @@ struct ModerationPreferencesTests {
     let result = prefs(
       [try pref("nudity", "ignore"), try pref("nudity", "hide", labeler: otherLabeler)],
       labelers: [otherLabeler], adult: true)
-    let options = ModerationOptions(userDID: ModerationFixtures.selfDID, prefs: result)
+    let options = ModerationOptions(userDid: try DID(didString: ModerationFixtures.selfDID), prefs: result)
     let author = try ModerationFixtures.profile("alice")
 
     func filtered(src: String) throws -> Bool {
       let label = try ModerationFixtures.postLabel("nudity", name: "alice", src: src)
       let post = try ModerationFixtures.post(author: author, labels: [label])
-      return ModerationSubjects.decidePost(post, options: options).ui(.contentList).filter
+      return Moderation.moderatePost(post, options: options).ui(.contentList).filter
     }
     #expect(try filtered(src: otherLabeler), "the scoped hide applies to that labeler's labels")
     #expect(try !filtered(src: bluesky), "the global ignore applies to everyone else")

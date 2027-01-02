@@ -1,8 +1,16 @@
 import Foundation
+import Petrel
 
 // Display strings for label definitions. The builtin English strings match
 // social-app's `src/lib/moderation/useGlobalLabelStrings.ts`; custom labels
 // use the strings the labeler published, picked by the device's languages.
+
+/// Human-readable strings for one language.
+struct LabelDisplayStrings: Sendable, Equatable, Hashable {
+  let lang: String
+  let name: String
+  let description: String
+}
 
 enum ModerationPresentation {
   /// Shown when a moderated surface has no more specific cause to name.
@@ -71,7 +79,7 @@ enum ModerationPresentation {
   /// `preferredLanguages` defaults to `Locale.preferredLanguages`, read only
   /// when a custom definition needs it.
   static func strings(
-    for definition: ModerationLabelDefinition,
+    for definition: InterpretedLabelValueDefinition,
     preferredLanguages: [String]? = nil
   ) -> LabelDisplayStrings {
     if definition.definedBy == nil, let builtin = builtinStrings[definition.identifier] {
@@ -98,25 +106,34 @@ enum ModerationPresentation {
   /// The first published locale matching a device language, in device order,
   /// else the first published locale. Each language tag is lowercased once.
   private static func localizedStrings(
-    in locales: [LabelDisplayStrings],
+    in locales: [ComAtprotoLabelDefs.LabelValueDefinitionStrings],
     preferredLanguages: [String]
   ) -> LabelDisplayStrings? {
     guard !locales.isEmpty else { return nil }
-    let ranges = locales.map { $0.lang.lowercased() }
+    let ranges = locales.map { $0.lang.languageTag.lowercased() }
     for language in preferredLanguages {
       let tag = language.lowercased().replacingOccurrences(of: "_", with: "-")
       if let index = ranges.firstIndex(where: { languageRange($0, matches: tag) }) {
-        return locales[index]
+        let matched = locales[index]
+        return LabelDisplayStrings(lang: matched.lang.languageTag, name: matched.name, description: matched.description)
       }
     }
-    return locales.first
+    guard let first = locales.first else { return nil }
+    return LabelDisplayStrings(lang: first.lang.languageTag, name: first.name, description: first.description)
   }
 
-  static func name(for definition: ModerationLabelDefinition, preferredLanguages: [String]? = nil) -> String {
+  static func name(for definition: InterpretedLabelValueDefinition, preferredLanguages: [String]? = nil) -> String {
     strings(for: definition, preferredLanguages: preferredLanguages).name
   }
 
-  static func description(for definition: ModerationLabelDefinition, preferredLanguages: [String]? = nil) -> String {
+  static func builtinDefinition(for identifier: String) -> InterpretedLabelValueDefinition? {
+    KnownLabels.definitions[identifier]
+  }
+
+  static func description(
+    for definition: InterpretedLabelValueDefinition,
+    preferredLanguages: [String]? = nil
+  ) -> String {
     strings(for: definition, preferredLanguages: preferredLanguages).description
   }
 
@@ -126,12 +143,22 @@ enum ModerationPresentation {
   /// description, `sexual` is presented as "Adult Content" here even though the
   /// label settings list says "Sexually Suggestive".
   static func title(for cause: ModerationCause, preferredLanguages: [String]? = nil) -> String {
-    if cause.definition.definedBy == nil,
-      cause.definition.identifier == "porn" || cause.definition.identifier == "sexual"
+    guard let labelCause = cause.labelCause else {
+      return fallbackTitle
+    }
+    let definition = labelCause.labelDef
+    if definition.definedBy == nil,
+      definition.identifier == "porn" || definition.identifier == "sexual"
     {
       return String(localized: "Adult Content", comment: "Moderation cover title for adult or sexually suggestive content.")
     }
-    return name(for: cause.definition, preferredLanguages: preferredLanguages)
+    return name(for: definition, preferredLanguages: preferredLanguages)
+  }
+
+  /// The description of a cause, or empty for non-label causes.
+  static func description(for cause: ModerationCause, preferredLanguages: [String]? = nil) -> String {
+    guard let labelCause = cause.labelCause else { return "" }
+    return description(for: labelCause.labelDef, preferredLanguages: preferredLanguages)
   }
 
   /// The title for a moderated surface: the highest-priority blur cause, else

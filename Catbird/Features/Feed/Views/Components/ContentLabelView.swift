@@ -174,7 +174,32 @@ struct ModerationCauseDetailsView: View {
 
   private func labelerService(for cause: ModerationCause) -> AppBskyLabelerDefs.LabelerViewDetailed? {
     guard case .labeler(let did) = cause.source else { return nil }
-    return services[did]
+    return services[did.didString()]
+  }
+
+  private func attribution(for cause: ModerationCause) -> String {
+    switch cause.source {
+    case .user:
+      return String(
+        localized: "Self-applied by the author",
+        comment: "Label attribution when the post's author applied the content label themselves")
+    case .labeler(let did):
+      let didString = did.didString()
+      if let creator = services[didString]?.creator {
+        let name = creator.displayName.flatMap { $0.isEmpty ? nil : $0 }
+        let issuer = name.map { "\($0) (@\(creator.handle))" } ?? "@\(creator.handle)"
+        return String(
+          localized: "Issued by \(issuer)",
+          comment: "Label attribution naming the moderation service — variable is the labeler name or handle")
+      }
+      return String(
+        localized: "Issued by \(didString)",
+        comment: "Label attribution naming the moderation service — variable is the labeler name or DID")
+    case .list(let list):
+      return String(
+        localized: "From list \(list.name)",
+        comment: "Label attribution naming the moderation list — variable is the list name")
+    }
   }
 
   private func resolvedSetting(for cause: ModerationCause) -> LabelPreference {
@@ -216,31 +241,6 @@ struct ModerationCauseDetailsView: View {
       }
     }
   }
-
-  private func attribution(for cause: ModerationCause) -> String {
-    switch cause.source {
-    case .user:
-      return String(
-        localized: "Self-applied by the author",
-        comment: "Label attribution when the post's author applied the content label themselves"
-      )
-    case .labeler(let did):
-      if let creator = services[did]?.creator {
-        let name = creator.displayName.flatMap { $0.isEmpty ? nil : $0 }
-        let issuer = name.map { "\($0) (@\(creator.handle))" } ?? "@\(creator.handle)"
-        return String(
-          localized: "Issued by \(issuer)",
-          comment: "Label attribution naming the moderation service — variable is the labeler name or handle"
-        )
-      }
-      return String(
-        localized: "Issued by \(did)",
-        comment: "Label attribution naming the moderation service — variable is the labeler name or DID"
-      )
-    }
-  }
-
-  @MainActor
   private func loadIssuerNames() async {
     accountDID = appState.userDID
     let account = appState.userDID

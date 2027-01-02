@@ -19,7 +19,7 @@ struct ModerationEngineTests {
     on authorName: String = "alice"
   ) throws -> [ModerationCause] {
     let post = try ModerationFixtures.post(author: try ModerationFixtures.profile(authorName), labels: labels)
-    return ModerationSubjects.decidePost(post, options: options).causes
+    return Moderation.moderatePost(post, options: options).causes
   }
 
   // MARK: Trusted sources
@@ -37,11 +37,11 @@ struct ModerationEngineTests {
   @Test("The Bluesky moderation service is always trusted, even with no subscriptions")
   func blueskyAlwaysTrusted() throws {
     let prefs = ModerationPrefs(adultContentEnabled: true, contentLabelPrefs: [], labelerDIDs: [])
-    let options = ModerationOptions(userDID: ModerationFixtures.selfDID, prefs: prefs)
+    let options = ModerationOptions(userDid: try DID(didString: ModerationFixtures.selfDID), prefs: prefs)
     let label = try ModerationFixtures.postLabel("!warn", name: author, src: bluesky)
     let found = try causes([label], options: options)
     #expect(found.count == 1)
-    #expect(found.first?.source == .labeler(did: bluesky))
+    #expect(found.first?.source == .labeler(try DID(didString: bluesky)))
   }
 
   @Test("A self-label is trusted without a subscription and is attributed to the user")
@@ -62,8 +62,10 @@ struct ModerationEngineTests {
   @Test("A labeler-defined label is noSelf, so an author cannot self-apply it")
   func customLabelNoSelf() throws {
     let src = ModerationFixtures.customLabelerDID
-    let definition = try #require(ModerationFixtures.customDefinition(blurs: "content", severity: "alert"))
-    let options = ModerationFixtures.options(labelers: [LabelerModerationPrefs(did: src)], definitions: [src: [definition]])
+    let srcDID = try DID(didString: src)
+    let definition = ModerationFixtures.customDefinition(blurs: "content", severity: "alert")
+    let options = ModerationFixtures.options(
+      labelers: [ModerationPrefsLabeler(did: srcDID)], definitions: [srcDID: [definition]])
     let selfApplied = try ModerationFixtures.postLabel("custom", name: author, src: "did:web:alice.test")
     #expect(try causes([selfApplied], options: options).isEmpty)
   }
@@ -120,7 +122,7 @@ struct ModerationEngineTests {
     let other = try ModerationFixtures.label("porn", uri: "at://did:web:alice.test/app.bsky.feed.post/p1-other", src: src)
 
     let post = try ModerationFixtures.post(author: try ModerationFixtures.profile(author), labels: [first, other])
-    let decision = ModerationSubjects.decidePost(post, options: options)
+    let decision = Moderation.moderatePost(post, options: options)
     #expect(decision.causes.count == 2)
     #expect(decision.ui(.contentList).filters.count == 2)
 
@@ -134,13 +136,15 @@ struct ModerationEngineTests {
     let profileRecord = try ModerationFixtures.profileLabel("!no-unauthenticated", name: "bob")
     let loggedOut = ModerationFixtures.options(authed: false)
 
-    let decision = ModerationSubjects.decideProfileSubject(
+    let decision = Moderation.moderateProfile(
       try ModerationFixtures.profile("bob", labels: [account, profileRecord]), options: loggedOut)
-    #expect(decision.causes.filter { $0.target == .account }.count == 2, "both URIs are labels on the account")
-    #expect(decision.causes.filter { $0.target == .profile }.count == 1)
+    #expect(
+      decision.causes.filter { $0.labelCause?.target == .account }.count == 2,
+      "both URIs are labels on the account")
+    #expect(decision.causes.filter { $0.labelCause?.target == .profile }.count == 1)
 
     // Control: the account label repeated verbatim still collapses.
-    let repeated = ModerationSubjects.decideAccount(
+    let repeated = Moderation.moderateAccount(
       try ModerationFixtures.profile("bob", labels: [account, account]), options: loggedOut)
     #expect(repeated.causes.count == 1)
   }
@@ -149,7 +153,8 @@ struct ModerationEngineTests {
   func distinctCausesKept() throws {
     let other = "did:plc:other-labeler"
     let options = ModerationFixtures.options(labelers: [
-      LabelerModerationPrefs(did: ModerationFixtures.labelerDID), LabelerModerationPrefs(did: other),
+      ModerationPrefsLabeler(did: try DID(didString: ModerationFixtures.labelerDID)),
+      ModerationPrefsLabeler(did: try DID(didString: other))
     ])
     let labels = [
       try ModerationFixtures.postLabel("!warn", name: author),
@@ -162,62 +167,68 @@ struct ModerationEngineTests {
   // MARK: Definition hardening
 
   @Test("A labeler can never define a builtin, an alias, or a system label", arguments: [
-    "porn", "sexual", "nudity", "graphic-media", "gore", "!hide", "!warn", "!no-unauthenticated", "!anything",
+      "porn", "sexual", "nudity", "graphic-media", "gore", "!hide", "!warn", "!no-unauthenticated", "!anything"
   ])
-  func reservedIdentifiersRejected(identifier: String) {
+  func reservedIdentifiersRejected(identifier: String) throws {
     let definition = ComAtprotoLabelDefs.LabelValueDefinition(
       identifier: identifier, severity: "alert", blurs: "none", defaultSetting: "ignore", locales: [])
-    #expect(ModerationLabelDefinition.interpret(definition, definedBy: ModerationFixtures.customLabelerDID) == nil)
-    #expect(ModerationLabelDefinition.interpretAll([definition], definedBy: ModerationFixtures.customLabelerDID).isEmpty)
+    let did = try DID(didString: ModerationFixtures.customLabelerDID)
+    #expect(InterpretedLabelValueDefinition.interpretAllValidated([definition], definedBy: did).isEmpty)
   }
 
   @Test("Identifiers must match ^[a-z-]+$ and fit the lexicon length", arguments: [
     ("", false), ("custom", true), ("x-custom", true), ("-", true), ("Custom", false), ("custom1", false),
     ("custom_value", false), ("custom value", false), ("café", false), (String(repeating: "a", count: 100), true),
-    (String(repeating: "a", count: 101), false),
+      (String(repeating: "a", count: 101), false)
   ])
-  func identifierSyntax(identifier: String, valid: Bool) {
+  func identifierSyntax(identifier: String, valid: Bool) throws {
     let definition = ComAtprotoLabelDefs.LabelValueDefinition(
       identifier: identifier, severity: "inform", blurs: "none", locales: [])
-    #expect((ModerationLabelDefinition.interpret(definition, definedBy: "did:plc:x") != nil) == valid)
-    #expect(ModerationLabelDefinition.isValidCustomIdentifier(identifier) == valid)
+    let did = try DID(didString: "did:plc:x")
+    #expect((!InterpretedLabelValueDefinition.interpretAllValidated([definition], definedBy: did).isEmpty) == valid)
+    #expect(InterpretedLabelValueDefinition.isValidCustomIdentifier(identifier) == valid)
   }
 
   @Test("interpretAll drops only the rejected definitions and keeps order")
-  func interpretAllFilters() {
+  func interpretAllFilters() throws {
     func def(_ identifier: String) -> ComAtprotoLabelDefs.LabelValueDefinition {
       .init(identifier: identifier, severity: "inform", blurs: "none", locales: [])
     }
-    let result = ModerationLabelDefinition.interpretAll(
-      [def("first"), def("porn"), def("!hide"), def("second"), def("Bad")], definedBy: "did:plc:x")
+    let did = try DID(didString: "did:plc:x")
+    let result = InterpretedLabelValueDefinition.interpretAllValidated(
+      [def("first"), def("porn"), def("!hide"), def("second"), def("Bad")], definedBy: did)
     #expect(result.map(\.identifier) == ["first", "second"])
-    #expect(result.allSatisfy { $0.definedBy == "did:plc:x" && $0.configurable })
+    #expect(result.allSatisfy { $0.definedBy == did && $0.configurable })
   }
 
   @Test("A definition smuggled in under a builtin name never shadows the builtin")
   func smuggledDefinitionIgnored() throws {
     let src = ModerationFixtures.customLabelerDID
-    // Bypass `interpret` to build what it refuses to build.
-    let forged = ModerationLabelDefinition(
-      identifier: "porn", configurable: true, defaultSetting: .ignore, flags: [], blurs: .none,
-      severity: .none, behaviors: [:], definedBy: src, locales: [])
+    let srcDID = try DID(didString: src)
+    // Bypass validated interpretation to build what it refuses to build.
+    let forged = InterpretedLabelValueDefinition(
+      identifier: "porn", severity: "none", blurs: "none", defaultSetting: .ignore, adultOnly: false,
+      locales: [], definedBy: srcDID, configurable: true, flags: [], behaviors: .init())
     let options = ModerationFixtures.options(
-      adult: true, settings: ["porn": .hide], labelers: [LabelerModerationPrefs(did: src)], definitions: [src: [forged]])
+      adult: true, settings: ["porn": .hide],
+      labelers: [ModerationPrefsLabeler(did: srcDID)], definitions: [srcDID: [forged]])
     let label = try ModerationFixtures.postLabel("porn", name: author, src: src)
     let found = try causes([label], options: options)
-    let cause = try #require(found.first)
-    #expect(cause.definition.definedBy == nil, "the builtin definition is used")
-    #expect(cause.behavior[.contentMedia] == .blur)
+    let cause = try #require(found.first?.labelCause)
+    #expect(cause.labelDef.definedBy == nil, "the builtin definition is used")
+    #expect(cause.behavior.contentMedia == .blur)
   }
 
   @Test("A definition is only used for labels from the labeler that declared it")
   func definitionScopedToLabeler() throws {
     let declaring = "did:web:declaring.test"
     let other = "did:web:other.test"
-    let definition = try #require(ModerationFixtures.customDefinition(blurs: "content", severity: "alert", definedBy: declaring))
+    let declaringDID = try DID(didString: declaring)
+    let otherDID = try DID(didString: other)
+    let definition = ModerationFixtures.customDefinition(blurs: "content", severity: "alert", definedBy: declaring)
     let options = ModerationFixtures.options(
-      labelers: [LabelerModerationPrefs(did: declaring), LabelerModerationPrefs(did: other)],
-      definitions: [declaring: [definition]])
+      labelers: [ModerationPrefsLabeler(did: declaringDID), ModerationPrefsLabeler(did: otherDID)],
+      definitions: [declaringDID: [definition]])
 
     let fromDeclaring = try ModerationFixtures.postLabel("custom", name: author, src: declaring)
     let fromOther = try ModerationFixtures.postLabel("custom", name: author, src: other)
@@ -226,7 +237,7 @@ struct ModerationEngineTests {
 
     // A definition filed under the wrong labeler key is rejected too.
     let misfiled = ModerationFixtures.options(
-      labelers: [LabelerModerationPrefs(did: other)], definitions: [other: [definition]])
+      labelers: [ModerationPrefsLabeler(did: otherDID)], definitions: [otherDID: [definition]])
     #expect(try causes([fromOther], options: misfiled).isEmpty)
   }
 
@@ -234,12 +245,15 @@ struct ModerationEngineTests {
   func interpretationLocales() throws {
     let strings = ComAtprotoLabelDefs.LabelValueDefinitionStrings(
       lang: LanguageCodeContainer(languageCode: "en-GB"), name: "Spoilers", description: "Plot details.")
-    let definition = try #require(
-      ModerationLabelDefinition.interpret(
-        .init(identifier: "spoiler", severity: "inform", blurs: "content", locales: [strings]), definedBy: "did:plc:x"))
-    #expect(definition.locales == [LabelDisplayStrings(lang: "en-GB", name: "Spoilers", description: "Plot details.")])
-    #expect(definition.blurs == .content)
-    #expect(definition.severity == .inform)
+    let did = try DID(didString: "did:plc:x")
+    let definition = Moderation.interpretLabelValueDefinition(
+      .init(identifier: "spoiler", severity: "inform", blurs: "content", locales: [strings]), definedBy: did)
+    #expect(definition.locales.count == 1)
+    #expect(definition.locales.first?.lang.lang.minimalIdentifier == "en-GB")
+    #expect(definition.locales.first?.name == "Spoilers")
+    #expect(definition.locales.first?.description == "Plot details.")
+    #expect(definition.blurs == "content")
+    #expect(definition.severity == "inform")
   }
 
   // MARK: Priority and ranking
@@ -247,19 +261,19 @@ struct ModerationEngineTests {
   @Test("Priorities: system or forced 1, hide 2, then 5 / 7 / 8 by how strongly the label blurs")
   func priorities() throws {
     let src = ModerationFixtures.customLabelerDID
+    let srcDID = try DID(didString: src)
     // `adultOnly` makes a content label blur the thread view, the high-severity case.
-    let alertContent = try #require(
-      ModerationFixtures.customDefinition("view", blurs: "content", severity: "alert", adultOnly: true))
-    let mediaOnly = try #require(ModerationFixtures.customDefinition("media", blurs: "media", severity: "none"))
-    let alertOnly = try #require(ModerationFixtures.customDefinition("alert", blurs: "none", severity: "alert"))
+    let alertContent = ModerationFixtures.customDefinition("view", blurs: "content", severity: "alert", adultOnly: true)
+    let mediaOnly = ModerationFixtures.customDefinition("media", blurs: "media", severity: "none")
+    let alertOnly = ModerationFixtures.customDefinition("alert", blurs: "none", severity: "alert")
     let options = ModerationFixtures.options(
       adult: true,
       settings: ["porn": .warn],
       labelers: [
-        LabelerModerationPrefs(did: ModerationFixtures.labelerDID),
-        LabelerModerationPrefs(did: src, labels: ["view": .warn, "media": .warn, "alert": .warn]),
+        ModerationPrefsLabeler(did: try DID(didString: ModerationFixtures.labelerDID)),
+        ModerationPrefsLabeler(did: srcDID, labels: ["view": .warn, "media": .warn, "alert": .warn])
       ],
-      definitions: [src: [alertContent, mediaOnly, alertOnly]])
+      definitions: [srcDID: [alertContent, mediaOnly, alertOnly]])
 
     func priority(_ value: String, from source: String) throws -> Int? {
       let label = try ModerationFixtures.postLabel(value, name: author, src: source)
@@ -278,7 +292,7 @@ struct ModerationEngineTests {
     #expect(try causes([hidePorn], options: hiding).first?.priority == 2)
     let adultOff = ModerationFixtures.options(adult: false)
     #expect(try causes([hidePorn], options: adultOff).first?.priority == 1)
-    #expect(try causes([hidePorn], options: adultOff).first?.noOverride == true)
+    #expect(try causes([hidePorn], options: adultOff).first?.labelCause?.noOverride == true)
   }
 
   @Test("Filters and blurs are sorted by priority, keeping insertion order for ties")
@@ -286,19 +300,25 @@ struct ModerationEngineTests {
     let other = "did:plc:other-labeler"
     let options = ModerationFixtures.options(
       adult: true, settings: ["nudity": .hide, "porn": .warn],
-      labelers: [LabelerModerationPrefs(did: ModerationFixtures.labelerDID), LabelerModerationPrefs(did: other)])
+      labelers: [
+        ModerationPrefsLabeler(did: try DID(didString: ModerationFixtures.labelerDID)),
+        ModerationPrefsLabeler(did: try DID(didString: other))
+      ])
     let labels = [
       try ModerationFixtures.postLabel("porn", name: author),  // warn: priority 7
       try ModerationFixtures.postLabel("nudity", name: author),  // hide: priority 2
       try ModerationFixtures.postLabel("nudity", name: author, src: other),  // hide: priority 2, later
-      try ModerationFixtures.postLabel("!hide", name: author),  // priority 1
+      try ModerationFixtures.postLabel("!hide", name: author)  // priority 1
     ]
     let post = try ModerationFixtures.post(author: try ModerationFixtures.profile(author), labels: labels)
-    let ui = ModerationSubjects.decidePost(post, options: options).ui(.contentMedia)
-    #expect(ui.blurs.map(\.priority) == [2, 2, 7])
-    #expect(ui.blurs.map(\.label.val) == ["nudity", "nudity", "porn"])
-    #expect(ui.blurs.map(\.labelerDID) == [ModerationFixtures.labelerDID, other, ModerationFixtures.labelerDID])
-    let list = ModerationSubjects.decidePost(post, options: options).ui(.contentList)
+    let mediaUI = Moderation.moderatePost(post, options: options).ui(.contentMedia)
+    #expect(mediaUI.blurs.map(\.priority) == [2, 2, 7])
+    #expect(mediaUI.blurs.compactMap { $0.labelCause?.label.val } == ["nudity", "nudity", "porn"])
+    #expect(
+      mediaUI.blurs.compactMap { $0.labelCause?.label.src.didString() } == [
+        ModerationFixtures.labelerDID, other, ModerationFixtures.labelerDID
+      ])
+    let list = Moderation.moderatePost(post, options: options).ui(.contentList)
     #expect(list.filters.map(\.priority) == [1, 2, 2])
   }
 
@@ -308,23 +328,24 @@ struct ModerationEngineTests {
   func mergeSemantics() throws {
     let options = ModerationFixtures.options()
     let label = try ModerationFixtures.postLabel("!warn", name: author)
-    var first = ModerationDecision(did: "did:web:alice.test", isMe: false)
-    first.addLabel(label, target: .content, options: options)
-    let second = ModerationDecision(did: "did:web:self.test", isMe: true, causes: first.causes)
+    let aliceDID = try DID(didString: "did:web:alice.test")
+    var first = ModerationDecision(did: aliceDID, isMe: false)
+    first.addLabel(.content, label, options: options)
+    let second = ModerationDecision(did: try DID(didString: "did:web:self.test"), isMe: true, causes: first.causes)
 
     let merged = ModerationDecision.merge([nil, first, nil, second])
-    #expect(merged.did == "did:web:alice.test")
+    #expect(merged.did == aliceDID)
     #expect(merged.isMe == false)
     #expect(merged.causes.count == 2)
     #expect(ModerationDecision.merge([]).isEmpty)
-    #expect(ModerationDecision.merge([nil, nil]).did == "")
+    #expect(ModerationDecision.merge([nil, nil]).did == nil)
   }
 
   @Test("downgraded() marks every cause and leaves the original untouched")
   func downgradeCopies() throws {
     let label = try ModerationFixtures.postLabel("!hide", name: author)
-    var decision = ModerationDecision(did: "did:web:alice.test")
-    decision.addLabel(label, target: .content, options: ModerationFixtures.options())
+    var decision = ModerationDecision(did: try DID(didString: "did:web:alice.test"))
+    decision.addLabel(.content, label, options: ModerationFixtures.options())
     let downgraded = decision.downgraded()
     #expect(downgraded.causes.allSatisfy { $0.downgraded })
     #expect(decision.causes.allSatisfy { !$0.downgraded })
@@ -333,8 +354,8 @@ struct ModerationEngineTests {
   }
 
   @Test("A decision with no causes is a complete no-op in every context")
-  func emptyDecision() {
-    let decision = ModerationDecision(did: "did:web:alice.test")
+  func emptyDecision() throws {
+    let decision = ModerationDecision(did: try DID(didString: "did:web:alice.test"))
     for context in ModerationContext.allCases {
       #expect(decision.ui(context) == .empty)
     }
@@ -344,14 +365,14 @@ struct ModerationEngineTests {
   func fastPath() throws {
     let options = ModerationFixtures.options()
     let plain = try ModerationFixtures.post(author: try ModerationFixtures.profile("self"))
-    let decision = ModerationSubjects.decidePost(plain, options: options)
+    let decision = Moderation.moderatePost(plain, options: options)
     #expect(decision.isEmpty)
-    #expect(decision.did == ModerationFixtures.selfDID)
+    #expect(decision.did?.didString() == ModerationFixtures.selfDID)
     #expect(decision.isMe)
 
     let quoted = try ModerationFixtures.quotedRecord(author: try ModerationFixtures.profile("carla"))
     let withQuote = try ModerationFixtures.post(author: try ModerationFixtures.profile("bob"), quote: quoted)
-    #expect(ModerationSubjects.decidePost(withQuote, options: options).isEmpty)
+    #expect(Moderation.moderatePost(withQuote, options: options).isEmpty)
   }
 
   @Test("Own content: a hide setting does not filter the author's own post")
@@ -359,7 +380,7 @@ struct ModerationEngineTests {
     let options = ModerationFixtures.options(adult: true, settings: ["porn": .hide])
     let label = try ModerationFixtures.postLabel("porn", name: "self")
     let post = try ModerationFixtures.post(author: try ModerationFixtures.profile("self"), labels: [label])
-    let decision = ModerationSubjects.decidePost(post, options: options)
+    let decision = Moderation.moderatePost(post, options: options)
     #expect(decision.isMe)
     #expect(!decision.ui(.contentList).filter)
     #expect(decision.ui(.contentMedia).blur, "the author still sees their media behind a blur")

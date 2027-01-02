@@ -48,8 +48,9 @@ struct ContentFilterPreviewTests {
       src: try DID(didString: ModerationPrefs.blueskyModerationDID),
       uri: URI(uriString: "at://did:plc:someone/app.bsky.feed.post/abc"), val: "sexual",
       cts: ATProtocolDate(date: Date()))
-    var decision = ModerationDecision(did: "did:plc:someone")
-    decision.addLabel(label, target: .content, options: ModerationOptions(userDID: "did:plc:viewer", prefs: prefs))
+    var decision = ModerationDecision(did: try DID(didString: "did:plc:someone"))
+    let options = ModerationOptions(userDid: try DID(didString: "did:plc:viewer"), prefs: prefs)
+    decision.addLabel(.content, label, options: options)
     #expect(decision.ui(.contentList).filter)
     #expect(decision.ui(.contentMedia).blur && !decision.ui(.contentMedia).noOverride)
     #expect(!decision.ui(.contentView).blur)

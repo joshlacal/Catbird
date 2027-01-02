@@ -140,7 +140,7 @@ enum NotificationModeration {
 
   private static func isPolicyListFiltered(_ notification: Notification, policy: ModerationPolicy) -> Bool {
     let list = decision(for: notification, policy: policy).ui(.contentList)
-    if list.filters.contains(where: { $0.definition.identifier == "!hide" }) { return true }
+    if list.filters.contains(where: { $0.labelCause?.labelDef.identifier == "!hide" }) { return true }
     if notification.author.viewer?.following != nil { return false }
     return list.filter
   }
@@ -269,7 +269,7 @@ enum NotificationModeration {
       if negatedKeys.contains(key) { continue }
 
       let subscribedLabeler = policy.prefs.labelers.first {
-        $0.did.caseInsensitiveCompare(srcDID) == .orderedSame
+        $0.did.didString().caseInsensitiveCompare(srcDID) == .orderedSame
       }
       let isTrusted = subscribedLabeler != nil || NotificationSpamShield.isCatbirdSpamLabeler(srcDID)
       guard isTrusted else { continue }
@@ -290,7 +290,7 @@ enum NotificationModeration {
     if let labels = notification.labels, !labels.isEmpty {
       let options = policy.options()
       for label in labels {
-        decision.addLabel(label, target: .content, options: options)
+        decision.addLabel(.content, label, options: options)
       }
     }
     return decision
@@ -364,13 +364,19 @@ extension NotificationModeration {
 
   private static func isHardDroppedByPolicy(_ notification: Notification, policy: ModerationPolicy) -> Bool {
     let list = decision(for: notification, policy: policy).ui(.contentList)
-    if list.filters.contains(where: { $0.definition.identifier == "!hide" }) { return true }
+    if list.filters.contains(where: { $0.labelCause?.labelDef.identifier == "!hide" }) { return true }
     if notification.author.viewer?.following != nil { return false }
     return list.filters.contains { !isFoldableSpamFilterCause($0, reason: notification.reason) }
   }
 
   private static func isFoldableSpamFilterCause(_ cause: ModerationCause, reason: String?) -> Bool {
-    let identifier = cause.definition.identifier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard
+      let identifier = cause.labelCause?.labelDef.identifier
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .lowercased()
+    else {
+      return false
+    }
     return identifier == AutomatedFunnelLabelPolicy.labelValue
       || NotificationSpamShield.spamLabelApplies(identifier, toNotificationReason: reason)
   }
