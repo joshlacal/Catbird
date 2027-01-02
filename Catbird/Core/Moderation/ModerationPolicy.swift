@@ -15,6 +15,11 @@ extension ModerationUI {
   static let empty = ModerationUI()
 }
 
+extension ModerationDecision {
+  // periphery:ignore - used by the moderation tests.
+  var isEmpty: Bool { causes.isEmpty }
+}
+
 extension InterpretedLabelValueDefinition {
   /// Longest identifier the lexicon allows for a labeler-defined value.
   static let maxCustomIdentifierLength = 100

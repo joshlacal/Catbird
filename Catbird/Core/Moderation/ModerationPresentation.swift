@@ -7,6 +7,7 @@ import Petrel
 
 /// Human-readable strings for one language.
 struct LabelDisplayStrings: Sendable, Equatable, Hashable {
+  // periphery:ignore - read only through the synthesized Equatable and Hashable conformances.
   let lang: String
   let name: String
   let description: String
