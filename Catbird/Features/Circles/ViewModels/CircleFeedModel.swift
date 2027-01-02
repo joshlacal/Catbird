@@ -206,7 +206,7 @@ final class CircleFeedModel {
 
   /// Paging load for infinite scroll; opens the new page's encrypted items.
   func loadMore(activeAccountCheck: (@MainActor () -> String?)? = nil) async throws {
-    guard !isInvalidated, let currentCursor = cursor, !currentCursor.isEmpty, !isLoading else { return }
+    guard !isInvalidated, error != .accountRestricted, cursor?.isEmpty == false, !isLoading else { return }
     let requestGeneration = currentGeneration
     try await fetchNextPage(activeAccountCheck: activeAccountCheck)
     await openEncryptedItems(generation: requestGeneration, activeAccountCheck: activeAccountCheck)
@@ -273,7 +273,7 @@ final class CircleFeedModel {
         return
       }
       let typedError = circleError(from: error)
-      self.error = typedError
+      self.error = self.error == .accountRestricted ? .accountRestricted : typedError
       switch typedError {
       case .accessExpired:
         _ = authCoordinator.reportRefusal(for: accountDID)
@@ -351,7 +351,7 @@ final class CircleFeedModel {
         _ = authCoordinator.reportRefusal(for: accountDID)
         self.accessState = .needsAuthorization
       default:
-        break
+        self.error = typedError == .accountRestricted ? typedError : self.error
       }
       throw typedError
     }
