@@ -211,10 +211,12 @@ struct ModerationEngineTests {
       locales: [], definedBy: srcDID, configurable: true, flags: [], behaviors: .init())
     let policy = ModerationPolicy(
       accountDID: nil,
-      prefs: ModerationPrefs(adultContentEnabled: true, labels: ["porn": .hide], labelers: [ModerationPrefsLabeler(did: srcDID)]),
+      prefs: ModerationPrefs(
+        adultContentEnabled: true, labels: ["porn": .hide],
+        labelers: [ModerationPrefsLabeler(did: srcDID)]),
       labelDefinitions: [srcDID: [forged]],
       isConfirmed: true)
-    let options = policy.options(now: ModerationFixtures.fixedNow)
+    let options = policy.options()
     let label = try ModerationFixtures.postLabel("porn", name: author, src: src)
     let found = try causes([label], options: options)
     let cause = try #require(found.first?.labelCause)
@@ -244,7 +246,7 @@ struct ModerationEngineTests {
       prefs: ModerationPrefs(adultContentEnabled: true, labels: [:], labelers: [ModerationPrefsLabeler(did: otherDID)]),
       labelDefinitions: [otherDID: [definition]],
       isConfirmed: true)
-    let misfiled = misfiledPolicy.options(now: ModerationFixtures.fixedNow)
+    let misfiled = misfiledPolicy.options()
     #expect(try causes([fromOther], options: misfiled).isEmpty)
   }
 
