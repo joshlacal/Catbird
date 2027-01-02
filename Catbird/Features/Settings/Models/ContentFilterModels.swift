@@ -162,12 +162,12 @@ enum ContentFilterPreview {
 
     var effectivePrefs = prefs
     if let pendingPreference,
-      let index = effectivePrefs.labelers.firstIndex(where: { $0.did == labelerDID })
+      let index = effectivePrefs.labelers.firstIndex(where: { $0.did.didString() == labelerDID })
     {
       effectivePrefs.labelers[index].labels[identifier] = pendingPreference
     }
 
-    let interpreted = interpretLabelValueDefinitions(definitions, definedBy: source)
+    let interpreted = InterpretedLabelValueDefinition.interpretAllValidated(definitions, definedBy: source)
     let label = ComAtprotoLabelDefs.Label(
       src: source, uri: URI(uriString: samplePostURI), val: identifier, cts: ATProtocolDate(date: now))
     var decision = ModerationDecision(did: try? DID(didString: sampleAuthorDID))

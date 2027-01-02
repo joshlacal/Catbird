@@ -157,14 +157,15 @@ extension CommunityVisibility {
 
     /// A profile without signed-in relationship data cannot establish follow eligibility.
     func allows(
-      _ subject: some ModerationAccountSubject, handle: String, viewer: AppBskyActorDefs.ViewerState?,
+      _ subject: some ModerationSubjectProfile, handle: String, viewer: AppBskyActorDefs.ViewerState?,
       nativeExampleAuthor: Bool = false
     ) -> Bool {
+      let subjectDID = subject.did.didString()
       guard let viewer, CommunityVisibility.validHandle(handle),
-        nativeExampleAuthor || subject.moderationDID != account,
-        !settings.mutedUsers.contains(subject.moderationDID),
-        !settings.blockedUsers.contains(subject.moderationDID),
-        !OnboardingHydrationMapper.hasBlockedLabels(subject.moderationLabels),
+        nativeExampleAuthor || subjectDID != account,
+        !settings.mutedUsers.contains(subjectDID),
+        !settings.blockedUsers.contains(subjectDID),
+        !OnboardingHydrationMapper.hasBlockedLabels(subject.labels),
         DiscoverySuggestions.permitsDisplay(
           subject, viewer: viewer, account: account, policy: settings.moderationPolicy)
       else { return false }
@@ -288,8 +289,8 @@ extension CommunityVisibility {
         allows(feed.creator, handle: feed.creator.handle.value, viewer: feed.creator.viewer),
         !OnboardingHydrationMapper.hasBlockedLabels(feed.labels)
       else { return nil }
-      let decision = ModerationSubjects.decideCollection(
-        labels: feed.labels, creator: feed.creator, options: settings.moderationPolicy.options())
+      let decision = Moderation.moderateFeedGenerator(
+        feed, options: settings.moderationPolicy.options())
       let list = decision.ui(.contentList)
       guard !list.filter, !list.blur, !decision.ui(.contentMedia).blur else { return nil }
       return HydratedFeedOption(

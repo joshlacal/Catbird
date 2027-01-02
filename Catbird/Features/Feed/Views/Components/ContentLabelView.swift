@@ -78,14 +78,14 @@ struct ContentLabelView: View {
   }
 
   private func chipTone(for cause: ModerationCause) -> CatbirdTone {
-    if cause.definition.severity == .alert {
+    if cause.labelCause?.labelDef.severity == .alert {
       return .warning
     }
     return .neutral
   }
 
   private func chipSystemImage(for cause: ModerationCause, index: Int) -> String? {
-    if cause.definition.severity == .alert {
+    if cause.labelCause?.labelDef.severity == .alert {
       return "exclamationmark.triangle.fill"
     }
     return index == 0 ? "tag" : nil
@@ -111,7 +111,7 @@ struct ContentLabelView: View {
             )
           )
           .accessibilityHint("Shows label description and who applied it")
-          .accessibilityIdentifier("postLabelChip.\(item.cause.label.val)")
+          .accessibilityIdentifier("postLabelChip.\(item.cause.labelCause?.label.val ?? "")")
         }
       }
       .padding(.vertical, Space.xs)
@@ -211,7 +211,7 @@ struct ModerationCauseDetailsView: View {
   }
 
   private func updateVisibility(for cause: ModerationCause, to newValue: LabelPreference) {
-    guard !cause.noOverride, cause.definition.configurable, savingCauseKey == nil else { return }
+    guard cause.isConfigurableLabelCause, savingCauseKey == nil else { return }
     let account = accountDID.isEmpty ? appState.userDID : accountDID
     guard !account.isEmpty, account == appState.userDID else { return }
     let causeKey = cause.key
@@ -270,7 +270,7 @@ private struct ModerationCauseDetailRow: View {
   let labelerService: AppBskyLabelerDefs.LabelerViewDetailed?
 
   private var isConfigurable: Bool {
-    !cause.noOverride && cause.definition.configurable
+    cause.isConfigurableLabelCause
   }
 
   var body: some View {
@@ -278,7 +278,7 @@ private struct ModerationCauseDetailRow: View {
       VStack(alignment: .leading, spacing: Space.xs) {
         Text(ModerationPresentation.title(for: cause))
           .appFont(AppTextRole.headline)
-        let description = ModerationPresentation.description(for: cause.definition)
+        let description = ModerationPresentation.description(for: cause)
         if !description.isEmpty {
           Text(description)
             .appFont(AppTextRole.body)
