@@ -127,20 +127,6 @@
     }
 
     @ViewBuilder private func actions(_ image: UIImage) -> some View {
-      if format == .story, let url = Self.instagramURL {
-        Button {
-          guard let data = image.pngData() else { return }
-          UIPasteboard.general.setItems(
-            [["com.instagram.sharedSticker.backgroundImage": data]],
-            options: [.expirationDate: Date().addingTimeInterval(300), .localOnly: true])
-          UIApplication.shared.open(url) { opened in
-            if !opened { notice = String(localized: "Couldn’t open Instagram. Use Share image instead.") }
-          }
-        } label: {
-          Label("Instagram Stories", systemImage: "camera")
-        }
-        .buttonStyle(.catbird(.tonal, fullWidth: true))
-      }
       Button {
         destination = .share(image)
       } label: {
@@ -164,7 +150,6 @@
       }
       .buttonStyle(.catbird(.muted, fullWidth: true))
 
-      ThreadsImageAction(image: image)
       if MFMessageComposeViewController.canSendText() && MFMessageComposeViewController.canSendAttachments() {
         Button {
           if let data = image.pngData() { destination = .message(data) }
@@ -251,15 +236,6 @@
   }
 
   extension PostImageShareSheet {
-    static var instagramURL: URL? {
-      guard let id = Bundle.main.object(forInfoDictionaryKey: "FacebookAppID") as? String,
-        !id.isEmpty, id.allSatisfy(\.isNumber),
-        let url = URL(string: "instagram-stories://share?source_application=\(id)"),
-        UIApplication.shared.canOpenURL(url)
-      else { return nil }
-      return url
-    }
-
     static func hasRequiredMedia(
       for post: AppBskyFeedDefs.PostView, in images: [String: UIImage]
     ) -> Bool {

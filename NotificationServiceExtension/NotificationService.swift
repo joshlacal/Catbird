@@ -595,7 +595,7 @@ class NotificationService: UNNotificationServiceExtension {
     return (try? content.updating(from: intent)) ?? content
   }
 
-  private static func mlsThreadIdentifier(
+  static func mlsThreadIdentifier(
     for wake: PushWakePayload,
     conversationId: String
   ) -> String {
@@ -759,7 +759,7 @@ class NotificationService: UNNotificationServiceExtension {
     Self.nonEmpty(preview.senderDisplayName) ?? Self.nonEmpty(cachedSenderName) ?? "Catbird"
   }
 
-  private static func nonEmpty(_ value: String?) -> String? {
+  static func nonEmpty(_ value: String?) -> String? {
     guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
       return nil
     }
@@ -773,7 +773,7 @@ class NotificationService: UNNotificationServiceExtension {
     wake: PushWakePayload,
     recipientAccountDID: String?
   ) -> Bool {
-    !isControlOnlyWake(wake)
+    !isControlOnlyWake(wake) && preview.isDisplayable
       && !preview.fallbackGeneric
       && !isOwnSiblingSender(preview: preview, wake: wake, recipientAccountDID: recipientAccountDID)
       && MLSChatPayloadPreview.notificationBody(forEngineBody: preview.body) != .silent
@@ -916,12 +916,12 @@ class NotificationService: UNNotificationServiceExtension {
     // alone, with no sequencer receipt fetched: it is shown, and the app syncs it for real on
     // open. Anything the engine could not decrypt arrives as a generic fallback.
     // A control wake never carries a message, whatever the engine made of it.
-    if Self.isControlOnlyWake(wake) {
-      return Self.controlTransitionNotification(
-        wake: wake,
-        groupTitle: preview.fallbackGeneric ? nil : preview.groupTitle,
-        hasFilteringEntitlement: hasFilteringEntitlement
-      )
+    if let early = Self.preDecryptChannelOrControlNotification(
+      base: base, preview: preview,
+      wake: wake,
+      hasFilteringEntitlement: hasFilteringEntitlement
+    ) {
+      return early
     }
     guard !preview.fallbackGeneric else {
       return Self.genericChatNotification(base: base, wake: wake)

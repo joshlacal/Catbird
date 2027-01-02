@@ -313,7 +313,7 @@ struct CatbirdSendMessageSchemaIntent {
     let sentAt: Date
     switch target {
     case .existing(let conversationID):
-      let row = try await coordinator.sendMessage(conversationId: conversationID, text: text)
+        let row = try await coordinator.sendChecked(conversationId: conversationID, text: text)
       finalConvoId = conversationID
       sentMessageID = row.messageId
       sentAt = Date(timeIntervalSince1970: Double(row.createdAtMs) / 1_000.0)
@@ -486,7 +486,7 @@ struct CatbirdEditSentMessageSchemaIntent {
           )
         )
       )
-    _ = try await coordinator.sendMessage(conversationId: conversationID, text: payloadJSON)
+      _ = try await coordinator.sendChecked(conversationId: conversationID, text: payloadJSON)
     return .result(
       dialog: IntentDialog(
         LocalizedStringResource(

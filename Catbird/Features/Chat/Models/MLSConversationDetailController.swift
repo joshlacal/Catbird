@@ -50,6 +50,11 @@ final class MLSConversationDetailController {
   var imageSenderAccountDID: String?
   @ObservationIgnored weak var imageSenderCoordinator: MLSClientCoordinator?
 
+  /// Workspace `#channel` metadata, permissions, and drift report when this MLS conversation
+  /// belongs to an Atmosphere Group workspace.
+  var workspaceChannelContext: WorkspaceChannelContext?
+  var isReconcilingWorkspaceDrift: Bool = false
+
   let operations: MLSConversationDetailOperations
   let userDefaults: UserDefaults
   let notificationCenter: NotificationCenter
@@ -234,7 +239,8 @@ final class MLSConversationDetailController {
   }
 
   func handleCoordinatorChangeEvent(_ event: PlatformChangeEvent?, appState: AppState) {
-    syncSecurityAlerts(from: appState.mlsCoordinator, currentUserDID: appState.userDID)
+    let effective = appState.effectiveMLSAppState
+    syncSecurityAlerts(from: effective.mlsCoordinator, currentUserDID: effective.userDID)
     guard let event else { return }
     let expectedUserDID = appState.userDID
     switch event {
@@ -254,13 +260,15 @@ final class MLSConversationDetailController {
     case .unexpectedOwnLeafAdded(let cid, let deviceId) where cid == conversationId:
       recordUnexpectedOwnLeaf(deviceID: deviceId)
     case .peerIdentityKeyChanged(let peerDid):
-      recordPeerIdentityKeyChange(peerDID: peerDid, currentUserDID: appState.userDID)
+      recordPeerIdentityKeyChange(peerDID: peerDid, currentUserDID: effective.userDID)
     default:
       break
     }
   }
+}
 
-  private func scheduleRefresh(
+extension MLSConversationDetailController {
+  fileprivate func scheduleRefresh(
     expectedUserDID: String,
     appState: AppState,
     operation: @escaping @MainActor (MLSConversationDetailController) async -> Void
@@ -271,13 +279,13 @@ final class MLSConversationDetailController {
     }
   }
 
-  private func recordUnexpectedOwnLeaf(deviceID: String) {
+  fileprivate func recordUnexpectedOwnLeaf(deviceID: String) {
     if !unexpectedOwnLeafDeviceIDs.contains(deviceID) {
       unexpectedOwnLeafDeviceIDs.append(deviceID)
     }
   }
 
-  private func recordPeerIdentityKeyChange(peerDID: String, currentUserDID: String) {
+  fileprivate func recordPeerIdentityKeyChange(peerDID: String, currentUserDID: String) {
     let canonical = MLSProfileEnricher.canonicalDID(peerDID)
     let nonSelfDIDs = Set(
       nonSelfParticipantDIDs(currentUserDID: currentUserDID)
