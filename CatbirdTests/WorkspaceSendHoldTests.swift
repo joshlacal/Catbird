@@ -129,12 +129,18 @@ struct WorkspaceSendHoldTests {
     }
   }
 
-  @Test("A channel its workspace doesn't list is held, because nobody can be checked")
-  func unlistedChannel() async {
+  @Test("A channel its workspace stops listing is held at once, even after a clean check")
+  func unlistedChannel() async throws {
     let setup = await makeStore(role: .member)
+    let start = Date()
+    try await setup.store.requireNoDepartedMembers(
+      appState: setup.appState, conversationID: setup.channel, now: start)
     setup.host.binding = .channelUnlinked
-    await #expect(throws: ChannelSendHold.membershipUnchecked) {
-      try await setup.store.requireNoDepartedMembers(appState: setup.appState, conversationID: setup.channel)
+    for delay in [31.0, 32.0] {
+      await #expect(throws: ChannelSendHold.membershipUnchecked) {
+        try await setup.store.requireNoDepartedMembers(
+          appState: setup.appState, conversationID: setup.channel, now: start.addingTimeInterval(delay))
+      }
     }
   }
 

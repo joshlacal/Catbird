@@ -58,7 +58,7 @@ extension WorkspaceStore {
     let knownDeparted = context.driftReport?.membersToRemove.isEmpty == false
     if !knownDeparted, age < ChannelMembershipCheckAge.reusable { return }
 
-    guard let departed = await departedMembersAfterRemoval(appState: appState, context: context) else {
+    guard let departed = try await departedMembersAfterRemoval(appState: appState, context: context) else {
       if knownDeparted { throw ChannelSendHold.departedMemberPresent }
       if age < ChannelMembershipCheckAge.outageGrace { return }
       throw ChannelSendHold.membershipUnchecked
@@ -75,12 +75,20 @@ extension WorkspaceStore {
   private func departedMembersAfterRemoval(
     appState: AppState,
     context: WorkspaceChannelContext
-  ) async -> [String]? {
+  ) async throws -> [String]? {
     let (workspace, channel) = (context.workspace, context.channel)
-    // A channel the workspace doesn't list also reports nobody to remove, which proves nothing.
-    guard let report = await inspectDrift(appState: appState, workspace: workspace, channel: channel),
-      report.bindingStatus == .verified
-    else { return nil }
+    guard let report = await inspectDrift(appState: appState, workspace: workspace, channel: channel) else {
+      return nil
+    }
+    switch report.bindingStatus {
+    case .verified: break
+    case .hostUnreachable: return nil
+    case .channelUnlinked, .unverifiedWorkspaceBinding:
+      // Such a channel also reports nobody to remove, which proves nothing. This is not an outage,
+      // so an earlier clean check no longer counts either.
+      cleanMembershipCheckByConversationID[channel.conversationId] = nil
+      throw ChannelSendHold.membershipUnchecked
+    }
     let departed = report.membersToRemove
     let viewerDID = sessionResolution.effectiveMLSActorDID ?? appState.userDID
     guard context.shouldAutoInspectDrift, Self.shouldRemoveAutomatically(departed, viewerDID: viewerDID),
