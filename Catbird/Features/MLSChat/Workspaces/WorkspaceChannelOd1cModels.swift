@@ -77,6 +77,7 @@ struct WorkspaceOd1cOutagePresentation: Equatable, Sendable {
 
 enum WorkspaceOd1cErrorCopy {
   static func message(for error: Error) -> String? {
+    if let hold = error as? ChannelSendHold { return hold.message }
     guard let kind = MLSClientCoordinator.classifyChannelDelegationError(error) else {
       return nil
     }

@@ -154,12 +154,12 @@ enum WorkspaceChannelStatusBanner: Equatable, Sendable, Identifiable {
       let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
       if trimmed.isEmpty {
         return String(
-          localized: "Encrypted chat continues normally. Workspace updates will resume once the host is reachable.",
+          localized: "You can read messages, and send for 15 minutes after the last member check.",
           comment: "Fallback body for workspace host unreachable banner."
         )
       }
       return String(
-        localized: "Encrypted chat continues normally while workspace updates reconnect (\(trimmed)).",
+        localized: "You can read messages, and send for 15 minutes after the last member check (\(trimmed)).",
         comment: "Body for workspace host unreachable banner with reason."
       )
     case .od1cStaleAllowOutage(let state):
@@ -178,7 +178,7 @@ enum WorkspaceChannelStatusBanner: Equatable, Sendable, Identifiable {
     case .channelUnlinked:
       return String(
         localized:
-          "This channel is no longer listed in the workspace directory. Existing members can still read and message here.",
+          "This channel is no longer listed in the workspace directory. You can read it, but new messages are held because its members can’t be checked.",
         comment: "Body for channel unlinked banner."
       )
     case .unverifiedWorkspaceBinding(let reason):

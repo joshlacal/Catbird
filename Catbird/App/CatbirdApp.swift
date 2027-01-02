@@ -2944,7 +2944,7 @@ private extension CatbirdApp {
     }
     do {
       let canonicalConversationID = try await resolveE2EConversationID(conversationId, coordinator: coordinator)
-      let sent = try await coordinator.sendMessage(conversationId: canonicalConversationID, text: text)
+        let sent = try await coordinator.sendChecked(conversationId: canonicalConversationID, text: text)
       await writeE2EResult(command: "send-message", success: true, data: [
         "messageId": sent.messageId,
         "conversationId": canonicalConversationID,
@@ -2969,7 +2969,7 @@ private extension CatbirdApp {
     do {
       let convoId = try await resolveE2EConversationID(id, coordinator: coordinator)
       let caption = params["caption"] ?? params["text"] ?? "E2E Space Blob Attachment"
-      let sent = try await coordinator.sendMessage(conversationId: convoId, text: caption)
+        let sent = try await coordinator.sendChecked(conversationId: convoId, text: caption)
       await writeE2EResult(command: "send-blob", success: true, data: [
         "messageId": sent.messageId,
         "conversationId": convoId,

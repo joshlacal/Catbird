@@ -2494,8 +2494,8 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
         wireText = trimmedText
       }
 
-      let sentRow = try await coordinator.sendMessage(
-        conversationId: conversationId,
+      let sentRow = try await coordinator.sendChecked(
+        appState: appState, conversationId: conversationId,
         messageId: clientMessageID,
         text: wireText
       )
@@ -2645,8 +2645,8 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
             action: action
           ).encodeToJSON()
           if let json = String(data: payloadData, encoding: .utf8) {
-            let sentRow = try await coordinator.sendMessage(
-              conversationId: self.conversationId,
+            let sentRow = try await coordinator.sendChecked(
+              appState: self.appState, conversationId: self.conversationId,
               text: json
             )
             self.loadedRowsByID[sentRow.messageId] = sentRow
@@ -2741,12 +2741,12 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
         }
         let payload = try MLSMessagePayload.edit(targetMessageId: resolvedMessageID, newText: trimmedText).encodeToJSON()
         if let json = String(data: payload, encoding: .utf8) {
-          let editRow = try await coordinator.sendMessage(conversationId: conversationId, text: json)
-          loadedRowsByID[editRow.messageId] = editRow
-          _ = decodeRowCached(editRow)
-          if editRow.seq > maxLoadedSeq {
-            sortedLoadedRows.append(editRow)
-            maxLoadedSeq = editRow.seq
+          let row = try await coordinator.sendChecked(appState: appState, conversationId: conversationId, text: json)
+          loadedRowsByID[row.messageId] = row
+          _ = decodeRowCached(row)
+          if row.seq > maxLoadedSeq {
+            sortedLoadedRows.append(row)
+            maxLoadedSeq = row.seq
           } else {
             sortedLoadedRows = Self.sortRowsChronologically(Array(loadedRowsByID.values))
           }
