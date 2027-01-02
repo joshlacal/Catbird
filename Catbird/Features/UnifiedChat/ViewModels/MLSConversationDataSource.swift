@@ -456,6 +456,13 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     return appState?.workspaceStore
   }
 
+  /// An archived channel is read-only: no reactions or edits from anyone.
+  private var isInArchivedChannel: Bool {
+    owningWorkspaceStore?.channelContext(for: conversationId)?.channel.archived == true
+  }
+
+  private var canChangeMessagesHere: Bool { directRequestCapabilities?.canSend != false && !isInArchivedChannel }
+
   private func mergedRowsWithArchiveScrollback(_ localRows: [MLSMessageRow]) -> [MLSMessageRow] {
     guard !archiveScrollbackRowsByID.isEmpty else { return localRows }
     var merged = localRows
@@ -2587,7 +2594,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
 
   func toggleReaction(messageID: String, emoji: String) {
     guard hasResolvedConsent, !isPendingRequest, directRequestCapabilities?.canSend != false,
-          !isSendBlockedByRecovery
+      !isSendBlockedByRecovery, !isInArchivedChannel
     else { return }
     let resolvedID = resolveRealMessageID(messageID)
     guard !resolvedID.hasPrefix(PendingMLSSend.idPrefix),
@@ -2604,7 +2611,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
 
   func addReaction(messageID: String, emoji: String) {
     guard hasResolvedConsent, !isPendingRequest, directRequestCapabilities?.canSend != false,
-          !isSendBlockedByRecovery
+      !isSendBlockedByRecovery, !isInArchivedChannel
     else { return }
     let resolvedID = resolveRealMessageID(messageID)
     guard !resolvedID.hasPrefix(PendingMLSSend.idPrefix),
@@ -2718,7 +2725,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
 
   @discardableResult
   func editMessage(messageID: String, newText: String) async -> Bool {
-    guard hasResolvedConsent, !isPendingRequest, directRequestCapabilities?.canSend != false else { return false }
+    guard hasResolvedConsent, !isPendingRequest, canChangeMessagesHere else { return false }
     let trimmedText = newText.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedText.isEmpty, let target = message(for: messageID), target.canEdit else {
       return false

@@ -107,6 +107,10 @@ private final class TabReselectionSlot {
   // conversation screen with them picked and clears this.
   var pendingNewConversationRecipient: NewConversationRecipient?
 
+  // A handle or DID from a workspace invite link; `WorkspaceInvitePresentation` shows the
+  // join screen with it filled in and clears this.
+  var pendingWorkspaceInvite: String?
+
   // Post staged for share-to-chat; consumed once by ConversationView
   // when the matching conversation opens.
   var pendingChatShare: PendingChatShare?

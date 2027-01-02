@@ -221,7 +221,9 @@ extension WorkspaceOperations {
     inviteCode: String?
   ) async throws -> WorkspaceJoinOutcome {
     let coordinator = try await requireCoordinator(for: appState)
-    let trimmed = joinIdentifier(rawIdentifier)
+    let typed = joinIdentifier(rawIdentifier)
+    // A pasted workspace invite link stands for the handle or DID it carries.
+    let trimmed = WorkspaceInviteLink.identifier(fromText: typed) ?? typed
     guard !trimmed.isEmpty else {
       throw MlsError.InvalidInput(message: "Enter a workspace handle, DID, or invite link.")
     }

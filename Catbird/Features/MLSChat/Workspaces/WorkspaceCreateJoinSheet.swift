@@ -36,8 +36,11 @@ struct WorkspaceCreateJoinSheet: View {
   @Bindable var store: WorkspaceStore
   @State private var selectedTab: Tab
 
-  init(store: WorkspaceStore, initialTab: Tab = .create) {
+  private let initialIdentifier: String
+
+  init(store: WorkspaceStore, initialTab: Tab = .create, initialIdentifier: String = "") {
     self.store = store
+    self.initialIdentifier = initialIdentifier
     self._selectedTab = State(initialValue: initialTab)
   }
 
@@ -53,7 +56,7 @@ struct WorkspaceCreateJoinSheet: View {
         case .enableExisting:
           WorkspaceEnableGroupsTab(store: store, onCompleted: { dismiss() })
         case .join:
-          WorkspaceJoinFormTab(store: store, onCompleted: { dismiss() })
+          WorkspaceJoinFormTab(store: store, onCompleted: { dismiss() }, joinIdentifier: initialIdentifier)
         }
       }
       .background(theme.surface(.canvas))

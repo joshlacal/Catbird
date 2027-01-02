@@ -326,6 +326,7 @@ extension ChatTabSessionController {
   func handleSceneBecameActive(appState: AppState) {
     guard isTabVisible, appState.isMLSRuntimeAllowed else { return }
     let expectedUserDID = appState.userDID
+    Task { await appState.workspaceStore.refreshIfStale(appState: appState) }
     Task { @MainActor [weak self] in
       guard let self, appState.userDID == expectedUserDID else { return }
       await self.mlsController.loadConversations(appState: appState, coordinator: self.coordinator)

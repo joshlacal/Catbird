@@ -2,7 +2,7 @@ import CatbirdMLSCore
 import Foundation
 
 extension WorkspaceStore {
-  /// Renames, re-topics, archives or brings back a channel. Returns whether it was saved.
+  /// Changes a channel's details, posting rule, category or archived state. Returns whether it was saved.
   @discardableResult
   func updateChannel(
     appState: AppState,
@@ -44,6 +44,12 @@ extension WorkspaceStore {
     }
     if let archived = edit.archived {
       updated.channels[channelIndex].archived = archived
+    }
+    if let postPolicy = edit.postPolicy {
+      updated.channels[channelIndex].postPolicy = postPolicy
+    }
+    if let categoryRkey = edit.categoryRkey {
+      updated.channels[channelIndex].categoryRkey = categoryRkey.isEmpty ? nil : categoryRkey
     }
     workspaces[workspaceIndex] = updated
   }

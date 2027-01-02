@@ -9,9 +9,13 @@ struct WorkspacePeopleSection: View {
   let workspace: WorkspaceSummary
   let canManage: Bool
 
-  private var shareText: String? {
-    guard let handle = GroupSessionPresentation.sanitizedHandle(workspace.handle) else { return nil }
-    return Self.inviteText(workspaceName: workspace.displayName, handle: handle)
+  @State private var showingQRCode = false
+
+  private var invite: (handle: String, url: URL)? {
+    guard let handle = GroupSessionPresentation.sanitizedHandle(workspace.handle),
+      let url = WorkspaceInviteLink.url(for: handle)
+    else { return nil }
+    return (handle, url)
   }
 
   var body: some View {
@@ -30,8 +34,12 @@ struct WorkspacePeopleSection: View {
       }
       .accessibilityIdentifier("workspaces.settings.members")
 
-      if let shareText {
-        ShareLink(item: shareText) {
+      if let invite {
+        ShareLink(
+          item: invite.url,
+          message: Text(
+            verbatim: Self.inviteText(workspaceName: workspace.displayName, handle: invite.handle))
+        ) {
           Label {
             Text("Invite People", comment: "Row sharing how to join the workspace.")
               .appFont(AppTextRole.body)
@@ -42,6 +50,27 @@ struct WorkspacePeopleSection: View {
           }
         }
         .accessibilityIdentifier("workspaces.settings.invite")
+
+        Button {
+          showingQRCode = true
+        } label: {
+          Label {
+            Text("Show QR Code", comment: "Row showing a QR code that invites people to the workspace.")
+              .appFont(AppTextRole.body)
+              .foregroundStyle(theme.text(.primary))
+          } icon: {
+            Image(systemName: "qrcode")
+              .foregroundStyle(theme.accentText)
+          }
+        }
+        .accessibilityIdentifier("workspaces.settings.inviteQR")
+        .sheet(isPresented: $showingQRCode) {
+          WorkspaceInviteShareSheet(
+            workspaceName: workspace.displayName,
+            handle: invite.handle,
+            url: invite.url
+          )
+        }
       }
     } header: {
       CatbirdSectionHeader("People")
@@ -55,11 +84,13 @@ struct WorkspacePeopleSection: View {
   private var footerText: String {
     canManage
       ? String(
-        localized: "People join with the workspace handle. If it asks for approval, approve them in Members.",
+        localized:
+          "People join with the invite link or workspace handle. If it asks for approval, approve them in Members.",
         comment: "Footer for admins under the workspace People section."
       )
       : String(
-        localized: "People join with the workspace handle. An admin may need to approve them.",
+        localized:
+          "People join with the invite link or workspace handle. An admin may need to approve them.",
         comment: "Footer for members under the workspace People section."
       )
   }
@@ -67,7 +98,7 @@ struct WorkspacePeopleSection: View {
   nonisolated static func inviteText(workspaceName: String, handle: String) -> String {
     String(
       localized:
-        "Join \(workspaceName) on Catbird: open Messages, tap Workspaces, choose Join and enter \(handle)",
+        "Join \(workspaceName) on Catbird. Without the link: open Messages, tap Workspaces, choose Join and enter \(handle)",
       comment: "Text shared to invite someone to a workspace. The last value is the workspace handle."
     )
   }

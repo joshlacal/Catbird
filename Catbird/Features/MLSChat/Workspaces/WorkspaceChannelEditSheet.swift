@@ -8,7 +8,8 @@ struct WorkspaceChannelEditTarget: Identifiable {
   var id: String { "\(workspace.groupDid)/\(channel.spaceUri)/\(channel.rkey)" }
 }
 
-/// Where a workspace admin renames a channel, changes its topic, or archives it.
+/// Where a workspace admin renames a channel, changes its topic, who can post or its category, or
+/// archives it.
 struct WorkspaceChannelEditSheet: View {
   @Environment(AppState.self) private var appState
   @Environment(\.catbirdTheme) private var theme
@@ -19,6 +20,8 @@ struct WorkspaceChannelEditSheet: View {
 
   @State private var name: String
   @State private var topic: String
+  @State private var postPolicy: ChannelPostPolicy
+  @State private var categoryRkey: String
   @State private var isConfirmingArchive = false
 
   init(store: WorkspaceStore, target: WorkspaceChannelEditTarget) {
@@ -26,12 +29,22 @@ struct WorkspaceChannelEditSheet: View {
     self.target = target
     _name = State(initialValue: target.channel.name)
     _topic = State(initialValue: target.channel.topic ?? "")
+    _postPolicy = State(initialValue: target.channel.postPolicy)
+    _categoryRkey = State(initialValue: Self.listedCategoryRkey(of: target))
+  }
+
+  /// The channel's category, or empty when it has none the workspace lists.
+  private static func listedCategoryRkey(of target: WorkspaceChannelEditTarget) -> String {
+    let rkey = target.channel.categoryRkey
+    return target.workspace.categories.contains { $0.rkey == rkey } ? rkey ?? "" : ""
   }
 
   private var edit: WorkspaceChannelEdit {
     WorkspaceChannelEdit(
       name: name == target.channel.name ? nil : name,
-      topic: topic == (target.channel.topic ?? "") ? nil : topic
+      topic: topic == (target.channel.topic ?? "") ? nil : topic,
+      postPolicy: postPolicy == target.channel.postPolicy ? nil : postPolicy,
+      categoryRkey: categoryRkey == Self.listedCategoryRkey(of: target) ? nil : categoryRkey
     )
   }
 
@@ -53,6 +66,11 @@ struct WorkspaceChannelEditSheet: View {
           }
         }
         detailSections
+        WorkspaceChannelEditPolicySection(
+          categories: target.workspace.categories,
+          postPolicy: $postPolicy,
+          categoryRkey: $categoryRkey
+        )
         archiveSection
       }
       .navigationTitle(Text("Edit Channel", comment: "Navigation title of the channel edit sheet."))

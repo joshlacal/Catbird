@@ -18,6 +18,7 @@ struct WorkspaceSettingsView: View {
   @State private var memberDrawerTarget: WorkspaceChannelMemberDrawerTarget?
   @State private var isConfirmingLeave = false
   @State private var channelEditTarget: WorkspaceChannelEditTarget?
+  @State private var profileEditTarget: WorkspaceProfileEditTarget?
 
   private var liveWorkspace: WorkspaceSummary {
     store.workspaces.first(where: { $0.groupDid == workspace.groupDid }) ?? workspace
@@ -78,6 +79,10 @@ struct WorkspaceSettingsView: View {
       WorkspaceChannelEditSheet(store: store, target: target)
         .environment(appState)
     }
+    .sheet(item: $profileEditTarget) { target in
+      WorkspaceProfileEditSheet(store: store, target: target)
+        .environment(appState)
+    }
     .task(id: liveWorkspace.groupDid) {
       for channel in liveWorkspace.channels {
         await store.loadChannelScalingState(
@@ -115,61 +120,6 @@ struct WorkspaceSettingsView: View {
     }
     .catbirdSheetChrome(detents: [.large])
     .accessibilityIdentifier("workspaces.settingsSheet")
-  }
-
-  private var identitySection: some View {
-    Section {
-      HStack(spacing: Space.md) {
-        CatbirdAvatar(
-          url: nil,
-          displayName: liveWorkspace.displayName,
-          handle: liveWorkspace.handle,
-          size: AvatarSize.lg,
-          shape: .squircle(.md),
-          did: liveWorkspace.groupDid
-        )
-
-        VStack(alignment: .leading, spacing: Space.xs) {
-          Text(verbatim: liveWorkspace.displayName)
-            .appFont(AppTextRole.headline.weight(.semibold))
-            .foregroundStyle(theme.text(.primary))
-
-          if let cleanHandle = GroupSessionPresentation.sanitizedHandle(liveWorkspace.handle) {
-            Text(verbatim: "@\(cleanHandle)")
-              .appFont(AppTextRole.footnote)
-              .foregroundStyle(theme.text(.secondary))
-          }
-
-          HStack(spacing: Space.xs) {
-            CatbirdBadge(
-              Text(verbatim: roleDisplayName(liveWorkspace.viewerMlsRole)),
-              systemImage: roleSymbol(liveWorkspace.viewerMlsRole),
-              tone: liveWorkspace.viewerMlsRole == .member ? .neutral : .accent
-            )
-            CatbirdBadge(
-              Text(verbatim: CatbirdWorkspaceDefaults.shortHostLabel(for: liveWorkspace.hostOrigin)),
-              systemImage: "server.rack",
-              tone: .neutral
-            )
-          }
-        }
-      }
-      .padding(.vertical, Space.xs)
-
-      LabeledContent("Members") {
-        Text(verbatim: "\(liveWorkspace.memberCount)")
-          .appFont(AppTextRole.body.monospacedDigits())
-          .foregroundStyle(theme.text(.secondary))
-      }
-
-      LabeledContent("Channels") {
-        Text(verbatim: "\(liveWorkspace.channels.count)")
-          .appFont(AppTextRole.body.monospacedDigits())
-          .foregroundStyle(theme.text(.secondary))
-      }
-    } header: {
-      CatbirdSectionHeader("Overview")
-    }
   }
 
   private var leaveSection: some View {
@@ -273,6 +223,82 @@ struct WorkspaceSettingsView: View {
     case .admin: return "crown.fill"
     case .moderator: return "shield.fill"
     case .member: return "person.fill"
+    }
+  }
+}
+
+extension WorkspaceSettingsView {
+  fileprivate var identitySection: some View {
+    Section {
+      HStack(spacing: Space.md) {
+        CatbirdAvatar(
+          url: nil,
+          displayName: liveWorkspace.displayName,
+          handle: liveWorkspace.handle,
+          size: AvatarSize.lg,
+          shape: .squircle(.md),
+          did: liveWorkspace.groupDid
+        )
+
+        VStack(alignment: .leading, spacing: Space.xs) {
+          Text(verbatim: liveWorkspace.displayName)
+            .appFont(AppTextRole.headline.weight(.semibold))
+            .foregroundStyle(theme.text(.primary))
+
+          if let cleanHandle = GroupSessionPresentation.sanitizedHandle(liveWorkspace.handle) {
+            Text(verbatim: "@\(cleanHandle)")
+              .appFont(AppTextRole.footnote)
+              .foregroundStyle(theme.text(.secondary))
+          }
+
+          HStack(spacing: Space.xs) {
+            CatbirdBadge(
+              Text(verbatim: roleDisplayName(liveWorkspace.viewerMlsRole)),
+              systemImage: roleSymbol(liveWorkspace.viewerMlsRole),
+              tone: liveWorkspace.viewerMlsRole == .member ? .neutral : .accent
+            )
+            CatbirdBadge(
+              Text(verbatim: CatbirdWorkspaceDefaults.shortHostLabel(for: liveWorkspace.hostOrigin)),
+              systemImage: "server.rack",
+              tone: .neutral
+            )
+          }
+        }
+      }
+      .padding(.vertical, Space.xs)
+
+      if let about = liveWorkspace.description, !about.isEmpty {
+        Text(verbatim: about)
+          .appFont(AppTextRole.subheadline)
+          .foregroundStyle(theme.text(.secondary))
+      }
+
+      LabeledContent("Members") {
+        Text(verbatim: "\(liveWorkspace.memberCount)")
+          .appFont(AppTextRole.body.monospacedDigits())
+          .foregroundStyle(theme.text(.secondary))
+      }
+
+      LabeledContent("Channels") {
+        Text(verbatim: "\(liveWorkspace.channels.count)")
+          .appFont(AppTextRole.body.monospacedDigits())
+          .foregroundStyle(theme.text(.secondary))
+      }
+
+      if isAdmin {
+        Button {
+          profileEditTarget = WorkspaceProfileEditTarget(workspace: liveWorkspace)
+        } label: {
+          Label {
+            Text("Edit Name and Description", comment: "Opens the sheet where an admin renames a workspace.")
+          } icon: {
+            Image(systemName: "pencil")
+          }
+        }
+        .accessibilityIdentifier("workspaces.settings.editProfile")
+      }
+    } header: {
+      CatbirdSectionHeader("Overview")
     }
   }
 }
