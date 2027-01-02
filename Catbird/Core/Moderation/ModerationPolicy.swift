@@ -15,14 +15,6 @@ extension ModerationUI {
   static let empty = ModerationUI()
 }
 
-extension ModerationDecision {
-  var isEmpty: Bool { causes.isEmpty }
-}
-
-extension ModerationOptions {
-  var isAuthenticated: Bool { userDid != nil }
-}
-
 extension InterpretedLabelValueDefinition {
   /// Longest identifier the lexicon allows for a labeler-defined value.
   static let maxCustomIdentifierLength = 100
