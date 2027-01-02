@@ -144,6 +144,64 @@ struct WorkspaceChannelEditTests {
     }
   }
 
+  @Test("Changing who can post keeps the name, topic and unknown fields")
+  func postPolicyPreservesOtherFields() throws {
+    let original = try #require(
+      try WorkspaceGroupWriter.parseRecordPage(Data(page().utf8), groupDID: group).records.first?.fields())
+    let updated = try WorkspaceChannelEdit(postPolicy: .adminsOnly).applied(to: original)
+
+    #expect(updated["postPolicy"] as? String == "adminsOnly")
+    #expect(updated["name"] as? String == "general" && updated["topic"] as? String == "Old")
+    #expect(updated["futureField"] != nil)
+    var untouched = updated
+    var before = original
+    untouched["postPolicy"] = nil
+    before["postPolicy"] = nil
+    #expect(NSDictionary(dictionary: untouched).isEqual(to: before))
+    #expect(
+      try WorkspaceChannelEdit(postPolicy: .moderatorsAndAdmins).applied(to: original)["postPolicy"]
+        as? String == "moderatorsAndAdmins")
+  }
+
+  @Test("A posting rule or category that isn't being edited stays as it is")
+  func unchangedPostPolicyAndCategory() throws {
+    let record: [String: Any] = ["name": "general", "postPolicy": "adminsOnly", "categoryRkey": "cat1"]
+    let updated = try WorkspaceChannelEdit(topic: "New").applied(to: record)
+    #expect(updated["postPolicy"] as? String == "adminsOnly")
+    #expect(updated["categoryRkey"] as? String == "cat1")
+  }
+
+  @Test("A category can be set and cleared")
+  func categorySetAndCleared() throws {
+    let set = try WorkspaceChannelEdit(categoryRkey: "cat1").applied(to: ["name": "general"])
+    #expect(set["categoryRkey"] as? String == "cat1")
+    let cleared = try WorkspaceChannelEdit(categoryRkey: "").applied(to: set)
+    #expect(cleared["categoryRkey"] == nil && cleared["name"] as? String == "general")
+  }
+
+  @Test("A new posting rule keeps the rest of the channel's encrypted binding")
+  func bindingKeepsHistorySettings() throws {
+    let metadata = """
+      {"version":1,"title":"general","description":"","workspace_binding":{
+        "groupDid":"\(group)","channelSpaceUri":"\(space)","channelRkey":"chan1","channelMode":"mls",
+        "historyPolicy":"shared","postPolicy":"allMembers","predecessorConversationId":"c0",
+        "historyRollingDays":30}}
+      """
+    let binding = try #require(
+      try WorkspaceChannelEdit.binding(
+        changingPostPolicyTo: .adminsOnly, inMetadata: metadata, groupDID: group, channelRkey: "chan1"))
+    #expect(binding.postPolicy == .adminsOnly && binding.historyPolicy == .shared)
+    #expect(binding.historyRollingDays == 30 && binding.predecessorConversationId == "c0")
+    #expect(binding.channelSpaceUri == space)
+    #expect(
+      try WorkspaceChannelEdit.binding(
+        changingPostPolicyTo: .allMembers, inMetadata: metadata, groupDID: group, channelRkey: "chan1") == nil)
+    #expect(throws: WorkspaceChannelEditError.postPolicyUnavailable) {
+      try WorkspaceChannelEdit.binding(
+        changingPostPolicyTo: .adminsOnly, inMetadata: "{}", groupDID: group, channelRkey: "chan1")
+    }
+  }
+
   @Test("Editing a channel whose record is gone writes nothing")
   func missingChannel() async throws {
     let host = WorkspaceRecordHost(pages: [#"{"records":[]}"#])
@@ -163,12 +221,14 @@ struct WorkspaceChannelEditTests {
     )
     store.upsertWorkspace(workspace)
     store.applyChannelEdit(
-      WorkspaceChannelEdit(name: "lobby", topic: "", archived: true),
+      WorkspaceChannelEdit(
+        name: "lobby", topic: "", archived: true, postPolicy: .adminsOnly, categoryRkey: "cat1"),
       channel: workspace.channels[0],
       groupDID: workspace.groupDid
     )
     let channel = store.workspaces[0].channels[0]
     #expect(channel.name == "lobby" && channel.topic == nil && channel.archived)
+    #expect(channel.postPolicy == .adminsOnly && channel.categoryRkey == "cat1")
   }
 
   @Test("A chat that no workspace lists matches no workspace")

@@ -1453,6 +1453,29 @@ struct CatbirdApp: App {
 
 private extension CatbirdApp {
   func handleSceneURL(_ url: URL, in scene: SceneWindowState) {
+    if WorkspaceInviteLink.matches(url) {
+      openWorkspaceInvite(url, in: scene)
+    } else {
+      routeSceneURL(url, in: scene)
+    }
+  }
+
+  /// Fills in the join screen and never joins by itself. Signed out, the link is dropped.
+  fileprivate func openWorkspaceInvite(_ url: URL, in scene: SceneWindowState) {
+    if case .unauthenticated = appStateManager.lifecycle { return }
+    guard let context = scene.context, !context.isInvalidated,
+      context.accountDID == self.appState?.userDID
+    else {
+      scene.retainLaunchURL(url)
+      return
+    }
+    guard let identifier = WorkspaceInviteLink.identifier(from: url) else { return }
+    context.navigationManager.updateCurrentTab(AppNavigationManager.chatTabIndex)
+    context.navigationManager.tabSelection?(AppNavigationManager.chatTabIndex)
+    context.navigationManager.pendingWorkspaceInvite = identifier
+  }
+
+  fileprivate func routeSceneURL(_ url: URL, in scene: SceneWindowState) {
   #if DEBUG
   if isCatbirdCatalog,
      let scheme = url.scheme?.lowercased(),
@@ -1644,6 +1667,7 @@ private extension CatbirdApp {
           ) {
             ContentView()
               .modifier(MLSDirectDraftPresentation())
+              .modifier(WorkspaceInvitePresentation())
           }
           .id(context.activityRegistrationID)
         } else {

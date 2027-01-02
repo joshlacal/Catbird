@@ -7,12 +7,24 @@ struct WorkspaceChannelEdit: Sendable, Equatable {
   /// An empty topic removes the topic.
   var topic: String?
   var archived: Bool?
+  var postPolicy: ChannelPostPolicy?
+  /// An empty key takes the channel out of its category.
+  var categoryRkey: String?
 
   /// The channel name as it is saved, or `nil` when it can't be used. The same rule as creating
   /// a channel: it has to say something.
   static func validName(_ raw: String) -> String? {
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     return trimmed.isEmpty ? nil : trimmed
+  }
+
+  /// How a channel record spells `postPolicy`, as creating a channel writes it.
+  static func recordValue(for postPolicy: ChannelPostPolicy) -> String {
+    switch postPolicy {
+    case .allMembers: "allMembers"
+    case .moderatorsAndAdmins: "moderatorsAndAdmins"
+    case .adminsOnly: "adminsOnly"
+    }
   }
 
   /// `record` with this change. Every other field stays, including ones the app doesn't know.
@@ -29,15 +41,30 @@ struct WorkspaceChannelEdit: Sendable, Equatable {
     if let archived, archived || record["archived"] != nil {
       updated["archived"] = archived
     }
+    if let postPolicy {
+      updated["postPolicy"] = Self.recordValue(for: postPolicy)
+    }
+    if let categoryRkey {
+      updated["categoryRkey"] = categoryRkey.isEmpty ? nil : categoryRkey
+    }
     return updated
   }
 }
 
 enum WorkspaceChannelEditError: UserFacingLocalizedError, Equatable, Sendable {
   case emptyName
+  case postPolicyUnavailable
 
   var errorDescription: String? {
-    String(localized: "Enter a channel name.", comment: "Validation error for an empty channel name.")
+    switch self {
+    case .emptyName:
+      String(localized: "Enter a channel name.", comment: "Validation error for an empty channel name.")
+    case .postPolicyUnavailable:
+      String(
+        localized: "Open this channel on this device, then change who can post.",
+        comment: "Error when the device has no copy of the channel's settings to change who can post."
+      )
+    }
   }
 }
 
@@ -69,6 +96,11 @@ extension WorkspaceOperations {
     edit: WorkspaceChannelEdit
   ) async throws {
     let writer = try groupWriter(appState: appState, workspace: workspace)
+    // Members enforce who can post from the channel's encrypted settings, not from the record, so
+    // those change first: if they can't, nothing is written.
+    if let postPolicy = edit.postPolicy {
+      try await liveUpdatePostPolicy(appState: appState, workspace: workspace, channel: channel, to: postPolicy)
+    }
     try await writer.updateChannel(
       groupDID: workspace.groupDid,
       space: channel.spaceUri,

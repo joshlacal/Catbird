@@ -328,7 +328,7 @@ struct WorkspaceJoinFormTab: View {
   @Bindable var store: WorkspaceStore
   let onCompleted: () -> Void
 
-  @State private var joinIdentifier = ""
+  @State var joinIdentifier = ""
   @State private var joinInviteCode = ""
 
   var body: some View {

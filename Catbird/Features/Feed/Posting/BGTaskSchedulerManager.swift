@@ -50,12 +50,6 @@ import os
       BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: taskIdentifier)
     }
 
-    /// Whether a retry task is worth keeping for the app's current lifecycle.
-    @MainActor
-    static func shouldSchedule(outbox: ComposerOutbox = .shared) -> Bool {
-      shouldSchedule(lifecycle: AppStateManager.shared.lifecycle, outbox: outbox)
-    }
-
     /// Whether the specified authenticated account currently has retryable outbox items.
     @MainActor
     static func shouldSchedule(

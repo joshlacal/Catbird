@@ -153,6 +153,7 @@ extension ChatTabSessionController {
       let meta = mlsLookup[hit.conversationId]
       let title =
         meta?.title
+        ?? channelSearchTitle(conversationID: hit.conversationId, appState: appState)
         ?? String(
           localized: "Encrypted Chat",
           comment: "Fallback conversation title in unified inbox message search"
@@ -181,6 +182,16 @@ extension ChatTabSessionController {
         seq: hit.seq
       )
     }
+  }
+
+  /// Workspace channels are left out of the conversation list, so their names come from the
+  /// workspace that owns them.
+  private func channelSearchTitle(conversationID: String, appState: AppState) -> String? {
+    guard
+      let context = appState.workspaceStore.channelContext(for: conversationID)
+        ?? appState.effectiveMLSAppState.workspaceStore.channelContext(for: conversationID)
+    else { return nil }
+    return "#\(context.channel.name) · \(context.workspace.displayName)"
   }
 
   private func searchCachedBlueskyMessages(

@@ -107,6 +107,10 @@ private final class TabReselectionSlot {
   // conversation screen with them picked and clears this.
   var pendingNewConversationRecipient: NewConversationRecipient?
 
+  // A handle or DID from a workspace invite link; `WorkspaceInvitePresentation` shows the
+  // join screen with it filled in and clears this.
+  var pendingWorkspaceInvite: String?
+
   // Post staged for share-to-chat; consumed once by ConversationView
   // when the matching conversation opens.
   var pendingChatShare: PendingChatShare?
@@ -122,6 +126,7 @@ private final class TabReselectionSlot {
     currentTabIndex = index
   }
 
+  // periphery:ignore - called from the Mac sidebar; the scan builds for iOS.
   /// Marks a non-tab surface (such as a custom feed or Bookmarks in the macOS sidebar) as active
   /// so untargeted pushes land on that surface's stack instead of Timeline's tab path.
   func setActiveCustomSurface(_ surfaceID: AnyHashable?) {

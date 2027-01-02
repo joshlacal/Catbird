@@ -20,6 +20,7 @@ final class MLSUnifiedListController {
   private var inFlightLoadTask: Task<Void, Never>?
   private var needsTrailingLoad = false
   private var pollingTask: Task<Void, Never>?
+  private let mentionTracker = WorkspaceMentionTracker()
   private(set) var accountDID: String?
 
   private let logger = Logger(subsystem: "blue.catbird", category: "MLSUnifiedList")
@@ -245,6 +246,9 @@ final class MLSUnifiedListController {
       guard appState.userDID == expectedUserDID, accountDID == expectedUserDID else { return }
       let workspaceChannelIDs = appState.workspaceStore.channelIDs(feedingUnreadFrom: loadedConversations)
         .union(effectiveState.workspaceStore.allChannelConversationIDs)
+      mentionTracker.update(
+        store: appState.workspaceStore, reader: effectiveState, coordinator: mlsCoordinator,
+        lastSeqByConversationID: rawLastSeqByConvoID)
       let acceptedConversations = loadedConversations.filter {
         canonicalIDs.contains($0.conversationID)
           && $0.requestState != .pendingInbound
@@ -423,6 +427,7 @@ final class MLSUnifiedListController {
               if reloadBeforeFallbackPoll {
                 await appState.reloadMLSConversations()
               }
+              await appState.workspaceStore.refreshIfStale(appState: appState)
               await self?.loadConversations(
                 appState: appState,
                 coordinator: coordinator,
