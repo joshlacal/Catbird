@@ -48,7 +48,11 @@ on:
 
 concurrency:
   group: ios-keychain-tests-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: >-
+    ${{
+      github.ref != 'refs/heads/main' &&
+      github.ref != 'refs/heads/staging'
+    }}
 
 env:
   DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer

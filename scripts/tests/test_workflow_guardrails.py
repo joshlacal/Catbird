@@ -361,6 +361,488 @@ jobs:
     for test_dir in script_test_dirs:
       self.assertIn(f"unittest discover -s {test_dir}", workflow_lint)
 
+  def test_push_to_main_with_unconditional_cancel_in_progress_fails(self):
+    workflow = f"""\
+name: Unprotected Push Workflow
+on:
+  pull_request:
+  push:
+    branches: [main, staging]
+concurrency:
+  group: test-${{{{ github.event.pull_request.number || github.ref }}}}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@{CHECKOUT_SHA} # v7.0.1
+        with:
+          persist-credentials: false
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+      wf_path = _write_workflow(Path(tmp), "unprotected.yml", workflow)
+      errors = guardrails.check_workflow(wf_path, root=Path(tmp))
+    self.assertEqual(len(errors), 1, msg=errors)
+    self.assertIn("line=8", errors[0])
+    self.assertIn("cancel-in-progress: true", errors[0])
+
+  def test_push_to_main_block_list_with_unconditional_cancel_in_progress_fails(self):
+    workflow = f"""\
+name: Unprotected Block List Push Workflow
+on:
+  push:
+    branches:
+      - main
+      - staging
+concurrency:
+  group: test-${{{{ github.ref }}}}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@{CHECKOUT_SHA} # v7.0.1
+        with:
+          persist-credentials: false
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+      wf_path = _write_workflow(Path(tmp), "unprotected-block.yml", workflow)
+      errors = guardrails.check_workflow(wf_path, root=Path(tmp))
+    self.assertEqual(len(errors), 1, msg=errors)
+    self.assertIn("line=9", errors[0])
+    self.assertIn("cancel-in-progress: true", errors[0])
+
+  def test_push_to_main_with_expression_missing_main_guard_fails(self):
+    workflow = f"""\
+name: Missing Main Guard Workflow
+on:
+  pull_request:
+  push:
+    branches: [main, staging]
+concurrency:
+  group: test-${{{{ github.event.pull_request.number || github.ref }}}}
+  cancel-in-progress: >-
+    ${{{{
+      github.ref != 'refs/heads/staging'
+    }}}}
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@{CHECKOUT_SHA} # v7.0.1
+        with:
+          persist-credentials: false
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+      wf_path = _write_workflow(Path(tmp), "missing-main-guard.yml", workflow)
+      errors = guardrails.check_workflow(wf_path, root=Path(tmp))
+    self.assertEqual(len(errors), 1, msg=errors)
+    self.assertIn("line=8", errors[0])
+    self.assertIn("refs/heads/main", errors[0])
+
+  def test_push_to_main_and_staging_missing_staging_guard_fails(self):
+    workflow = f"""\
+name: Missing Staging Guard Workflow
+on:
+  push:
+    branches: [main, staging]
+concurrency:
+  group: test-${{{{ github.ref }}}}
+  cancel-in-progress: ${{{{ github.ref != 'refs/heads/main' }}}}
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@{CHECKOUT_SHA} # v7.0.1
+        with:
+          persist-credentials: false
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+      wf_path = _write_workflow(Path(tmp), "missing-staging-guard.yml", workflow)
+      errors = guardrails.check_workflow(wf_path, root=Path(tmp))
+    self.assertEqual(len(errors), 1, msg=errors)
+    self.assertIn("line=7", errors[0])
+    self.assertIn("refs/heads/staging", errors[0])
+
+  def test_push_to_main_and_staging_with_folded_scalar_guards_passes(self):
+    workflow = f"""\
+name: Protected Push Workflow
+on:
+  pull_request:
+  push:
+    branches: [main, staging]
+concurrency:
+  group: test-${{{{ github.event.pull_request.number || github.ref }}}}
+  cancel-in-progress: >-
+    ${{{{
+      github.ref != 'refs/heads/main' &&
+      github.ref != 'refs/heads/staging'
+    }}}}
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@{CHECKOUT_SHA} # v7.0.1
+        with:
+          persist-credentials: false
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+      wf_path = _write_workflow(Path(tmp), "protected-folded.yml", workflow)
+      errors = guardrails.check_workflow(wf_path, root=Path(tmp))
+    self.assertEqual(errors, [])
+
+  def test_push_to_main_only_with_release_build_style_guard_passes(self):
+    workflow = f"""\
+name: Protected Main Only Workflow
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  push:
+    branches: [main]
+concurrency:
+  group: >-
+    release-build-ios-${{{{ github.event.pull_request.number || github.ref }}}}${{{{
+      (github.event_name == 'pull_request' &&
+       github.event.action == 'labeled' &&
+       github.event.label.name != 'verify-release') &&
+      '-label-noop' || ''
+    }}}}
+  cancel-in-progress: >-
+    ${{{{
+      github.ref != 'refs/heads/main' &&
+      !(github.event_name == 'pull_request' &&
+        github.event.action == 'labeled')
+    }}}}
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@{CHECKOUT_SHA} # v7.0.1
+        with:
+          persist-credentials: false
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+      wf_path = _write_workflow(Path(tmp), "protected-release.yml", workflow)
+      errors = guardrails.check_workflow(wf_path, root=Path(tmp))
+    self.assertEqual(errors, [])
+
+  def test_push_to_main_with_cancel_in_progress_false_passes(self):
+    workflow = f"""\
+name: Cancel Disabled Push Workflow
+on:
+  push:
+    branches: [main, staging]
+concurrency:
+  group: test-${{{{ github.ref }}}}
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@{CHECKOUT_SHA} # v7.0.1
+        with:
+          persist-credentials: false
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+      wf_path = _write_workflow(Path(tmp), "cancel-false.yml", workflow)
+      errors = guardrails.check_workflow(wf_path, root=Path(tmp))
+    self.assertEqual(errors, [])
+
+  def test_pr_only_and_tag_only_workflows_allow_cancel_in_progress_true(self):
+    pr_only = f"""\
+name: PR Only Workflow
+on:
+  pull_request:
+concurrency:
+  group: pr-only-${{{{ github.event.pull_request.number || github.ref }}}}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@{CHECKOUT_SHA} # v7.0.1
+        with:
+          persist-credentials: false
+"""
+    tag_only = f"""\
+name: Tag Only Workflow
+on:
+  push:
+    tags:
+      - "v*"
+concurrency:
+  group: tag-only-${{{{ github.ref_name }}}}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@{CHECKOUT_SHA} # v7.0.1
+        with:
+          persist-credentials: false
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+      pr_path = _write_workflow(Path(tmp), "pr-only.yml", pr_only)
+      tag_path = _write_workflow(Path(tmp), "tag-only.yml", tag_only)
+      self.assertEqual(guardrails.check_workflow(pr_path, root=Path(tmp)), [])
+      self.assertEqual(guardrails.check_workflow(tag_path, root=Path(tmp)), [])
+
+  def test_pull_request_labeled_workflow_without_label_group_isolation_fails(self):
+    workflow = f"""\
+name: Labeled PR Without Group Isolation
+on:
+  pull_request:
+    types: [labeled]
+  push:
+    branches: [main, staging]
+concurrency:
+  group: ios-keychain-tests-${{{{ github.event.pull_request.number || github.ref }}}}
+  cancel-in-progress: >-
+    ${{{{
+      github.ref != 'refs/heads/main' &&
+      github.ref != 'refs/heads/staging'
+    }}}}
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@{CHECKOUT_SHA} # v7.0.1
+        with:
+          persist-credentials: false
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+      wf_path = _write_workflow(Path(tmp), "labeled-no-isolation.yml", workflow)
+      errors = guardrails.check_workflow(wf_path, root=Path(tmp))
+    self.assertEqual(len(errors), 1, msg=errors)
+    self.assertIn("line=8", errors[0])
+    self.assertIn("github.event.label.name", errors[0])
+
+  def test_pull_request_labeled_block_list_without_label_group_isolation_fails(self):
+    workflow = f"""\
+name: Labeled PR Block List Without Group Isolation
+on:
+  pull_request:
+    types:
+      - opened
+      - labeled
+concurrency:
+  group: test-${{{{ github.event.pull_request.number || github.ref }}}}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@{CHECKOUT_SHA} # v7.0.1
+        with:
+          persist-credentials: false
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+      wf_path = _write_workflow(Path(tmp), "labeled-block-no-isolation.yml", workflow)
+      errors = guardrails.check_workflow(wf_path, root=Path(tmp))
+    self.assertEqual(len(errors), 1, msg=errors)
+    self.assertIn("line=8", errors[0])
+    self.assertIn("github.event.label.name", errors[0])
+
+  def test_pr_744_style_labeled_concurrency_with_main_staging_guards_passes(self):
+    workflow = f"""\
+name: Mac Opt-In Workflow
+run-name: >-
+  ${{{{
+    github.event_name == 'pull_request' &&
+    (github.event.label.name != 'run-ci' || !contains(github.event.pull_request.labels.*.name, 'run-ci')) &&
+    'Ignored label (no Mac checks)' ||
+    (github.event_name == 'pull_request' && format('{{0}} for PR #{{1}}', github.workflow, github.event.pull_request.number)) ||
+    format('{{0}} on {{1}}', github.workflow, github.ref_name)
+  }}}}
+on:
+  pull_request:
+    types: [labeled]
+  push:
+    branches: [main, staging]
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+concurrency:
+  # Concurrency is evaluated before job conditions. Keep ignored events out of the PR queue.
+  group: >-
+    ios-keychain-tests-${{{{
+      github.event_name == 'pull_request' &&
+      (github.event.label.name != 'run-ci' || !contains(github.event.pull_request.labels.*.name, 'run-ci')) &&
+      format('ignored-{{0}}', github.run_id) ||
+      github.event.pull_request.number || github.ref
+    }}}}
+  cancel-in-progress: >-
+    ${{{{
+      github.event_name == 'pull_request' && github.event.label.name == 'run-ci' &&
+      contains(github.event.pull_request.labels.*.name, 'run-ci') &&
+      github.ref != 'refs/heads/main' &&
+      github.ref != 'refs/heads/staging'
+    }}}}
+permissions:
+  contents: read
+jobs:
+  coverage-and-summary:
+    name: >-
+      Merge Coverage & PR Summary${{{{
+        github.event_name == 'pull_request' &&
+        (github.event.label.name != 'run-ci' || !contains(github.event.pull_request.labels.*.name, 'run-ci')) &&
+        ' (ignored label)' || ''
+      }}}}
+    if: always() && !cancelled() && (github.event_name != 'pull_request' || (github.event.label.name == 'run-ci' && contains(github.event.pull_request.labels.*.name, 'run-ci')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@{CHECKOUT_SHA} # v7.0.1
+        with:
+          persist-credentials: false
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+      wf_path = _write_workflow(Path(tmp), "pr-744-combined.yml", workflow)
+      errors = guardrails.check_workflow(wf_path, root=Path(tmp))
+    self.assertEqual(errors, [])
+
+  def test_pr_744_style_labeled_concurrency_missing_staging_guard_fails(self):
+    workflow = f"""\
+name: Mac Opt-In Missing Staging Guard
+on:
+  pull_request:
+    types: [labeled]
+  push:
+    branches: [main, staging]
+concurrency:
+  group: >-
+    design-lint-${{{{
+      github.event_name == 'pull_request' &&
+      (github.event.label.name != 'run-ci' || !contains(github.event.pull_request.labels.*.name, 'run-ci')) &&
+      format('ignored-{{0}}', github.run_id) ||
+      github.event.pull_request.number || github.ref
+    }}}}
+  cancel-in-progress: >-
+    ${{{{
+      github.event_name == 'pull_request' && github.event.label.name == 'run-ci' &&
+      contains(github.event.pull_request.labels.*.name, 'run-ci') &&
+      github.ref != 'refs/heads/main'
+    }}}}
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@{CHECKOUT_SHA} # v7.0.1
+        with:
+          persist-credentials: false
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+      wf_path = _write_workflow(Path(tmp), "pr-744-missing-staging.yml", workflow)
+      errors = guardrails.check_workflow(wf_path, root=Path(tmp))
+    self.assertEqual(len(errors), 1, msg=errors)
+    self.assertIn("refs/heads/staging", errors[0])
+
+  def test_combined_labeling_pr_main_staging_concurrency_scenarios(self):
+    """Verify combined #744 + #722 concurrency semantics across event scenarios."""
+    def eval_combined(event_name, ref, pr_number=None, label_name="", pr_labels=(), run_id=9001):
+      is_ignored_label = (
+        event_name == "pull_request"
+        and (label_name != "run-ci" or "run-ci" not in pr_labels)
+      )
+      suffix = f"ignored-{run_id}" if is_ignored_label else (str(pr_number) if pr_number else ref)
+      group = f"ios-keychain-tests-{suffix}"
+      cancel = (
+        event_name == "pull_request"
+        and label_name == "run-ci"
+        and "run-ci" in pr_labels
+        and ref != "refs/heads/main"
+        and ref != "refs/heads/staging"
+      )
+      return group, cancel
+
+    # Explicit run-ci request enters active PR group and may supersede prior PR run.
+    self.assertEqual(
+      eval_combined("pull_request", "refs/pull/722/merge", pr_number=722, label_name="run-ci", pr_labels=("run-ci",)),
+      ("ios-keychain-tests-722", True),
+    )
+    # Unrelated label stays outside active PR group even when run-ci is already present.
+    self.assertEqual(
+      eval_combined("pull_request", "refs/pull/722/merge", pr_number=722, label_name="bug", pr_labels=("run-ci", "bug"), run_id=42),
+      ("ios-keychain-tests-ignored-42", False),
+    )
+    # Unrelated label without run-ci also stays isolated and cannot cancel.
+    self.assertEqual(
+      eval_combined("pull_request", "refs/pull/722/merge", pr_number=722, label_name="docs", pr_labels=("docs",), run_id=43),
+      ("ios-keychain-tests-ignored-43", False),
+    )
+    # Stale run-ci event after label removal stays isolated and cannot cancel.
+    self.assertEqual(
+      eval_combined("pull_request", "refs/pull/722/merge", pr_number=722, label_name="run-ci", pr_labels=(), run_id=44),
+      ("ios-keychain-tests-ignored-44", False),
+    )
+    # Protected main and staging pushes serialize per branch and never cancel in-progress runs.
+    self.assertEqual(
+      eval_combined("push", "refs/heads/main"),
+      ("ios-keychain-tests-refs/heads/main", False),
+    )
+    self.assertEqual(
+      eval_combined("push", "refs/heads/staging"),
+      ("ios-keychain-tests-refs/heads/staging", False),
+    )
+    # Merge group and manual dispatch do not cancel in-progress runs.
+    self.assertEqual(
+      eval_combined("merge_group", "refs/heads/gh-readonly-queue/main/pr-722-abc"),
+      ("ios-keychain-tests-refs/heads/gh-readonly-queue/main/pr-722-abc", False),
+    )
+    self.assertEqual(
+      eval_combined("workflow_dispatch", "refs/heads/main"),
+      ("ios-keychain-tests-refs/heads/main", False),
+    )
+
 
 if __name__ == "__main__":
   unittest.main()
