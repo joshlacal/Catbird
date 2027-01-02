@@ -47,8 +47,11 @@
       let layout = collectionView.collectionViewLayout as? ChatAnchoredLayout
       layout?.preservesSelfSizingAnchor = false
       defer { layout?.preservesSelfSizingAnchor = true }
-      collectionView.layoutIfNeeded()
-      collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: true)
+      UIView.performWithoutAnimation {
+        collectionView.layoutIfNeeded()
+        collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
+        collectionView.layoutIfNeeded()
+      }
 
       guard highlight else { return }
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
