@@ -77,9 +77,9 @@ xcrun swift format --in-place --configuration .swift-format <file.swift>
 # Visual QA screen wall (Tier-2 CatbirdDesignCatalogUITests + CatbirdDesignInspector + accessibility audit)
 ../scripts/visual-qa/screen-wall.sh
 
-# Enforced general SwiftLint (all Swift targets against grandfathered baseline; zero-growth ratchet in CI)
-swiftlint lint --strict --baseline .swiftlint-baseline.json
-python3 scripts/check_swiftlint_baseline.py
+# Enforced general SwiftLint (all Swift targets against per-file, per-rule count budget; zero-growth ratchet in CI)
+swiftlint lint --reporter json --quiet | python3 scripts/check_swiftlint_baseline.py --check --budget .swiftlint-budget.json --report -
+./scripts/check_swiftlint_baseline_hook.sh --base-ref origin/main
 
 # Supply-chain, entitlement, and workflow guardrails (Linux/macOS CI parity)
 python3 scripts/check_branch_pins.py
@@ -95,7 +95,7 @@ SIM_UDID=<your simulator> ./scripts/ci/local_checks.sh        # or only: lint, d
 ```
 
 ### CI Guardrails (`.github/workflows/`)
-- **Design & Swift Hygiene**: `design-lint.yml` (`tools/design-lint` SwiftSyntax tests + `./scripts/design_lint.sh --check-ratchet` + `DESIGN_DEBT_APPROVED` PR gate), `swift-lint-format.yml` (`swift format lint --strict` + `.swiftlint-baseline.json` zero-growth check), and `periphery-dead-code.yml` (`.periphery-baseline.json`).
+- **Design & Swift Hygiene**: `design-lint.yml` (`tools/design-lint` SwiftSyntax tests + `./scripts/design_lint.sh --check-ratchet` + `DESIGN_DEBT_APPROVED` PR gate), `swift-lint-format.yml` (`swift format lint --strict` + `.swiftlint-budget.json` zero-growth check), and `periphery-dead-code.yml` (`.periphery-baseline.json`).
 - **Platform & Visual Suites**: `ios-keychain-tests.yml` (signed simulator keychain, MLS FFI, and Circle suites), `macos-build.yml` (`MacOSTests` test plan), `catbird-macros-tests.yml`, `ios-visual-qa.yml` (`../scripts/visual-qa/screen-wall.sh`), and `entitlement-audit.yml` (`audit_entitlements.sh`).
 - **Linux Supply-Chain & Secret Checks**: `dependency-guardrails.yml` (rejects unallowlisted mutable branch pins via `check_branch_pins.py` and validates `OpenSourceLicenseCatalog.swift` against `Package.resolved`), `dependency-security.yml` (`osv-scanner` SARIF scan across `Package.resolved` lockfiles), `secret-scan.yml` (`gitleaks` commit scan), `workflow-lint.yml` (`actionlint` + 40-char Action SHA pin and permission checks), and `sibling-drift-check.yml`.
 

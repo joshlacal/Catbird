@@ -203,24 +203,35 @@ exit 1
             self.assertNotIn("Catbird/Legacy.swift:2:1", proc.stderr)
 
 
+def _make_budget(files: dict[str, dict[str, int]]) -> dict:
+    return {"files": files, "schemaVersion": 1}
+
+
 class CheckSwiftLintBaselineHookTests(unittest.TestCase):
     def test_staged_growth_fails_and_shrink_passes_including_partial_staging(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = pathlib.Path(tmpdir)
             _init_git_repo(root)
-            baseline = root / ".swiftlint-baseline.json"
-            base_entries = [
-                _make_baseline_entry("Catbird/A.swift", "identifier_name", line=10),
-                _make_baseline_entry("Catbird/B.swift", "trailing_comma", line=5),
-            ]
-            baseline.write_text(json.dumps(base_entries), encoding="utf-8")
-            subprocess.run(["git", "add", ".swiftlint-baseline.json"], cwd=root, check=True)
+            budget = root / ".swiftlint-budget.json"
+            base_payload = _make_budget(
+                {
+                    "Catbird/A.swift": {"identifier_name": 1},
+                    "Catbird/B.swift": {"trailing_comma": 1},
+                }
+            )
+            budget.write_text(json.dumps(base_payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            subprocess.run(["git", "add", ".swiftlint-budget.json"], cwd=root, check=True)
             subprocess.run(["git", "commit", "-m", "base"], cwd=root, check=True, capture_output=True)
 
-            # Stage a growth in .swiftlint-baseline.json -> must fail.
-            grown = [*base_entries, _make_baseline_entry("Catbird/A.swift", "identifier_name", line=20)]
-            baseline.write_text(json.dumps(grown), encoding="utf-8")
-            subprocess.run(["git", "add", ".swiftlint-baseline.json"], cwd=root, check=True)
+            # Stage a growth in .swiftlint-budget.json -> must fail.
+            grown = _make_budget(
+                {
+                    "Catbird/A.swift": {"identifier_name": 2},
+                    "Catbird/B.swift": {"trailing_comma": 1},
+                }
+            )
+            budget.write_text(json.dumps(grown, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            subprocess.run(["git", "add", ".swiftlint-budget.json"], cwd=root, check=True)
 
             proc_grow = subprocess.run(
                 ["bash", str(BASELINE_HOOK_SCRIPT), "--staged"],
@@ -232,10 +243,10 @@ class CheckSwiftLintBaselineHookTests(unittest.TestCase):
             self.assertIn("Catbird/A.swift | identifier_name: 1 -> 2 (+1)", proc_grow.stderr)
 
             # Stage a shrink, while leaving an unstaged growth in working tree -> staged check must pass.
-            shrunk = [base_entries[0]]
-            baseline.write_text(json.dumps(shrunk), encoding="utf-8")
-            subprocess.run(["git", "add", ".swiftlint-baseline.json"], cwd=root, check=True)
-            baseline.write_text(json.dumps(grown), encoding="utf-8")
+            shrunk = _make_budget({"Catbird/A.swift": {"identifier_name": 1}})
+            budget.write_text(json.dumps(shrunk, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            subprocess.run(["git", "add", ".swiftlint-budget.json"], cwd=root, check=True)
+            budget.write_text(json.dumps(grown, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
             proc_shrink = subprocess.run(
                 ["bash", str(BASELINE_HOOK_SCRIPT), "--staged"],
@@ -250,12 +261,12 @@ class CheckSwiftLintBaselineHookTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = pathlib.Path(tmpdir)
             _init_git_repo(root)
-            baseline = root / ".swiftlint-baseline.json"
-            baseline.write_text(
-                json.dumps([_make_baseline_entry("Catbird/A.swift", "identifier_name", line=10)]),
+            budget = root / ".swiftlint-budget.json"
+            budget.write_text(
+                json.dumps(_make_budget({"Catbird/A.swift": {"identifier_name": 1}}), indent=2) + "\n",
                 encoding="utf-8",
             )
-            subprocess.run(["git", "add", ".swiftlint-baseline.json"], cwd=root, check=True)
+            subprocess.run(["git", "add", ".swiftlint-budget.json"], cwd=root, check=True)
 
             proc = subprocess.run(
                 ["bash", str(BASELINE_HOOK_SCRIPT), "--staged"],
@@ -266,19 +277,40 @@ class CheckSwiftLintBaselineHookTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, msg=proc.stderr)
             self.assertIn("unchanged", proc.stdout)
 
-    def test_base_ref_mode_for_ci_and_empty_base_ref_self_check(self) -> None:
+    def test_base_ref_mode_for_ci_legacy_fallback_and_empty_base_ref_self_check(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = pathlib.Path(tmpdir)
             _init_git_repo(root)
-            baseline = root / ".swiftlint-baseline.json"
+            # Base commit has legacy .swiftlint-baseline.json.
+            legacy = root / ".swiftlint-baseline.json"
             base_entries = [_make_baseline_entry("Catbird/A.swift", "identifier_name", line=10)]
-            baseline.write_text(json.dumps(base_entries), encoding="utf-8")
+            legacy.write_text(json.dumps(base_entries), encoding="utf-8")
             subprocess.run(["git", "add", ".swiftlint-baseline.json"], cwd=root, check=True)
-            subprocess.run(["git", "commit", "-m", "base"], cwd=root, check=True, capture_output=True)
+            subprocess.run(["git", "commit", "-m", "legacy-base"], cwd=root, check=True, capture_output=True)
             base_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
 
-            grown = [*base_entries, _make_baseline_entry("Catbird/New.swift", "trailing_comma", line=1)]
-            baseline.write_text(json.dumps(grown), encoding="utf-8")
+            # Migrating to equal .swiftlint-budget.json passes against legacy base.
+            budget = root / ".swiftlint-budget.json"
+            budget.write_text(
+                json.dumps(_make_budget({"Catbird/A.swift": {"identifier_name": 1}}), indent=2) + "\n",
+                encoding="utf-8",
+            )
+            proc_migrate = subprocess.run(
+                ["bash", str(BASELINE_HOOK_SCRIPT), "--base-ref", base_sha],
+                cwd=root,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc_migrate.returncode, 0, msg=proc_migrate.stderr)
+
+            # Growing budget over legacy base fails.
+            grown = _make_budget(
+                {
+                    "Catbird/A.swift": {"identifier_name": 1},
+                    "Catbird/New.swift": {"trailing_comma": 1},
+                }
+            )
+            budget.write_text(json.dumps(grown, indent=2) + "\n", encoding="utf-8")
 
             proc_ci_fail = subprocess.run(
                 ["bash", str(BASELINE_HOOK_SCRIPT), "--base-ref", base_sha],
@@ -301,7 +333,13 @@ class CheckSwiftLintBaselineHookTests(unittest.TestCase):
 class RunSwiftLintWrapperTests(unittest.TestCase):
     RUN_SWIFTLINT_SCRIPT = REPO_ROOT / "scripts" / "run_swiftlint.sh"
 
-    def _make_stub_swiftlint(self, tools_root: pathlib.Path, args_log: pathlib.Path) -> None:
+    def _make_stub_swiftlint(
+        self,
+        tools_root: pathlib.Path,
+        args_log: pathlib.Path,
+        report_json: str = "[]",
+        exit_code: int = 0,
+    ) -> None:
         stub = tools_root / "swiftlint-0.65.1" / "swiftlint"
         stub.parent.mkdir(parents=True, exist_ok=True)
         stub.write_text(
@@ -311,6 +349,10 @@ if [[ "${{1:-}}" == "version" ]]; then
   exit 0
 fi
 printf '%s\\n' "$@" > "{args_log}"
+cat <<'JSON'
+{report_json}
+JSON
+exit {exit_code}
 """,
             encoding="utf-8",
         )
@@ -341,22 +383,22 @@ printf '%s\\n' "$@" > "{args_log}"
                 (
                     "full_default",
                     [],
-                    ["lint", "--strict", "--baseline", ".swiftlint-baseline.json"],
+                    ["lint", "--reporter", "json", "--quiet"],
                 ),
                 (
                     "full_quiet",
                     ["--quiet"],
-                    ["lint", "--strict", "--quiet", "--baseline", ".swiftlint-baseline.json"],
+                    ["lint", "--reporter", "json", "--quiet"],
                 ),
                 (
                     "scoped_default",
                     ["Catbird/App/CatbirdApp.swift", "Catbird/Features/With Space.swift"],
                     [
                         "lint",
-                        "--strict",
+                        "--reporter",
+                        "json",
+                        "--quiet",
                         "--force-exclude",
-                        "--baseline",
-                        ".swiftlint-baseline.json",
                         "--",
                         "Catbird/App/CatbirdApp.swift",
                         "Catbird/Features/With Space.swift",
@@ -367,11 +409,10 @@ printf '%s\\n' "$@" > "{args_log}"
                     ["--quiet", "Catbird/App/CatbirdApp.swift"],
                     [
                         "lint",
-                        "--strict",
+                        "--reporter",
+                        "json",
                         "--quiet",
                         "--force-exclude",
-                        "--baseline",
-                        ".swiftlint-baseline.json",
                         "--",
                         "Catbird/App/CatbirdApp.swift",
                     ],
@@ -394,6 +435,50 @@ printf '%s\\n' "$@" > "{args_log}"
                         args_log.read_text(encoding="utf-8").splitlines(),
                         expected_args,
                     )
+
+    def test_enforces_budget_and_propagates_swiftlint_crash_exit_codes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = pathlib.Path(tmpdir)
+            tools_root = tmp_path / "tools"
+            args_log = tmp_path / "args.log"
+            env = os.environ.copy()
+            env["SWIFTLINT_TOOLS_ROOT"] = str(tools_root)
+            env["PATH"] = self._make_poisoned_path(tmp_path / "bad-path")
+
+            unbudgeted_report = json.dumps(
+                [
+                    {
+                        "file": str(REPO_ROOT / "Catbird/UnbudgetedExample.swift"),
+                        "line": 12,
+                        "character": 5,
+                        "rule_id": "force_unwrapping",
+                        "severity": "Warning",
+                        "reason": "Force unwrapping should be avoided",
+                    }
+                ]
+            )
+            self._make_stub_swiftlint(tools_root, args_log, report_json=unbudgeted_report, exit_code=2)
+
+            proc_fail = subprocess.run(
+                ["/bin/bash", str(self.RUN_SWIFTLINT_SCRIPT), "Catbird/UnbudgetedExample.swift"],
+                cwd=REPO_ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc_fail.returncode, 1)
+            self.assertIn("Catbird/UnbudgetedExample.swift:12:5: force_unwrapping", proc_fail.stderr)
+
+            self._make_stub_swiftlint(tools_root, args_log, report_json="", exit_code=132)
+            proc_crash = subprocess.run(
+                ["/bin/bash", str(self.RUN_SWIFTLINT_SCRIPT)],
+                cwd=REPO_ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc_crash.returncode, 132)
+            self.assertIn("exited unexpectedly with status 132", proc_crash.stderr)
 
     def test_lefthook_and_local_checks_use_pinned_wrapper_and_workflow_guardrails(self) -> None:
         lefthook = (REPO_ROOT / "lefthook.yml").read_text(encoding="utf-8")

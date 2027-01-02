@@ -3,10 +3,10 @@
 # Design-system rules live exclusively in `.swiftlint-design.yml` (enforced via
 # `./scripts/design_lint.sh` and `.github/workflows/design-lint.yml`).
 #
-# Existing violations are grandfathered via `.swiftlint-baseline.json`:
-#   swiftlint lint --strict --baseline .swiftlint-baseline.json
-# Regenerate only to deliberately update the baseline:
-#   swiftlint lint --write-baseline .swiftlint-baseline.json
+# Existing violations are grandfathered via `.swiftlint-budget.json` (per-file, per-rule counts):
+#   swiftlint lint --reporter json --quiet | python3 scripts/check_swiftlint_baseline.py --check --budget .swiftlint-budget.json --report -
+# Shrink the budget after paying down debt:
+#   swiftlint lint --reporter json --quiet | python3 scripts/check_swiftlint_baseline.py --write-budget --report - --output .swiftlint-budget.json
 
 included:
   - Catbird

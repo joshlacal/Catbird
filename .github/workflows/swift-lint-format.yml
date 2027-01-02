@@ -2,8 +2,8 @@ name: Swift Lint & Format
 
 # Enforces general Swift formatting, baseline ratchet, and SwiftLint checks on PRs, pushes, and manual runs:
 #   1. Apple built-in `swift format lint --strict` (full-file on newly added Swift files; diff-scoped on modified Swift files; skipped on workflow_dispatch/zero-base runs)
-#   2. Zero-growth ratchet on `.swiftlint-baseline.json` (`scripts/check_swiftlint_baseline.py`)
-#   3. Strict baseline-aware general SwiftLint (`.swiftlint.yml` + `.swiftlint-baseline.json`), scoped to PR-changed files on `pull_request` and full-repo on `push`/`workflow_dispatch`
+#   2. Zero-growth ratchet on `.swiftlint-budget.json` (`scripts/check_swiftlint_baseline.py --diff-budgets`)
+#   3. Budget-enforced general SwiftLint (`.swiftlint.yml` + `.swiftlint-budget.json`), scoped to PR-changed files on `pull_request` and full-repo on `push`/`workflow_dispatch`
 #
 # Design-system checks remain isolated in `.github/workflows/design-lint.yml`.
 
@@ -13,7 +13,7 @@ on:
       - "**/*.swift"
       - ".swift-format"
       - ".swiftlint.yml"
-      - ".swiftlint-baseline.json"
+      - ".swiftlint-budget.json"
       - "scripts/check_swift_format.sh"
       - "scripts/check_swiftlint_baseline.py"
       - "scripts/check_swiftlint_baseline_hook.sh"
@@ -27,7 +27,7 @@ on:
       - "**/*.swift"
       - ".swift-format"
       - ".swiftlint.yml"
-      - ".swiftlint-baseline.json"
+      - ".swiftlint-budget.json"
       - "scripts/check_swift_format.sh"
       - "scripts/check_swiftlint_baseline.py"
       - "scripts/check_swiftlint_baseline_hook.sh"
@@ -119,12 +119,15 @@ jobs:
 
           ./scripts/check_swiftlint_baseline_hook.sh --base-ref "$BASE_REF"
 
-      - name: Run general SwiftLint against baseline
+      - name: Run general SwiftLint against budget
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ env.PR_BASE_SHA }}
         run: |
           set -euo pipefail
+          REPORT_FILE="$(mktemp)"
+          trap 'rm -f "$REPORT_FILE"' EXIT
+
           if [[ "$EVENT_NAME" == "pull_request" && -n "$BASE_SHA" ]]; then
             LINT_SWIFT_FILES=()
             while IFS= read -r -d '' file; do
@@ -145,8 +148,27 @@ jobs:
               exit 0
             fi
 
-            echo "Running SwiftLint against baseline on ${#LINT_SWIFT_FILES[@]} changed Swift file(s)..."
-            swiftlint lint --strict --force-exclude --baseline .swiftlint-baseline.json -- "${LINT_SWIFT_FILES[@]}"
+            echo "Running SwiftLint against budget on ${#LINT_SWIFT_FILES[@]} changed Swift file(s)..."
+            swiftlint_rc=0
+            swiftlint lint --reporter json --quiet --force-exclude -- "${LINT_SWIFT_FILES[@]}" > "$REPORT_FILE" || swiftlint_rc=$?
+            if [[ "$swiftlint_rc" -ne 0 && "$swiftlint_rc" -ne 2 ]]; then
+              echo "ERROR: swiftlint exited unexpectedly with status ${swiftlint_rc}." >&2
+              exit "$swiftlint_rc"
+            fi
+            python3 scripts/check_swiftlint_baseline.py \
+              --check \
+              --budget .swiftlint-budget.json \
+              --report "$REPORT_FILE" \
+              --files "${LINT_SWIFT_FILES[@]}"
           else
-            swiftlint lint --strict --baseline .swiftlint-baseline.json
+            swiftlint_rc=0
+            swiftlint lint --reporter json --quiet > "$REPORT_FILE" || swiftlint_rc=$?
+            if [[ "$swiftlint_rc" -ne 0 && "$swiftlint_rc" -ne 2 ]]; then
+              echo "ERROR: swiftlint exited unexpectedly with status ${swiftlint_rc}." >&2
+              exit "$swiftlint_rc"
+            fi
+            python3 scripts/check_swiftlint_baseline.py \
+              --check \
+              --budget .swiftlint-budget.json \
+              --report "$REPORT_FILE"
           fi
