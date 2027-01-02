@@ -1,3 +1,4 @@
+import CatbirdMLSCore
 import CryptoKit
 import Foundation
 import Testing
@@ -122,6 +123,15 @@ struct WorkspaceAdminTests {
       status: 400, data: Data(#"{"error":"InvalidRequest","message":"No such member"}"#.utf8))
     #expect(refused == .hostRefused(status: 400, name: "InvalidRequest", message: "No such member"))
     #expect(refused.errorDescription == "No such member")
+  }
+
+  @Test("A channel the person is already out of doesn't block leaving the workspace")
+  func alreadyOutCountsAsLeft() {
+    let outside = MlsError.InvalidState(message: "Invalid state: AccessOutsideMembershipInterval")
+    #expect(WorkspaceOperations.isAlreadyOutOfConversation(outside))
+    #expect(WorkspaceOperations.isAlreadyOutOfConversation(MlsError.MemberNotFound(message: "gone")))
+    #expect(!WorkspaceOperations.isAlreadyOutOfConversation(MlsError.StorageError(message: "disk full")))
+    #expect(!WorkspaceOperations.isAlreadyOutOfConversation(URLError(.notConnectedToInternet)))
   }
 
   @Test("The members space is the group's own")

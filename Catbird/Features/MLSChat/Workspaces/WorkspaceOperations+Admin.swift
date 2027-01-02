@@ -182,6 +182,8 @@ extension WorkspaceOperations {
       where (try? await coordinator.getGroupMetadata(conversationId: channel.conversationId)) != nil {
         do {
           _ = try await coordinator.leaveConversation(conversationId: channel.conversationId)
+        } catch  where isAlreadyOutOfConversation(error) {
+          adminLogger.info("Channel already left: \(channel.rkey, privacy: .public)")
         } catch {
           failed = true
           adminLogger.error("Could not leave channel: \(error.localizedDescription, privacy: .public)")
@@ -205,6 +207,20 @@ extension WorkspaceOperations {
       )
     } catch {
       adminLogger.error("Could not delete confirmation: \(error.localizedDescription, privacy: .public)")
+    }
+  }
+
+  /// True when the delivery service or the local group says this device is no longer a member,
+  /// so there is nothing left to leave.
+  nonisolated static func isAlreadyOutOfConversation(_ error: Error) -> Bool {
+    switch error {
+    case MlsError.MemberNotFound, MlsError.GroupNotFound:
+      return true
+    default:
+      let text = String(describing: error)
+      return ["AccessOutsideMembershipInterval", "RemovedFromConversation", "NotMember"].contains {
+        text.contains($0)
+      }
     }
   }
 

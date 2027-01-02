@@ -38,7 +38,8 @@
             if showsWorkspaceRail {
               WorkspaceRailView(
                 store: workspaceStore,
-                directMessagesUnreadCount: appState.totalMessagesUnreadCount,
+                directMessagesUnreadCount: workspaceStore.directMessagesUnread(
+                  ofTotal: appState.totalMessagesUnreadCount),
                 onSelectDirectMessages: {
                   workspaceStore.selection = .directMessages
                 },

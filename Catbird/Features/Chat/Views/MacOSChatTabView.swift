@@ -49,7 +49,8 @@
           HStack(spacing: 0) {
             WorkspaceRailView(
               store: appState.workspaceStore,
-              directMessagesUnreadCount: appState.totalMessagesUnreadCount,
+              directMessagesUnreadCount: appState.workspaceStore.directMessagesUnread(
+                ofTotal: appState.totalMessagesUnreadCount),
               onSelectDirectMessages: {
                 appState.workspaceStore.selection = .directMessages
               },

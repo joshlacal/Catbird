@@ -107,6 +107,12 @@ extension WorkspaceStore {
     return channelIDs
   }
 
+  /// The unread count for direct messages alone. The app-wide total also counts channels, which
+  /// have their own badges on the workspace icons.
+  func directMessagesUnread(ofTotal total: Int) -> Int {
+    max(0, total - channelUnreadCounts.values.reduce(0, +))
+  }
+
   func clearChannelUnread(conversationID: String) {
     if channelUnreadCounts[conversationID] != nil { channelUnreadCounts[conversationID] = nil }
   }
