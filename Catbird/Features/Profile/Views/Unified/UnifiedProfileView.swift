@@ -98,7 +98,7 @@ struct UnifiedProfileView: View {
       currentUserDID: appState.userDID,
       stateInvalidationBus: appState.stateInvalidationBus,
       initialProfileTab: ProfileViewModelSlot.initialTab(
-        for: did, subscribedLabelerDIDs: appState.moderationPolicy.prefs.labelers.lazy.map(\.did)
+          for: did, subscribedLabelerDIDs: appState.moderationPolicy.prefs.labelers.lazy.map { $0.did.didString() }
       )
     )
 
