@@ -161,6 +161,17 @@ struct MLSTopBannersView: View {
     let showsSecurityBanners =
       !controller.unexpectedOwnLeafDeviceIDs.isEmpty || !controller.peerKeyChangeDIDs.isEmpty
 
+    let showsVerificationBanner: Bool = {
+      guard let progress = controller.workspaceChannelContext?.verificationProgress else { return false }
+      return progress.pendingLeaves > 0
+        || progress.failedLeaves > 0
+        || !progress.quarantinedLeafIdentities.isEmpty
+    }()
+
+    let showsScrollbackBanner =
+      (controller.workspaceChannelContext?.scrollbackState?.presentation
+        ?? dataSource.channelScrollbackState.presentation) != nil
+
     return dataSource.isRemovedFromGroup
       || showsSecurityBanners
       || blockedNotice != nil
@@ -170,6 +181,9 @@ struct MLSTopBannersView: View {
       || showsPendingJoinRequests
       || controller.pendingCreationStatus != nil
       || controller.groupInfoError != nil
+      || !controller.workspaceStatusBanners.isEmpty
+      || showsVerificationBanner
+      || showsScrollbackBanner
       || isUploading
       || syncIncomplete
   }
@@ -200,6 +214,7 @@ struct MLSTopBannersView: View {
       )
     {
       VStack(spacing: Space.sm) {
+        MLSWorkspaceChannelBannersView(controller: self.controller)
         MLSPrimaryStatusBannersView(
           controller: self.controller,
           dataSource: dataSource,

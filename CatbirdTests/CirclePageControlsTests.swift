@@ -209,7 +209,7 @@
 
   /// A Circle page under a real navigation bar, loaded from scripted services.
   @MainActor
-  private final class CirclePageHost {
+  final class CirclePageHost {
     enum Page {
       case overview
       case circle(CircleSummary)
@@ -223,7 +223,7 @@
     let window: UIWindow
     /// What the app opens when the page asks it for the waiting draft.
     let draftRequest = ScenePostComposerRequest()
-    private let appState: AppState
+    let appState: AppState
     private let navigation: UINavigationController
     private let container: ModelContainer
     private let suiteName: String

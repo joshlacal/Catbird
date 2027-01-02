@@ -137,21 +137,7 @@
           .frame(minWidth: 460, minHeight: 520)
         }
         .sheet(item: $blockTarget) { target in
-          BlockChatSenderSheet(
-            senderDid: target.did,
-            senderHandle: target.handle,
-            senderDisplayName: target.displayName,
-            conversationId: conversationId,
-            onBlocked: {
-              showingGroupInfo = false
-              membershipSheets.dismissAll()
-              NotificationCenter.default.post(
-                name: Notification.Name("MLSConversationLeft"),
-                object: conversationId
-              )
-            }
-          )
-          .environment(appState)
+          blockSenderSheet(for: target)
         }
         .confirmationDialog("Attach", isPresented: $showingAttachmentMenu) {
           Button("Photo or File") { showingImageImporter = true }
@@ -224,19 +210,21 @@
         .onChange(of: pendingInspectorConvoId) { _, _ in
           consumePendingInspectorRequest()
         }
-        .onChange(of: appState.mlsCoordinator?.lastChangeEvent) { _, event in
+        .onChange(of: appState.effectiveMLSAppState.mlsCoordinator?.lastChangeEvent) { _, event in
           controller.handleCoordinatorChangeEvent(event, appState: appState)
         }
-        .onChange(of: appState.mlsCoordinator?.securityEventRevision) { _, _ in
+        .onChange(of: appState.effectiveMLSAppState.mlsCoordinator?.securityEventRevision) { _, _ in
+          let effective = appState.effectiveMLSAppState
           controller.syncSecurityAlerts(
-            from: appState.mlsCoordinator,
-            currentUserDID: appState.userDID
+            from: effective.mlsCoordinator,
+            currentUserDID: effective.userDID
           )
         }
         .onChange(of: controller.memberDIDs) { _, _ in
+          let effective = appState.effectiveMLSAppState
           controller.syncSecurityAlerts(
-            from: appState.mlsCoordinator,
-            currentUserDID: appState.userDID
+            from: effective.mlsCoordinator,
+            currentUserDID: effective.userDID
           )
         }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("MLSOpenConversationInfo"))) { note in
@@ -311,6 +299,41 @@
       )
     }
 
+    /// Blocking someone in a workspace channel never leaves the channel, because membership belongs to
+    /// the workspace; the transcript reloads instead so their messages are hidden.
+    private var isWorkspaceChannel: Bool {
+      controller.workspaceChannelContext != nil
+        || appState.workspaceStore.channelContext(for: conversationId) != nil
+        || appState.effectiveMLSAppState.workspaceStore.channelContext(for: conversationId) != nil
+    }
+
+    fileprivate func blockSenderSheet(for target: MLSConversationModerationTarget) -> some View {
+      let isChannel = isWorkspaceChannel
+      return BlockChatSenderSheet(
+        senderDid: target.did,
+        senderHandle: target.handle,
+        senderDisplayName: target.displayName,
+        conversationId: conversationId,
+        isWorkspaceChannel: isChannel,
+        onBlocked: {},
+        onCompleted: { didLeave in
+          if didLeave && !isChannel {
+            showingGroupInfo = false
+            membershipSheets.dismissAll()
+            NotificationCenter.default.post(
+              name: Notification.Name("MLSConversationLeft"),
+              object: conversationId
+            )
+          } else {
+            Task { @MainActor in
+              await controller.dataSource?.loadMessages()
+            }
+          }
+        }
+      )
+      .environment(appState)
+    }
+
     fileprivate func consumePendingInspectorRequest() {
       if pendingInspectorConvoId == conversationId {
         showingGroupInfo = true
@@ -320,12 +343,13 @@
 
     @ViewBuilder
     fileprivate var labyrinthSettingsSheet: some View {
+      let effective = appState.effectiveMLSAppState
       NavigationStack {
         LabyrinthSettingsAndRestoreView(
-          coordinator: appState.mlsCoordinator,
-          currentDeviceId: appState.resolvedMLSDeviceID()
+          coordinator: effective.mlsCoordinator,
+          currentDeviceId: effective.resolvedMLSDeviceID()
         )
-        .id(appState.mlsCoordinator?.accountDidHash)
+        .id(effective.mlsCoordinator?.accountDidHash)
         .catbirdSheetToolbar(
           cancelTitle: "Done",
           onCancel: { showingLabyrinthSettings = false }

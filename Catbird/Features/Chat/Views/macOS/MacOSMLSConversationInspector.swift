@@ -43,6 +43,13 @@
       NavigationStack {
         Form {
           encryptionSection
+          if let workspaceContext = controller.workspaceChannelContext {
+            MacOSWorkspaceChannelSection(
+              conversationId: conversationId,
+              context: workspaceContext,
+              controller: controller
+            )
+          }
           groupDetailsSection
           peopleSection
           if controller.isInviteLinkAdmin {

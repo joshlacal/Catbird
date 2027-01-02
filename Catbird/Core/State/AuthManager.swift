@@ -1886,7 +1886,6 @@ final class AuthenticationManager: AuthProgressDelegate {
       // If PDS URL is specified, use it directly as the base URL
       let baseURL = pdsURL ?? URL(string: "https://bsky.social")!
       logger.error(.e2eClientCreated)
-      logger.error(.e2eClientCreated)
       let legacyClient: ATProtoClient
       do {
         legacyClient = try await ATProtoClient(
@@ -1921,6 +1920,7 @@ final class AuthenticationManager: AuthProgressDelegate {
 
         // Replace the main client with the authenticated legacy client
         replaceClient(legacyClient)
+        reportFullAccessForPasswordSession(did: did)
         // P107: client init already validated session/credentials; redundant applicationDidBecomeActive removed
         await client?.setAuthProgressDelegate(self)
         await client?.setFailureDelegate(self)
@@ -2485,6 +2485,31 @@ final class AuthenticationManager: AuthProgressDelegate {
     return currentScopes
   }
 
+  /// Adds the workspace and channel permissions to this session. Called from a tap on a
+  /// workspace action; a session that already holds them returns without opening a browser.
+  @MainActor
+  func ensureWorkspacePermissions(present: @escaping @MainActor (URL) async throws -> URL) async throws {
+    let snapshot = try capturePermissionContinuitySnapshot()
+    let current = try await currentGatewayGrants(for: snapshot)
+    let missing = WorkspacePermissions.missing(in: current, for: snapshot.did)
+    guard !missing.isEmpty else {
+      await snapshot.appState?.refreshChatEligibility(current)
+      try validatePermissionContinuity(against: snapshot)
+      return
+    }
+    let granted = try await requestGatewayScopes(
+      EncryptedSpacePermissions.chatUpgrade(missing, granted: current, for: snapshot.did),
+      label: "workspaces",
+      present: present
+    )
+    try validatePermissionContinuity(against: snapshot)
+    guard WorkspacePermissions.missing(in: granted, for: snapshot.did).isEmpty else {
+      throw GatewayPermissionError.permissionDenied
+    }
+    await snapshot.appState?.refreshChatEligibility(granted)
+    try validatePermissionContinuity(against: snapshot)
+  }
+
   /// The Circle and its recovery mailbox are protected by different permissions.
   /// A live read must succeed before we ask for either, so an outage cannot trigger consent.
   @MainActor
@@ -2839,13 +2864,21 @@ final class AuthenticationManager: AuthProgressDelegate {
   /// Account information struct
   struct AccountInfo: Identifiable, Equatable {
     let did: String
-    let handle: String?
+    var handle: String?
     var isActive: Bool = false
     var cachedHandle: String?
     var cachedDisplayName: String?
     var cachedAvatarURL: URL?
+    /// Approving member DID from the Atmosphere Groups OAuth `member` claim (`nil` for personal accounts).
+    var approvingMemberDID: String?
+    /// Cached or resolved handle for `approvingMemberDID`, when known.
+    var approvingMemberHandle: String?
 
     var id: String { did }
+
+    var isGroupSession: Bool {
+      approvingMemberDID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+    }
 
     var loginHandle: String? {
       Self.loginHandleCandidate(handle) ?? Self.loginHandleCandidate(cachedHandle)
@@ -2941,15 +2974,8 @@ final class AuthenticationManager: AuthProgressDelegate {
 
     // 5. Update in-memory availableAccounts entry if present
     if let index = availableAccounts.firstIndex(where: { $0.did == expectedDID }) {
-      let existing = availableAccounts[index]
-      availableAccounts[index] = AccountInfo(
-        did: existing.did,
-        handle: canonicalHandle,
-        isActive: existing.isActive,
-        cachedHandle: canonicalHandle,
-        cachedDisplayName: existing.cachedDisplayName,
-        cachedAvatarURL: existing.cachedAvatarURL
-      )
+      availableAccounts[index].handle = canonicalHandle
+      availableAccounts[index].cachedHandle = canonicalHandle
     }
 
     // 6. Update expiredAccountInfo if it targets this DID
@@ -3217,6 +3243,8 @@ final class AuthenticationManager: AuthProgressDelegate {
       }
 
       let cachedProfile = getCachedProfileData(for: account.did)
+      let approvingMemberDID = await client.approvingMemberDID(for: account.did)
+      let approvingMemberHandle = resolveCachedApprovingMemberHandle(for: approvingMemberDID)
       accountInfos.append(
         AccountInfo(
           did: account.did,
@@ -3224,7 +3252,9 @@ final class AuthenticationManager: AuthProgressDelegate {
           isActive: account.did == currentDID,
           cachedHandle: cachedProfile?.handle,
           cachedDisplayName: cachedProfile?.displayName,
-          cachedAvatarURL: cachedProfile?.avatarURL
+          cachedAvatarURL: cachedProfile?.avatarURL,
+          approvingMemberDID: approvingMemberDID,
+          approvingMemberHandle: approvingMemberHandle
         )
       )
     }
@@ -3586,6 +3616,19 @@ final class AuthenticationManager: AuthProgressDelegate {
       throw error
     }
   }
+  /// Resolves a locally cached/stored non-DID handle for an approving Atmosphere Group member.
+  func resolveCachedApprovingMemberHandle(for memberDID: String?) -> String? {
+    guard let memberDID = memberDID?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !memberDID.isEmpty
+    else {
+      return nil
+    }
+    if let cached = AccountInfo.loginHandleCandidate(getCachedProfileData(for: memberDID)?.handle) {
+      return cached
+    }
+    return AccountInfo.loginHandleCandidate(getStoredHandle(for: memberDID))
+  }
+
   /// Get current active account info
   @MainActor
   func getCurrentAccountInfo() async -> AccountInfo? {
@@ -3593,7 +3636,37 @@ final class AuthenticationManager: AuthProgressDelegate {
       return nil
     }
 
-    return AccountInfo(did: did, handle: currentHandle, isActive: true)
+    let existing = availableAccounts.first(where: { $0.did == did })
+    let existingMemberDID = existing?.approvingMemberDID
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .flatMap { $0.isEmpty ? nil : $0 }
+    let approvingMemberDID: String?
+    if let existingMemberDID {
+      approvingMemberDID = existingMemberDID
+    } else {
+      approvingMemberDID = await client?.approvingMemberDID(for: did)
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .flatMap { $0.isEmpty ? nil : $0 }
+    }
+    let existingMemberHandle: String? =
+      if let approvingMemberDID, existingMemberDID == approvingMemberDID {
+        existing?.approvingMemberHandle
+      } else {
+        nil
+      }
+    let approvingMemberHandle =
+      existingMemberHandle ?? resolveCachedApprovingMemberHandle(for: approvingMemberDID)
+
+    return AccountInfo(
+      did: did,
+      handle: currentHandle,
+      isActive: true,
+      cachedHandle: existing?.cachedHandle,
+      cachedDisplayName: existing?.cachedDisplayName,
+      cachedAvatarURL: existing?.cachedAvatarURL,
+      approvingMemberDID: approvingMemberDID,
+      approvingMemberHandle: approvingMemberHandle
+    )
   }
 
   // MARK: - Biometric Authentication

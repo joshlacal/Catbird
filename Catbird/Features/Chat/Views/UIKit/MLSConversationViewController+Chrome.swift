@@ -10,8 +10,17 @@
       self.controller.nonSelfParticipantDIDs(currentUserDID: self.appState.userDID)
     }
 
+    /// A workspace channel is titled by its name, not by whoever happens to be in it.
+    var workspaceChannelTitle: String? {
+      let context =
+        self.appState.workspaceStore.channelContext(for: self.conversationId)
+        ?? self.appState.effectiveMLSAppState.workspaceStore.channelContext(for: self.conversationId)
+      return context.map { "#\($0.channel.name)" }
+    }
+
     var headerTitle: String {
-      self.controller.displayTitle(
+      if let workspaceChannelTitle { return workspaceChannelTitle }
+      return self.controller.displayTitle(
         currentUserDID: self.appState.userDID,
         fallback: String(
           localized: "Encrypted Chat",
@@ -32,6 +41,7 @@
         ChatConversationHeader(
           title: title,
           isEncrypted: true,
+          showsMegaphoneBadge: self.controller.showsPostPolicyMegaphoneBadge,
           onTap: { [weak self] in
             self?.presentGroupInfoSheet()
           },

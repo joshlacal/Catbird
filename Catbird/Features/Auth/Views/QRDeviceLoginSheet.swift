@@ -33,8 +33,8 @@ struct QRDeviceLoginSheet: View {
           case .showingCheckCode(let checkCode, let expiresAt):
             showingCheckCodeContent(checkCode: checkCode, expiresAt: expiresAt)
           case .completingHandoff:
-            loadingCard(message: String(localized: "Receiving encrypted chat handoff…"))
-          case .readyForStandardSignIn(let did):
+            loadingCard(message: String(localized: "Completing sign-in approval…"))
+          case .readyForStandardSignIn(let did, _):
             readyForStandardSignInContent(did: did)
           case .cancelledOrRejected:
             cancelledOrRejectedContent
@@ -237,30 +237,16 @@ struct QRDeviceLoginSheet: View {
   }
 
   private func readyForStandardSignInContent(did: String) -> some View {
-    VStack(alignment: .leading, spacing: Space.lg) {
-      CatbirdNotice(
-        tone: .success,
-        title: Text(String(localized: "Device Approved")),
-        message: Text(
-          String(
-            localized:
-              "Your existing device approved this sign-in for \(did). Continue to sign in with your account server — encrypted chat permissions will be requested upfront.",
-            comment:
-              "Message shown after an existing device approves hybrid-PQ QR handoff before standard OAuth sign-in"
-          )
-        )
-      )
-      .accessibilityIdentifier("qr-login-oauth-continue-notice")
-
-      Button {
+    QRDeviceApprovalReadyView(
+      did: did,
+      onContinueSignIn: {
         onContinueWithStandardSignIn(did)
         dismiss()
-      } label: {
-        Label(String(localized: "Continue Sign-In"), systemImage: "arrow.right.circle.fill")
+      },
+      onStartOver: {
+        Task { @MainActor in await startRendezvous() }
       }
-      .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
-      .accessibilityIdentifier("qr-login-oauth-continue-button")
-    }
+    )
   }
 }
 

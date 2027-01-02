@@ -185,12 +185,13 @@
     }
 
     func presentLabyrinthSettings() {
+      let effectiveState = self.appState.effectiveMLSAppState
       let sheet = NavigationStack {
         LabyrinthSettingsAndRestoreView(
-          coordinator: self.appState.mlsCoordinator,
-          currentDeviceId: self.appState.resolvedMLSDeviceID()
+          coordinator: effectiveState.mlsCoordinator,
+          currentDeviceId: effectiveState.resolvedMLSDeviceID()
         )
-        .id(self.appState.mlsCoordinator?.accountDidHash)
+        .id(effectiveState.mlsCoordinator?.accountDidHash)
         .catbirdSheetToolbar(
           onCancel: { [weak self] in
             self?.presentedViewController?.dismiss(animated: true)
@@ -212,7 +213,8 @@
     func presentPeerRepinSheet(peerDID rawDID: String) {
       let peerDID = MLSProfileEnricher.canonicalDID(rawDID)
       guard self.isCurrentScene, self.controller.hasPendingPeerKeyChange(peerDID) else { return }
-      let coordinator = self.appState.mlsCoordinator
+      let effectiveState = self.appState.effectiveMLSAppState
+      let coordinator = effectiveState.mlsCoordinator
       let target = MLSPeerRepinTarget(
         peerDID: peerDID,
         displayName: self.controller.peerDisplayName(for: peerDID),
@@ -222,8 +224,11 @@
         target: target,
         coordinator: coordinator,
         isReviewCurrent: { [weak self] in
-          guard let self, self.isCurrentScene, !self.appState.isAccountSwitchSuspended,
-            self.appState.mlsCoordinator === coordinator, coordinator?.accountDid == self.appState.userDID
+          guard let self else { return false }
+          let currentEffective = self.appState.effectiveMLSAppState
+          guard self.isCurrentScene, !self.appState.isAccountSwitchSuspended,
+            currentEffective.mlsCoordinator === coordinator,
+            coordinator?.accountDid == currentEffective.userDID
           else { return false }
           return self.controller.hasPendingPeerKeyChange(peerDID)
         },
@@ -263,18 +268,30 @@
     }
 
     func presentBlockSheet(did: String, handle: String?, displayName: String?) {
+      let isChannel =
+        self.controller.workspaceChannelContext != nil
+        || self.appState.workspaceStore.channelContext(for: self.conversationId) != nil
+        || self.appState.effectiveMLSAppState.workspaceStore.channelContext(for: self.conversationId) != nil
       let sheet = BlockChatSenderSheet(
         senderDid: did,
         senderHandle: handle,
         senderDisplayName: displayName,
         conversationId: self.conversationId,
-        onBlocked: { [weak self] in
+        isWorkspaceChannel: isChannel,
+        onBlocked: {},
+        onCompleted: { [weak self] didLeave in
           guard let self else { return }
-          NotificationCenter.default.post(
-            name: Notification.Name("MLSConversationLeft"),
-            object: self.conversationId
-          )
-          self.dismissOrPopSelf()
+          if didLeave && !isChannel {
+            NotificationCenter.default.post(
+              name: Notification.Name("MLSConversationLeft"),
+              object: self.conversationId
+            )
+            self.dismissOrPopSelf()
+          } else {
+            Task { @MainActor [weak self] in
+              await self?.controller.dataSource?.loadMessages()
+            }
+          }
         }
       )
       self.presentHostedSheet(sheet)

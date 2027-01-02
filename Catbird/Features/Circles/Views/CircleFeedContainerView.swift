@@ -71,11 +71,7 @@ struct CircleFeedActions {
   @MainActor
   @ViewBuilder
   func errorBanner(for model: CircleFeedModel) -> some View {
-    if model.error == .accountRestricted {
-      CatbirdAccountRestrictedNotice()
-        .padding(.horizontal, Space.screenMargin)
-        .padding(.top, Space.sm)
-    } else if let error = model.error {
+    if let error = model.error {
       CircleFeedErrorBanner(message: error.userFacingMessage(), onRetry: reload)
     } else if let errorMessage {
       CircleFeedErrorBanner(message: errorMessage, onRetry: reload)
@@ -131,8 +127,15 @@ struct CircleFeedContainerView<Content: View, Toolbar: ToolbarContent>: View {
     return model
   }
 
+  // A moderation refusal leaves Circle membership active. Keep both pages and
+  // their posting controls on the same account-scoped decision.
+  private var isRestricted: Bool {
+    guard let model = validModel else { return false }
+    return model.error == .accountRestricted || appState.isCatbirdAccountRestricted
+  }
+
   private var activeModel: CircleFeedModel? {
-    guard let model = validModel, model.accessState == .active else { return nil }
+    guard let model = validModel, model.accessState == .active, !isRestricted else { return nil }
     return model
   }
 
@@ -148,6 +151,8 @@ struct CircleFeedContainerView<Content: View, Toolbar: ToolbarContent>: View {
     Group {
       if let model = validModel {
         switch model.accessState {
+        case .active where isRestricted:
+          restrictionView(model: model)
         case .active:
           content(model, actions(for: model))
         case .expired:
@@ -166,7 +171,7 @@ struct CircleFeedContainerView<Content: View, Toolbar: ToolbarContent>: View {
     .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
     .circleComposeButton(for: activeModel.map { composeCircles($0) } ?? [])
     .toolbar {
-      if (validModel?.accessState ?? .active) == .active {
+      if (validModel?.accessState ?? .active) == .active, !isRestricted {
         toolbar(activeModel, activeModel.map { actions(for: $0) })
       }
     }
@@ -213,17 +218,15 @@ struct CircleFeedContainerView<Content: View, Toolbar: ToolbarContent>: View {
       ownerHandleResolver: appState.circleOwnerHandleResolver
     )
     model = newModel
-    await loadFeed(model: newModel)
-    guard newModel.accountDID == appState.userDID && !newModel.isInvalidated else { return }
-    if newModel.accessState == .active {
-      await onActiveReady(newModel)
-    }
+    await loadFeed(model: newModel, initialLoad: true)
     // Keep browser consent on the explicit Authorize action. Opening or restoring
     // a feed screen must not auto-launch authorization on initial load.
   }
 
   @MainActor
-  private func loadFeed(model: CircleFeedModel) async {
+  private func loadFeed(model: CircleFeedModel, initialLoad: Bool = false) async {
+    guard model === validModel, !model.isLoading else { return }
+    let prepareContent = initialLoad || isRestricted
     errorMessage = nil
     let appState = appState
     Task { await appState.refreshOwnedCirclesIfDue() }
@@ -231,14 +234,14 @@ struct CircleFeedContainerView<Content: View, Toolbar: ToolbarContent>: View {
       try await model.load()
       // `load` also returns without reading when another load is running or the
       // account changed; only a finished, successful read lifts the restriction.
-      guard model.accountDID == appState.userDID && !model.isInvalidated else { return }
+      guard model === validModel else { return }
       if appState.isCatbirdAccountRestricted, !model.isLoading, model.error == nil {
         appState.isCatbirdAccountRestricted = false
       }
     } catch {
-      guard model.accountDID == appState.userDID && !model.isInvalidated else { return }
+      guard model === validModel else { return }
       let typed = error as? CircleError
-      if typed == .accountRestricted {
+      if typed == .accountRestricted, model.error == .accountRestricted {
         appState.isCatbirdAccountRestricted = true
       }
       if model.accessState == .needsAuthorization || model.accessState == .expired {
@@ -257,6 +260,9 @@ struct CircleFeedContainerView<Content: View, Toolbar: ToolbarContent>: View {
           typed?.userFacingMessage(action: configuration.errorAction)
           ?? UserFacingError.message(for: error, action: configuration.errorAction)
       }
+    }
+    if prepareContent, model === activeModel {
+      await onActiveReady(model)
     }
   }
 
@@ -281,6 +287,23 @@ struct CircleFeedContainerView<Content: View, Toolbar: ToolbarContent>: View {
   }
 
   // MARK: - Recovery & Unavailable Views
+
+  private func restrictionView(model: CircleFeedModel) -> some View {
+    ScrollView {
+      VStack(spacing: Space.md) {
+        CatbirdAccountRestrictedNotice()
+        Button("Refresh") {
+          Task { await loadFeed(model: model) }
+        }
+        .buttonStyle(.catbird(.tonal, size: .md))
+        .disabled(model.isLoading)
+        .accessibilityIdentifier("circles.retryRestriction")
+      }
+      .padding(.horizontal, Space.screenMargin)
+      .padding(.top, Space.sm)
+    }
+    .refreshable { await loadFeed(model: model) }
+  }
 
   @ViewBuilder
   private func accessExpiredView(model: CircleFeedModel) -> some View {

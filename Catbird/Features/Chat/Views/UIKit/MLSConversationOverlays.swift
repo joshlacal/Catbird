@@ -62,6 +62,7 @@
     let onDone: () -> Void
 
     @State private var confirmingHistoryBackup = false
+    @State private var memberDrawerTarget: WorkspaceChannelMemberDrawerTarget?
 
     init(
       conversationId: String,
@@ -136,6 +137,17 @@
       } message: {
         Text("Members will see this change. Compatible clients can back up new messages again.")
       }
+      .sheet(item: self.$memberDrawerTarget) { target in
+        let owningStore =
+          self.appState.workspaceStore.channelContext(for: self.conversationId) != nil
+          ? self.appState.workspaceStore
+          : self.appState.effectiveMLSAppState.workspaceStore
+        WorkspaceChannelMemberDrawerView(
+          store: owningStore,
+          workspace: target.workspace,
+          channel: target.channel
+        )
+      }
       .task {
         await self.controller.refreshMetadata(appState: self.appState)
       }
@@ -143,6 +155,9 @@
 
     @ViewBuilder
     private var settingsContent: some View {
+      if let workspaceContext = self.controller.workspaceChannelContext {
+        self.workspaceChannelScalingSection(workspaceContext)
+      }
       MLSGroupInviteSettingsSection(
         conversationId: self.conversationId,
         groupTitle: self.controller.groupTitle ?? "",
@@ -182,6 +197,84 @@
             "This setting applies to future messages for everyone using a compatible client. Members can still save messages or media. Existing backups and uploaded media remain available."
           )
         }
+      }
+    }
+
+    @ViewBuilder
+    private func workspaceChannelScalingSection(_ context: WorkspaceChannelContext) -> some View {
+      let owningStore = self.workspaceOwningStore
+      let activeMode = owningStore.effectiveNotificationMode(
+        for: context.channel.conversationId,
+        memberCount: UInt32(clamping: context.workspace.memberCount)
+      )
+      Section {
+        self.workspaceChannelArchiveInfoRows(context, owningStore: owningStore)
+
+        Button {
+          self.memberDrawerTarget = WorkspaceChannelMemberDrawerTarget(
+            workspace: context.workspace,
+            channel: context.channel
+          )
+        } label: {
+          Label("Channel Members (\(context.workspace.memberCount))", systemImage: "person.2")
+        }
+        .accessibilityIdentifier("chatInfo.channelMemberDrawer")
+
+        if let progress = owningStore.channelVerificationByConversationID[context.channel.conversationId]
+          ?? context.verificationProgress
+        {
+          HStack(spacing: Space.sm) {
+            Text("Device Verification")
+              .appFont(AppTextRole.body)
+            Spacer(minLength: Space.xs)
+            WorkspaceChannelVerificationBadge(progress: progress)
+          }
+        }
+
+        WorkspaceChannelNotificationPicker(
+          channelName: context.channel.name,
+          memberCount: UInt32(clamping: context.workspace.memberCount),
+          selection: activeMode,
+          onSelect: { nextMode in
+            Task {
+              _ = await owningStore.setChannelNotificationMode(
+                appState: self.appState,
+                conversationId: context.channel.conversationId,
+                mode: nextMode
+              )
+            }
+          }
+        )
+      } header: {
+        Text("Notifications")
+      }
+    }
+
+    private var workspaceOwningStore: WorkspaceStore {
+      self.appState.workspaceStore.channelContext(for: self.conversationId) != nil
+        ? self.appState.workspaceStore
+        : self.appState.effectiveMLSAppState.workspaceStore
+    }
+
+    @ViewBuilder
+    private func workspaceChannelArchiveInfoRows(
+      _ context: WorkspaceChannelContext,
+      owningStore: WorkspaceStore
+    ) -> some View {
+      let conversationID = context.channel.conversationId
+      if let activeOutage = owningStore.channelAuthOutageByConversationID[conversationID] ?? context.authOutageState {
+        WorkspaceChannelOutageNotice(outageState: activeOutage)
+      }
+      VStack(alignment: .leading, spacing: Space.xs) {
+        Text("Channel Archive")
+          .appFont(AppTextRole.body)
+        WorkspaceChannelArchiveMetadataStrip(
+          visibility: owningStore.effectiveHistoryVisibility(for: context.channel),
+          eraState: owningStore.channelEraStateByConversationID[conversationID] ?? context.eraState,
+          scrollbackPresentation: (owningStore.channelScrollbackStateByConversationID[conversationID]
+            ?? context.scrollbackState)?.presentation
+            ?? self.controller.dataSource?.channelScrollbackState.presentation
+        )
       }
     }
   }

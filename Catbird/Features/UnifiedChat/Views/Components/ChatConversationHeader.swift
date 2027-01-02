@@ -24,6 +24,8 @@ struct ChatConversationHeader<Avatar: View>: View {
   let title: String
   /// Shows a lock in the capsule for end-to-end encrypted chats.
   var isEncrypted: Bool = false
+  /// Shows a megaphone badge for workspace channels with restricted `postPolicy` (`adminsOnly`/`moderatorsAndAdmins`).
+  var showsMegaphoneBadge: Bool = false
   var onTap: (() -> Void)?
   @ViewBuilder var avatar: () -> Avatar
 
@@ -55,6 +57,12 @@ struct ChatConversationHeader<Avatar: View>: View {
         .appFont(AppTextRole.caption.weight(.semibold))
         .foregroundStyle(catbirdTheme.text(.primary))
         .lineLimit(1)
+      if showsMegaphoneBadge {
+        Image(systemName: "megaphone.fill")
+          .appFont(AppTextRole.caption2.weight(.semibold))
+          .foregroundStyle(catbirdTheme.accentText)
+          .accessibilityIdentifier("chat.header.megaphone")
+      }
       if isEncrypted {
         Image(systemName: "lock.fill")
           .appFont(AppTextRole.caption2.weight(.semibold))

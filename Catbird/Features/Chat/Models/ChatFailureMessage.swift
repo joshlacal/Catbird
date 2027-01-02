@@ -42,6 +42,9 @@ enum ChatFailureMessage {
     context: ChatFailureContext,
     pendingStatus: PendingGroupCreationStatus? = nil
   ) -> String {
+    if let od1cCopy = WorkspaceOd1cErrorCopy.message(for: error) {
+      return od1cCopy
+    }
     if let mlsError = error as? MlsError {
       return text(for: mlsError, pendingStatus: pendingStatus) ?? generic(for: context)
     }

@@ -197,6 +197,7 @@
     }
 
     var showsComposer: Bool {
+      guard !self.controller.isComposerBlockedByPostPolicy else { return false }
       guard let dataSource = self.controller.dataSource,
         dataSource.hasResolvedConsent,
         !dataSource.isPendingRequest,

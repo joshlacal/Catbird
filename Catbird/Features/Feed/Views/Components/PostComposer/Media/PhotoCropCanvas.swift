@@ -219,7 +219,7 @@
 
   extension PhotoCropCanvasController: CropViewControllerDelegate {
     func cropViewControllerDidCrop(
-      _ cropViewController: CropViewController,
+      _: CropViewController,
       cropped: UIImage,
       transformation: Transformation,
       cropInfo: CropInfo
@@ -227,14 +227,14 @@
       onCrop?(cropped)
     }
 
-    func cropViewControllerDidCancel(_ cropViewController: CropViewController, original: UIImage) {}
+    func cropViewControllerDidCancel(_: CropViewController, original _: UIImage) {}
 
-    func cropViewControllerDidFailToCrop(_ cropViewController: CropViewController, original: UIImage) {
+    func cropViewControllerDidFailToCrop(_: CropViewController, original _: UIImage) {
       onFailure?()
     }
 
     func cropViewController(
-      _ cropViewController: CropViewController, didBecomeResettable resettable: Bool
+      _: CropViewController, didBecomeResettable resettable: Bool
     ) {
       onResettableChange?(resettable)
     }

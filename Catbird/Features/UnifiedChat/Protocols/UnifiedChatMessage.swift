@@ -46,6 +46,13 @@ protocol UnifiedChatMessage: Identifiable, Hashable, Sendable {
   /// False when the message could not be read (for example an encrypted message
   /// that failed to decrypt), so its text is a placeholder, not what was sent.
   var hasReadableContent: Bool { get }
+  /// True when a workspace `#channel` message was sent by an account in the viewer's
+  /// local Bluesky block list (`Spec §6.1`). Rendered collapsed with a "Show hidden message" reveal.
+  var isCollapsedByLocalBlock: Bool { get }
+}
+
+extension UnifiedChatMessage {
+  var isCollapsedByLocalBlock: Bool { false }
 }
 
 /// Hydrated reply context for a chat message
