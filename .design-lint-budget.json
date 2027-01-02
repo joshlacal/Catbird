@@ -233,8 +233,7 @@
       "raw_color" : 3
     },
     "Catbird/Features/UnifiedChat/Views/macOS/ChatListView.swift" : {
-      "raw_animation" : 1,
-      "raw_spacing" : 7
+      "raw_animation" : 1
     },
     "CatbirdFeedWidget/LockScreen/LockScreenWidgets.swift" : {
       "raw_color" : 1
@@ -247,7 +246,7 @@
     "raw_color" : 65,
     "raw_corner_radius" : 9,
     "raw_font" : 29,
-    "raw_spacing" : 59,
+    "raw_spacing" : 52,
     "raw_symbol_effect" : 1,
     "raw_transition" : 8,
     "small_tap_target" : 1,
@@ -257,5 +256,5 @@
     "swiftlint.no_raw_text_style_font" : 10
   },
   "schemaVersion" : 1,
-  "totalViolations" : 244
+  "totalViolations" : 237
 }

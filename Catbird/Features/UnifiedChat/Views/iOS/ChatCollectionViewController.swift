@@ -129,6 +129,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   var onReportMessage: ((Message) -> Void)?
   var onRestoreFromBackup: (() -> Void)?
   private(set) var hasPerformedInitialScroll = false
+    var pendingMessageScrollRequest: ChatPendingMessageScrollRequest?
   private var lastScrollToBottomTrigger: Int = 0
   /// Extra top clearance reserved below the navigation bar for a hanging chat header.
   private var transcriptTopOverhangInset: CGFloat = 0
@@ -324,6 +325,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
       smartReply.detach()
     disconnectNavigationScrolling()
     dismissMessageMenus()
+      pendingMessageScrollRequest = nil
     observationTask?.cancel()
     observationTask = nil
     themeObserver?.stopObserving()
@@ -835,7 +837,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     reconfiguringMessageIDs: Set<String>
   ) async {
     guard diffableDataSource != nil else { return }
-    defer { readStateAfterSnapshot() }
+      defer { finishSnapshotUpdate() }
     let messageIDs = Set(items.compactMap { item -> String? in
       if case .message(let id) = item { return id }
       return nil
@@ -1747,40 +1749,30 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     }
   }
 
-  func scrollToMessage(id: String, highlight: Bool = true) {
-    guard let diffableDataSource else { return }
-    // A reply quote names the server's message ID, but a send confirmed this
-    // session keeps its pending row's item identity.
-    let itemID = dataSource.message(for: id)?.diffableID ?? id
-    let snapshot = diffableDataSource.snapshot()
-    guard let item = snapshot.itemIdentifiers.first(where: {
-      if case .message(let snapshotItemID) = $0 {
-        return snapshotItemID == itemID
-      }
-      return false
-    }), let indexPath = diffableDataSource.indexPath(for: item) else { return }
-
-    collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: true)
-
-    if highlight {
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-          guard let self, let cell = self.collectionView.cellForItem(at: indexPath) else { return }
-          let highlightColor = UIColor(self.resolvedTheme.surface(.card))
-        CatbirdUIMotion.animate(.instant) {
-            cell.contentView.backgroundColor = highlightColor
-        } completion: { [weak cell] in
-          DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-            guard let cell else { return }
-            CatbirdUIMotion.animate(.exit) {
-              cell.contentView.backgroundColor = .clear
-            }
+    func messageIndexPath(for id: String) -> IndexPath? {
+      guard let diffableDataSource else { return nil }
+      // A reply quote names the server's message ID, but a send confirmed this
+      // session keeps its pending row's item identity.
+      let itemID = dataSource.message(for: id)?.diffableID ?? id
+      let snapshot = diffableDataSource.snapshot()
+      guard
+        let item = snapshot.itemIdentifiers.first(where: {
+          if case .message(let snapshotItemID) = $0 {
+            return snapshotItemID == itemID
           }
-        }
+          return false
+        })
+      else {
+        return nil
       }
+      return diffableDataSource.indexPath(for: item)
     }
-  }
 
   // MARK: - UICollectionViewDelegate
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+      pendingMessageScrollRequest = nil
+    }
 
   func scrollViewDidScroll(_ scrollView: UIScrollView) {
     let visibleTop = scrollView.contentOffset.y + scrollView.adjustedContentInset.top

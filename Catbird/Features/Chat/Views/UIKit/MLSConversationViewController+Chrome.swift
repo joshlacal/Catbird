@@ -87,34 +87,7 @@
     }
 
     func updateTrailingMenu(on navigationItem: UINavigationItem) {
-      let infoAction = UIAction(
-        title: String(localized: "Chat Info & Metadata", comment: "MLS menu item to open chat info"),
-        image: UIImage(systemName: "info.circle")
-      ) { [weak self] _ in
-        self?.presentGroupInfoSheet()
-      }
-
-      var primaryActions: [UIMenuElement] = [infoAction]
-      let participants = self.headerParticipants
-      if participants.count == 1, let peer = participants.first {
-        primaryActions.append(
-          UIAction(
-            title: String(localized: "Start Group with @\(peer.handle)…", comment: "Start MLS group with peer"),
-            image: UIImage(systemName: "person.2.fill")
-          ) { [weak self] _ in
-            self?.presentStartGroupSheet(prefill: EncryptedGroupPrefill(participants: [peer]))
-          }
-        )
-      }
-      primaryActions.append(
-        UIAction(
-          title: String(localized: "Encrypted Chat Backups", comment: "Open Labyrinth backups"),
-          image: UIImage(systemName: "key.icloud")
-        ) { [weak self] _ in
-          self?.presentLabyrinthSettings()
-        }
-      )
-
+      let primaryActions = self.makePrimaryTrailingActions()
       let moderationMenu = self.makeModerationMenu()
       let leaveAction = UIAction(
         title: String(localized: "Leave Conversation", comment: "Leave encrypted conversation"),
@@ -135,6 +108,49 @@
       )
       item.accessibilityIdentifier = "mlsConversation.menu"
       navigationItem.rightBarButtonItem = item
+    }
+
+    private func makePrimaryTrailingActions() -> [UIMenuElement] {
+      let searchAction = UIAction(
+        title: String(localized: "Search in Chat", comment: "MLS menu item to open in-chat search"),
+        image: UIImage(systemName: "magnifyingglass")
+      ) { [weak self] _ in
+        self?.presentInChatSearch()
+      }
+      let galleryAction = UIAction(
+        title: String(localized: "Shared Media & Links", comment: "MLS menu item to open shared gallery"),
+        image: UIImage(systemName: "photo.on.rectangle.angled")
+      ) { [weak self] _ in
+        self?.presentSharedMediaGallery()
+      }
+      let infoAction = UIAction(
+        title: String(localized: "Chat Info & Metadata", comment: "MLS menu item to open chat info"),
+        image: UIImage(systemName: "info.circle")
+      ) { [weak self] _ in
+        self?.presentGroupInfoSheet()
+      }
+
+      var primaryActions: [UIMenuElement] = [searchAction, galleryAction, infoAction]
+      let participants = self.headerParticipants
+      if participants.count == 1, let peer = participants.first {
+        primaryActions.append(
+          UIAction(
+            title: String(localized: "Start Group with @\(peer.handle)…", comment: "Start MLS group with peer"),
+            image: UIImage(systemName: "person.2.fill")
+          ) { [weak self] _ in
+            self?.presentStartGroupSheet(prefill: EncryptedGroupPrefill(participants: [peer]))
+          }
+        )
+      }
+      primaryActions.append(
+        UIAction(
+          title: String(localized: "Encrypted Chat Backups", comment: "Open Labyrinth backups"),
+          image: UIImage(systemName: "key.icloud")
+        ) { [weak self] _ in
+          self?.presentLabyrinthSettings()
+        }
+      )
+      return primaryActions
     }
 
     private func makeModerationMenu() -> [UIMenuElement] {

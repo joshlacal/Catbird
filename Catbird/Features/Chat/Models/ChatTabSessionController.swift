@@ -33,10 +33,15 @@ struct ChatTabSessionBehavior: Equatable, Sendable {
 final class ChatTabSessionController {
   let coordinator: UnifiedChatCoordinator
   let mlsController: MLSUnifiedListController
+  let jumpTargetStore: ChatMessageJumpTargetStore
+  private(set) var jumpSceneID: UUID
+  private(set) var accountSessionGeneration: Int = 0
 
   var selectedConvoId: String?
   var searchText: String = ""
   var activeFilter: ChatInboxFilter = .all
+  var messageSearchResults: [ChatInboxMessageSearchResult] = []
+  var isSearchingMessages: Bool = false
   var isTabVisible: Bool = false
   var isShowingErrorAlert: Bool = false
   var lastErrorMessage: String?
@@ -56,12 +61,22 @@ final class ChatTabSessionController {
     coordinator: UnifiedChatCoordinator? = nil,
     mlsController: MLSUnifiedListController? = nil,
     userDefaults: UserDefaults = .standard,
-    triageDefaults: UserDefaults = ChatInboxTriageStore.defaults
+    triageDefaults: UserDefaults = ChatInboxTriageStore.defaults,
+    jumpTargetStore: ChatMessageJumpTargetStore = .shared,
+    sceneID: UUID = UUID()
   ) {
     self.coordinator = coordinator ?? UnifiedChatCoordinator()
     self.mlsController = mlsController ?? MLSUnifiedListController()
     self.userDefaults = userDefaults
     self.triageDefaults = triageDefaults
+    self.jumpTargetStore = jumpTargetStore
+    self.jumpSceneID = sceneID
+  }
+
+  func bindScene(id sceneID: UUID) {
+    guard jumpSceneID != sceneID else { return }
+    jumpTargetStore.discard(sceneID: jumpSceneID)
+    jumpSceneID = sceneID
   }
 
   // MARK: - Snapshots & Filtering
@@ -177,12 +192,15 @@ extension ChatTabSessionController {
     guard mlsController.resetForAccountIfNeeded(appState: appState, coordinator: coordinator) else {
       return false
     }
+    accountSessionGeneration &+= 1
     selectedConvoId = nil
     searchText = ""
     activeFilter = .all
     blueskyPaginationStoppedOnFailure = false
     cancelBlueskyPagination()
     reloadTriageState(for: appState.userDID)
+    clearInboxMessageSearch()
+    clearPendingMessageJumps()
     onReset?()
     return true
   }

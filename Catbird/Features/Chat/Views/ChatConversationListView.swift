@@ -102,6 +102,9 @@
         ChatInboxSearchSections(
           session: self.session,
           usesSettingsSectionStyle: true,
+          onSelectMessage: { result in
+            self.onSelectConversation(result.conversationID)
+          },
           contactRow: { profileBasic, isDisabled in
             self.contactRow(for: profileBasic, isDisabled: isDisabled)
           },
@@ -205,6 +208,8 @@
       if !self.session.searchText.isEmpty {
         if chatManager.filteredProfiles.isEmpty
           && self.session.filteredUnifiedConversations(currentUserDID: self.appState.userDID).isEmpty
+          && self.session.messageSearchResults.isEmpty
+          && !self.session.isSearchingMessages
         {
           ContentUnavailableView.search(text: self.session.searchText)
         }

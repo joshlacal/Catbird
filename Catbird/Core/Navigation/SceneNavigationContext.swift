@@ -334,6 +334,7 @@ final class SceneNavigationContext {
     togglePinDetailPaneHandler = nil
     dockedThreadRestoreHandler = nil
     PendingChatShareStore.shared.discard(sceneID: sceneID, accountDID: accountDID)
+    ChatMessageJumpTargetStore.shared.discard(sceneID: sceneID, accountDID: accountDID)
     ChatDraftHandoff.shared.invalidate(sceneID: sceneID, accountDID: accountDID)
     activeTileCoordinator.clear()
     urlHandler.invalidate()

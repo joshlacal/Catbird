@@ -31,6 +31,8 @@
     var gateHostController: CatbirdHostingController<AnyView>?
     var emptyHostController: CatbirdHostingController<MLSTranscriptOverlayHostView>?
     var topBannersHostController: UIHostingController<CatbirdLeafRootView<MLSTopBannersView>>?
+    var searchBarHostController: UIHostingController<CatbirdLeafRootView<ChatInlineSearchBar>>?
+    var searchBottomBarHostController: UIHostingController<CatbirdLeafRootView<ChatSearchBottomBar>>?
     var headerHostController: UIHostingController<CatbirdLeafRootView<AnyView>>?
     var unsendPillHostController: UIHostingController<CatbirdLeafRootView<MLSActionStatusBannerHostView>>?
     let overhangTapView = UIView()
@@ -38,6 +40,7 @@
     let bannerState = MLSBannerUIState()
     let overlayState = MLSTranscriptOverlayUIState()
     let actionStatusState = MLSActionStatusUIState()
+    let searchState = ChatInConversationSearchState()
     var lastObservedActionStatusID: UUID?
 
     var editSession = MLSMessageEditSession() {
@@ -55,12 +58,14 @@
 
     var initTask: Task<Void, Never>?
     var unsendDismissTask: Task<Void, Never>?
+    var searchTask: Task<Void, Never>?
 
     var controllerObserver: UIKitStateObserver<MLSConversationDetailController>?
     var dataSourceObserver: UIKitStateObserver<MLSConversationDataSource>?
     var appStateObserver: UIKitStateObserver<AppState>?
     var voiceObserver: UIKitStateObserver<MLSVoiceSender>?
     var shareStoreObserver: UIKitStateObserver<PendingChatShareStore>?
+    var jumpStoreObserver: UIKitStateObserver<ChatMessageJumpTargetStore>?
     var sceneObserver: UIKitStateObserver<SceneNavigationContext>?
     var shellEnvironmentObserver: UIKitStateObserver<CatbirdShellEnvironment>?
     var coordinatorObserver: UIKitStateObserver<MLSClientCoordinator>?
@@ -97,6 +102,7 @@
     isolated deinit {
       self.initTask?.cancel()
       self.unsendDismissTask?.cancel()
+      self.searchTask?.cancel()
       self.stopObservers()
       if let draftHandoffToken = self.draftHandoffToken {
         NotificationCenter.default.removeObserver(draftHandoffToken)
@@ -134,6 +140,7 @@
       if let collectionView = self.collectionViewController?.collectionView {
         self.setShellContentScrollView(collectionView, for: .all)
       }
+      self.consumePendingMessageJumpIfNeeded()
     }
 
     override func viewWillDisappear(_ animated: Bool) {

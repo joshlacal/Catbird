@@ -88,6 +88,12 @@
         tracking: { store in _ = store.revision },
         onChange: { [weak self] _ in self?.consumePendingShareIfNeeded() }
       )
+
+      self.jumpStoreObserver = UIKitStateObserver(
+        observing: ChatMessageJumpTargetStore.shared,
+        tracking: { store in _ = store.revision },
+        onChange: { [weak self] _ in self?.consumePendingMessageJumpIfNeeded() }
+      )
     }
 
     private func startObservingSceneAndEnvironment() {
@@ -194,6 +200,7 @@
             source.messages.count,
             source.isLoading,
             source.transcriptLoadState,
+            source.hasCompletedInitialLoad,
             source.actionStatus,
             source.isPendingRequest,
             source.hasResolvedConsent,
@@ -208,6 +215,7 @@
         },
         onChange: { [weak self] _ in
           self?.refreshAllUIState()
+          self?.consumePendingMessageJumpIfNeeded()
         }
       )
     }
@@ -218,6 +226,7 @@
       self.appStateObserver?.stopObserving()
       self.voiceObserver?.stopObserving()
       self.shareStoreObserver?.stopObserving()
+      self.jumpStoreObserver?.stopObserving()
       self.sceneObserver?.stopObserving()
       self.shellEnvironmentObserver?.stopObserving()
       self.coordinatorObserver?.stopObserving()

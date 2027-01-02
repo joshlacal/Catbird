@@ -106,13 +106,25 @@
         if !encryptedActions.isEmpty {
           children.append(UIMenu(options: .displayInline, children: encryptedActions))
         }
+        let searchAction = UIAction(
+          title: String(localized: "Search in Chat", comment: "Open inline search in Bluesky DM"),
+          image: UIImage(systemName: "magnifyingglass")
+        ) { [weak self] _ in
+          self?.presentInChatSearch()
+        }
+        let galleryAction = UIAction(
+          title: String(localized: "Shared Media & Links", comment: "Open shared gallery in Bluesky DM"),
+          image: UIImage(systemName: "photo.on.rectangle.angled")
+        ) { [weak self] _ in
+          self?.presentSharedMediaGallery()
+        }
         let infoAction = UIAction(
           title: String(localized: "Conversation Info", comment: "Open conversation management sheet"),
           image: UIImage(systemName: "info.circle")
         ) { [weak self] _ in
           self?.presentConversationInfo()
         }
-        children.append(UIMenu(options: .displayInline, children: [infoAction]))
+        children.append(UIMenu(options: .displayInline, children: [searchAction, galleryAction, infoAction]))
       }
 
       navigationItem.rightBarButtonItem = UIBarButtonItem(
@@ -183,7 +195,23 @@
 
     func presentConversationInfo() {
       guard let convo = self.currentConversation else { return }
-      self.presentHostedSheet(ConversationManagementView(conversation: convo))
+      let sheet = ConversationManagementView(conversation: convo)
+        .environment(
+          \.chatInfoSearchActions,
+          ChatInfoSearchActions(
+            onSearchInChat: { [weak self] in
+              DispatchQueue.main.async {
+                self?.presentInChatSearch()
+              }
+            },
+            onOpenSharedGallery: { [weak self] in
+              DispatchQueue.main.async {
+                self?.presentSharedMediaGallery()
+              }
+            }
+          )
+        )
+      self.presentHostedSheet(sheet)
     }
 
     private func presentUpgradeToEncrypted(convo: ChatBskyConvoDefs.ConvoView) {
@@ -289,7 +317,7 @@
       self.present(alert, animated: !CatbirdUIMotion.isReduceMotionEnabled)
     }
 
-    private func presentHostedSheet<Content: View>(
+    func presentHostedSheet<Content: View>(
       _ content: Content,
       detents: [UISheetPresentationController.Detent] = [.large()]
     ) {

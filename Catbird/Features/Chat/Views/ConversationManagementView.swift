@@ -133,7 +133,7 @@ struct ConversationManagementView: View {
   var body: some View {
     NavigationStack(path: $sheetPath) {
       List {
-        headerSection
+        headerAndSearchSections
         encryptedUpgradeSection
         if convo.isGroupConversation {
           membersSection
@@ -360,7 +360,7 @@ struct ConversationManagementView: View {
     }
   }
 
-  private var headerSection: some View {
+  var headerSection: some View {
     Section {
       VStack(spacing: Space.xl) {
         ConversationHeroView(conversation: convo, currentUserDID: appState.userDID)

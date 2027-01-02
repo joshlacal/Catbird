@@ -9,6 +9,7 @@
   struct ChatListView<DataSource: UnifiedChatDataSource>: View {
     @Environment(AppState.self) private var appState
     @Environment(\.catbirdTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var dataSource: DataSource
     @Binding var navigationPath: CatbirdNavigationPath
     var onRequestEmojiPicker: ((String) -> Void)?
@@ -40,6 +41,9 @@
     var mentionSource: ChatMentionSource?
     var mentionSourceID: String?
     var showsActionStatusBanner: Bool = true
+    var scrollToMessageRequest: ChatScrollToMessageRequest?
+    var showsSearchBottomBar: Bool = false
+    var onOpenSharedGalleryFromSearch: (() -> Void)?
 
     private let chatLogger = Logger(subsystem: "blue.catbird", category: "ChatListView")
 
@@ -76,7 +80,6 @@
 
     /// The one message whose exact time is showing under its bubble.
     @State private var timeReveal = ChatTimeRevealModel()
-
     @State private var scrollProxy: ScrollViewProxy?
     @State var reactionOverlay: ReactionOverlayState?
     @State var reactionBarSize: CGSize = .zero
@@ -84,6 +87,8 @@
     @State private var lastScrollToBottomTrigger: Int = 0
     @State private var isLoadingOlderMessages = false
     @State var actionStatusDismissTask: Task<Void, Never>?
+    @State private var highlightedMessageID: String?
+    @State private var highlightClearTask: Task<Void, Never>?
 
     // MARK: - Body
 
@@ -91,12 +96,12 @@
       ZStack {
         ScrollViewReader { proxy in
           ScrollView {
-            LazyVStack(spacing: 4) {
+            LazyVStack(spacing: Space.xs) {
               // Older-messages loading indicator
               if dataSource.hasMoreMessages {
                 ProgressView()
                   .frame(maxWidth: .infinity)
-                  .padding(.vertical, 8)
+                  .padding(.vertical, Space.sm)
                   .onAppear {
                     loadOlderMessagesIfNeeded()
                   }
@@ -106,8 +111,8 @@
                 itemView(for: item)
               }
             }
-            .padding(.top, 8)
-            .padding(.bottom, 8)
+            .padding(.top, Space.sm)
+            .padding(.bottom, Space.sm)
           }
           .onAppear {
             scrollProxy = proxy
@@ -128,6 +133,10 @@
               lastScrollToBottomTrigger = newValue
               scrollToBottom(animated: true)
             }
+          }
+          .onChange(of: scrollToMessageRequest) { _, request in
+            guard let request else { return }
+            scrollToSearchedMessage(id: request.messageID)
           }
         }
 
@@ -152,9 +161,16 @@
       .onDisappear {
         actionStatusDismissTask?.cancel()
         actionStatusDismissTask = nil
+        highlightClearTask?.cancel()
+        highlightClearTask = nil
       }
       .safeAreaInset(edge: .bottom) {
-        if let unavailableReason = resolvedUnavailableComposerReason {
+        if showsSearchBottomBar {
+          ChatSearchBottomBar(
+            onJumpToLatest: { scrollToBottom(animated: true) },
+            onOpenSharedGallery: { onOpenSharedGalleryFromSearch?() }
+          )
+        } else if let unavailableReason = resolvedUnavailableComposerReason {
           HStack(spacing: Space.sm) {
             Image(systemName: isOtherMemberDeleted ? "person.slash" : "lock.fill")
               .foregroundStyle(theme.text(.secondary))
@@ -214,8 +230,8 @@
             mentionSource: mentionSource,
             mentionSourceID: mentionSourceID
           )
-          .padding(.horizontal, 16)
-          .padding(.bottom, 8)
+          .padding(.horizontal, Space.lg)
+          .padding(.bottom, Space.sm)
         }
       }
       .task {
@@ -257,50 +273,68 @@
       switch item {
       case .message(let id, let groupPosition, let ownsStatusLine):
         if let message = dataSource.message(for: id) {
-          UnifiedMessageBubble(
-            message: message,
-            navigationPath: $navigationPath,
-            onReactionTapped: { emoji in
-              dataSource.toggleReaction(messageID: id, emoji: emoji)
-            },
-            onLongPress: { bubbleGlobalFrame in
-              reactionOverlay = ReactionOverlayState(
-                messageID: id,
-                bubbleGlobalFrame: bubbleGlobalFrame,
-                isFromCurrentUser: message.isFromCurrentUser
-              )
-            },
-            onReactionLongPress: nil,
-            // A failed send keeps its row with a Retry button unless the account can no longer send.
-            onRetry: dataSource.canRetryFailedSends
-              ? {
-                let pendingID = message.diffableID
-                Task { await dataSource.retryFailedSend(pendingID: pendingID) }
-              }
-              : nil,
-            showSenderInfo: dataSource.isGroupConversation,
-            showSenderName: dataSource.isGroupConversation,
-            groupPosition: groupPosition,
-            ownsStatusLine: ownsStatusLine,
-            timeReveal: timeReveal
-          )
-          .contextMenu {
-            messageContextMenu(for: message)
-          }
-          .id(id)
-          .padding(.horizontal, 12)
+          messageItemView(message: message, id: id, groupPosition: groupPosition, ownsStatusLine: ownsStatusLine)
         }
-
       case .timeSeparator(_, let date):
         ChatTimestampSeparatorView(date: date)
-
       case .typingIndicator(let avatarURL):
         MacTypingIndicatorView(avatarURL: avatarURL)
           .id("typing-indicator")
-
       case .historyBoundary(_, let text):
         HistoryBoundaryView(text: text, onRestoreFromBackup: onRestoreFromBackup)
       }
+    }
+
+    private func messageItemView(
+      message: DataSource.Message,
+      id: String,
+      groupPosition: UnifiedMessageGroupPosition,
+      ownsStatusLine: Bool
+    ) -> some View {
+      UnifiedMessageBubble(
+        message: message,
+        navigationPath: $navigationPath,
+        onReactionTapped: { emoji in
+          dataSource.toggleReaction(messageID: id, emoji: emoji)
+        },
+        onLongPress: { bubbleGlobalFrame in
+          reactionOverlay = ReactionOverlayState(
+            messageID: id,
+            bubbleGlobalFrame: bubbleGlobalFrame,
+            isFromCurrentUser: message.isFromCurrentUser
+          )
+        },
+        onReactionLongPress: nil,
+        // A failed send keeps its row with a Retry button unless the account can no longer send.
+        onRetry: dataSource.canRetryFailedSends
+          ? {
+            let pendingID = message.diffableID
+            Task { await dataSource.retryFailedSend(pendingID: pendingID) }
+          }
+          : nil,
+        showSenderInfo: dataSource.isGroupConversation,
+        showSenderName: dataSource.isGroupConversation,
+        groupPosition: groupPosition,
+        ownsStatusLine: ownsStatusLine,
+        timeReveal: timeReveal
+      )
+      .contextMenu {
+        messageContextMenu(for: message)
+      }
+      .padding(.vertical, highlightedMessageID == id ? Space.xs : 0)
+      .background(
+        highlightedMessageID == id ? theme.surface(.elevated) : Color.clear,
+        in: Radius.lg.shape
+      )
+      .overlay(
+        Radius.lg.shape.strokeBorder(
+          highlightedMessageID == id ? theme.accentChrome : Color.clear,
+          lineWidth: 1.5
+        )
+      )
+      .catbirdAnimation(Motion.enter, value: highlightedMessageID)
+      .id(id)
+      .padding(.horizontal, Space.md)
     }
 
     private var resolvedUnavailableComposerReason: String? {
@@ -315,6 +349,24 @@
     }
 
     // MARK: - Actions
+
+    private func scrollToSearchedMessage(id messageID: String) {
+      let itemID = dataSource.message(for: messageID)?.diffableID ?? messageID
+      Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
+        scrollProxy?.scrollTo(itemID, anchor: .center)
+        highlightedMessageID = itemID
+      }
+      highlightClearTask?.cancel()
+      highlightClearTask = Task {
+        try? await Task.sleep(for: .seconds(1.6))
+        guard !Task.isCancelled else { return }
+        Motion.withAnimation(Motion.exit, reduceMotion: reduceMotion) {
+          if highlightedMessageID == itemID {
+            highlightedMessageID = nil
+          }
+        }
+      }
+    }
 
     private func scrollToBottom(animated: Bool) {
       guard let lastItem = items.last else { return }

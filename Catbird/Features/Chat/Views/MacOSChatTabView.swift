@@ -114,6 +114,7 @@
         session.coordinator.syncBlueskyLoadState(newValue)
       }
       .onChange(of: appState.userDID) { _, _ in
+        session.bindScene(id: sceneContext.sceneID)
         syncWorkspacesContext()
         session.handleAccountContextChanged(
           appState: appState,
@@ -275,6 +276,7 @@
     // MARK: - Event Handlers
 
     fileprivate func handleOnAppear() {
+      session.bindScene(id: sceneContext.sceneID)
       syncWorkspacesContext()
       session.handleOnAppear(
         appState: appState,

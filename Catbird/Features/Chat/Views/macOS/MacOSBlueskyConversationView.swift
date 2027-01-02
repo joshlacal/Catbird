@@ -8,17 +8,21 @@
   /// Displays a single Bluesky DM conversation on macOS using the shared ChatListView
   /// for message rendering and UnifiedInputBar for composition.
   struct MacOSBlueskyConversationView: View {
-    @Environment(AppState.self) private var appState
-    @Environment(SceneNavigationContext.self) private var sceneContext
+    @Environment(AppState.self) var appState
+    @Environment(SceneNavigationContext.self) var sceneContext
     @Environment(\.catbirdTheme) private var theme
     @Environment(\.scenePhase) private var scenePhase
     let convoId: String
 
-    @State private var controller: BlueskyConversationDetailController
+    @State var controller: BlueskyConversationDetailController
     @State private var showingEmojiPicker = false
     @State private var emojiPickerMessageID: String?
     @State private var showingPostPicker = false
     @State private var isOnScreen = false
+    @State var searchState = ChatInConversationSearchState()
+    @State var showingSharedGallery = false
+    @State var scrollToMessageRequest: ChatScrollToMessageRequest?
+    @State var searchTask: Task<Void, Never>?
 
     init(convoId: String) {
       self.convoId = convoId
@@ -49,40 +53,55 @@
       Group {
         if let dataSource = controller.dataSource {
           let canCompose = controller.showsComposer(in: chatManager, currentUserDID: appState.userDID)
-          ChatListView(
-            dataSource: dataSource,
-            navigationPath: chatNavigationPath,
-            onRequestEmojiPicker: { messageID in
-              emojiPickerMessageID = messageID
-              showingEmojiPicker = true
-            },
-            onReply: canCompose
-              ? { message in
-                controller.beginReply(to: message, in: chatManager, currentUserDID: appState.userDID)
-              }
-              : nil,
-            onReportMessage: { message in
-              controller.requestReportMessage(id: message.id)
-            },
-            onDeleteMessage: { message in
-              controller.requestDeleteMessage(id: message.id)
-            },
-            attachedEmbed: controller.stagedPostEmbed,
-            onRemoveEmbed: {
-              controller.removeAttachedEmbed()
-            },
-            onAttachTapped: canCompose ? { showingPostPicker = true } : nil,
-            replyBannerTitle: controller.replyBannerTitle,
-            replyBannerText: controller.replyBannerText,
-            onCancelReply: {
-              controller.cancelReply()
-            },
-            isOtherMemberDeleted: isOtherMemberDeleted,
-            unavailableComposerReason: unavailableComposerReason,
-            characterLimit: ChatManager.maxMessageGraphemes,
-            mentionSource: dataSource.makeMentionSource(),
-            mentionSourceID: "bluesky:\(appState.userDID):\(convoId)"
-          )
+          VStack(spacing: 0) {
+            if searchState.isPresented {
+              ChatInlineSearchBar(
+                state: searchState,
+                onQueryChanged: { handleInChatSearchQueryChanged($0) },
+                onStepPrevious: { stepSearchMatch(direction: -1) },
+                onStepNext: { stepSearchMatch(direction: 1) },
+                onLoadOlderHistory: { loadOlderHistoryForSearch() },
+                onDone: { dismissInChatSearch() }
+              )
+            }
+            ChatListView(
+              dataSource: dataSource,
+              navigationPath: chatNavigationPath,
+              onRequestEmojiPicker: { messageID in
+                emojiPickerMessageID = messageID
+                showingEmojiPicker = true
+              },
+              onReply: canCompose
+                ? { message in
+                  controller.beginReply(to: message, in: chatManager, currentUserDID: appState.userDID)
+                }
+                : nil,
+              onReportMessage: { message in
+                controller.requestReportMessage(id: message.id)
+              },
+              onDeleteMessage: { message in
+                controller.requestDeleteMessage(id: message.id)
+              },
+              attachedEmbed: controller.stagedPostEmbed,
+              onRemoveEmbed: {
+                controller.removeAttachedEmbed()
+              },
+              onAttachTapped: canCompose ? { showingPostPicker = true } : nil,
+              replyBannerTitle: controller.replyBannerTitle,
+              replyBannerText: controller.replyBannerText,
+              onCancelReply: {
+                controller.cancelReply()
+              },
+              isOtherMemberDeleted: isOtherMemberDeleted,
+              unavailableComposerReason: unavailableComposerReason,
+              characterLimit: ChatManager.maxMessageGraphemes,
+              mentionSource: dataSource.makeMentionSource(),
+              mentionSourceID: "bluesky:\(appState.userDID):\(convoId)",
+              scrollToMessageRequest: scrollToMessageRequest,
+              showsSearchBottomBar: searchState.isPresented,
+              onOpenSharedGalleryFromSearch: { openSharedGallery() }
+            )
+          }
           .overlay {
             BlueskyTranscriptStateOverlayView(
               overlay: controller.transcriptOverlayState,
@@ -112,8 +131,16 @@
               .foregroundStyle(theme.text(.secondary))
           }
         }
-        ToolbarItem(placement: .primaryAction) {
+        ToolbarItemGroup(placement: .primaryAction) {
+          searchToolbarItems
           ConversationToolbarMenu(conversation: currentConversation)
+            .environment(
+              \.chatInfoSearchActions,
+              ChatInfoSearchActions(
+                onSearchInChat: { openInChatSearch() },
+                onOpenSharedGallery: { openSharedGallery() }
+              )
+            )
         }
       }
       .task(id: "\(appState.userDID):\(convoId)") {
@@ -127,6 +154,7 @@
           sceneContext: sceneContext,
           currentUserDID: appState.userDID
         )
+        consumePendingMessageJumpIfNeeded()
       }
       .onAppear {
         isOnScreen = true
@@ -140,6 +168,15 @@
           isAtBottom: true,
           isSceneActive: scenePhase == .active
         )
+        consumePendingMessageJumpIfNeeded()
+      }
+      .onChange(of: ChatMessageJumpTargetStore.shared.revision) { _, _ in
+        consumePendingMessageJumpIfNeeded()
+      }
+      .onChange(of: controller.dataSource?.messageLoadState) { _, state in
+        if state == .loaded {
+          consumePendingMessageJumpIfNeeded()
+        }
       }
       .onChange(of: PendingChatShareStore.shared.revision) { _, _ in
         controller.consumePendingShareIfNeeded(
@@ -181,6 +218,9 @@
           sceneContext: sceneContext
         )
       )
+      .sheet(isPresented: $showingSharedGallery) {
+        sharedGallerySheet
+      }
       .modifier(
         MacOSBlueskySheetsModifier(
           controller: controller,
@@ -191,7 +231,9 @@
         )
       )
     }
+  }
 
+  extension MacOSBlueskyConversationView {
     // MARK: - Transcript States
 
     @ViewBuilder
@@ -236,7 +278,7 @@
 
     // MARK: - Conversation Info
 
-    private var conversationTitle: String {
+    var conversationTitle: String {
       controller.conversationTitle(
         in: chatManager,
         currentUserDID: appState.userDID,

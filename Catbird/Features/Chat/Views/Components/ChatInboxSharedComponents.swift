@@ -214,14 +214,30 @@ private struct ChatInboxNoticeRowStyle: ViewModifier {
   }
 }
 
+private struct ChatInboxMessageRowStyle: ViewModifier {
+  let appState: AppState
+
+  func body(content: Content) -> some View {
+    #if os(iOS)
+      content
+        .themedListRowBackground(self.appState.themeManager, appSettings: self.appState.appSettings)
+    #else
+      content
+        .listRowBackground(Color.clear)
+    #endif
+  }
+}
+
 // MARK: - Shared Inbox Search Sections
 
-/// Shared Contacts and Conversations search result sections for iOS and macOS chat inboxes.
+/// Shared Contacts, Conversations, and Messages search result sections for iOS and macOS chat inboxes.
 struct ChatInboxSearchSections<ContactRow: View, ConversationRow: View, EmptyResults: View>: View {
   @Environment(AppState.self) private var appState
+  @Environment(SceneNavigationContext.self) private var sceneContext
 
   let session: ChatTabSessionController
   let usesSettingsSectionStyle: Bool
+  let onSelectMessage: ((ChatInboxMessageSearchResult) -> Void)?
   @ViewBuilder let contactRow: (ChatBskyActorDefs.ProfileViewBasic, Bool) -> ContactRow
   @ViewBuilder let conversationRow: (UnifiedConversation) -> ConversationRow
   @ViewBuilder let emptyResults: () -> EmptyResults
@@ -229,12 +245,14 @@ struct ChatInboxSearchSections<ContactRow: View, ConversationRow: View, EmptyRes
   init(
     session: ChatTabSessionController,
     usesSettingsSectionStyle: Bool = false,
+    onSelectMessage: ((ChatInboxMessageSearchResult) -> Void)? = nil,
     @ViewBuilder contactRow: @escaping (ChatBskyActorDefs.ProfileViewBasic, Bool) -> ContactRow,
     @ViewBuilder conversationRow: @escaping (UnifiedConversation) -> ConversationRow,
     @ViewBuilder emptyResults: @escaping () -> EmptyResults = { EmptyView() }
   ) {
     self.session = session
     self.usesSettingsSectionStyle = usesSettingsSectionStyle
+    self.onSelectMessage = onSelectMessage
     self.contactRow = contactRow
     self.conversationRow = conversationRow
     self.emptyResults = emptyResults
@@ -245,28 +263,80 @@ struct ChatInboxSearchSections<ContactRow: View, ConversationRow: View, EmptyRes
     let filteredConversations = self.session.filteredUnifiedConversations(
       currentUserDID: self.appState.userDID
     )
+    let matchedMessages = self.session.messageSearchResults
 
-    if !filteredProfiles.isEmpty {
-      self.section(title: String(localized: "Contacts", comment: "Search section header for matching contacts")) {
-        ForEach(filteredProfiles, id: \.did) { profile in
-          self.contactRow(profile, self.session.isContactChatDisabled(profile))
+    Group {
+      if !filteredProfiles.isEmpty {
+        self.section(title: String(localized: "Contacts", comment: "Search section header for matching contacts")) {
+          ForEach(filteredProfiles, id: \.did) { profile in
+            self.contactRow(profile, self.session.isContactChatDisabled(profile))
+          }
         }
       }
-    }
 
-    if !filteredConversations.isEmpty {
-      self.section(
-        title: String(localized: "Conversations", comment: "Search section header for matching conversations")
-      ) {
-        ForEach(filteredConversations) { item in
-          self.conversationRow(item)
+      if !filteredConversations.isEmpty {
+        self.section(
+          title: String(localized: "Conversations", comment: "Search section header for matching conversations")
+        ) {
+          ForEach(filteredConversations) { item in
+            self.conversationRow(item)
+          }
         }
       }
-    }
 
-    if filteredProfiles.isEmpty && filteredConversations.isEmpty {
-      self.emptyResults()
+      if !matchedMessages.isEmpty {
+        let selectionContext = ChatMessageSelectionContext(
+          sceneID: self.sceneContext.sceneID,
+          accountDID: self.appState.userDID,
+          isSceneInvalidated: self.sceneContext.isInvalidated,
+          expectedGeneration: self.session.accountSessionGeneration
+        )
+        self.section(
+          title: String(localized: "Messages", comment: "Search section header for matching chat messages")
+        ) {
+          ForEach(matchedMessages) { result in
+            ChatInboxMessageSearchRow(result: result) {
+              self.handleSelectMessage(result, capturedContext: selectionContext)
+            }
+            .modifier(ChatInboxMessageRowStyle(appState: self.appState))
+          }
+        }
+      }
+
+      if filteredProfiles.isEmpty
+        && filteredConversations.isEmpty
+        && matchedMessages.isEmpty
+        && !self.session.isSearchingMessages
+      {
+        self.emptyResults()
+      }
     }
+    .task(id: self.session.searchText) {
+      await self.session.runInboxMessageSearch(query: self.session.searchText, appState: self.appState)
+    }
+    .onDisappear {
+      if self.session.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        self.session.clearInboxMessageSearch()
+      }
+    }
+  }
+
+  private func handleSelectMessage(
+    _ result: ChatInboxMessageSearchResult,
+    capturedContext: ChatMessageSelectionContext
+  ) {
+    guard
+      !self.sceneContext.isInvalidated,
+      self.sceneContext.sceneID == capturedContext.sceneID,
+      self.appState.userDID == capturedContext.accountDID
+    else {
+      return
+    }
+    self.session.selectMessageSearchResult(
+      result,
+      context: capturedContext,
+      onSelect: self.onSelectMessage
+    )
   }
 
   @ViewBuilder

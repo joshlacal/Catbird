@@ -310,7 +310,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   @ObservationIgnored private var isObservingCoordinator = false
   @ObservationIgnored private var lastObservedChangeRevision: UInt64 = 0
   @ObservationIgnored private var lastObservedDarwinWakeupCount: Int = 0
-  @ObservationIgnored private var hasReceivedInitialMessages = false
+  private(set) var hasReceivedInitialMessages = false
   /// Gives new-message feedback only for live arrivals, never for load or backfill.
   @ObservationIgnored private var arrivalFeedback = ChatArrivalFeedbackGate()
   @ObservationIgnored private var inFlightLoadTask: Task<Void, Never>?
@@ -1083,9 +1083,9 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       self.error = nil
       self.transcriptLoadState = .loaded
       applyWindowReloadForTesting(window.rows)
-      hasReceivedInitialMessages = true
       hasExhaustedLocalWindow = !window.hasMore
       hasMoreMessages = computedHasMoreMessages(localHasMore: window.hasMore)
+      hasReceivedInitialMessages = true
     } catch {
       if error is CancellationError || Task.isCancelled {
         if !hasReceivedInitialMessages && messages.isEmpty {
@@ -1733,9 +1733,9 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       if prunePendingSendsSupersededByConfirmed() {
         rebuildVisibleMessages()
       }
-      hasReceivedInitialMessages = true
       hasExhaustedLocalWindow = !window.hasMore
       hasMoreMessages = computedHasMoreMessages(localHasMore: window.hasMore)
+      hasReceivedInitialMessages = true
 
       // Clear the unread count before anything slow below, so leaving the conversation
       // quickly still leaves it read.

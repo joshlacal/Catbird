@@ -139,7 +139,9 @@
       self.appStateManager = appStateManager
       self.sceneContext = sceneContext
       self.shellEnvironment = shellEnvironment
-      self.session = session ?? ChatTabSessionController()
+      let resolvedSession = session ?? ChatTabSessionController(sceneID: sceneContext.sceneID)
+      resolvedSession.bindScene(id: sceneContext.sceneID)
+      self.session = resolvedSession
       self.lastScenePhase = shellEnvironment.scenePhase
       self.onPresentNewConversation = onPresentNewConversation
       self.makeConversationController =

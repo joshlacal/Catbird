@@ -60,6 +60,12 @@
     @State private var showingGifPicker = false
     @State private var showingPostPicker = false
     @State var attachmentError: String?
+    @State var searchState = ChatInConversationSearchState()
+    @State var showingSharedGallery = false
+    @State var sharedGalleryItems: [ChatSharedGalleryItem] = []
+    @State var isLoadingSharedGallery = false
+    @State var scrollToMessageRequest: ChatScrollToMessageRequest?
+    @State var searchTask: Task<Void, Never>?
 
     init(
       conversationId: String,
@@ -87,36 +93,20 @@
               membershipSheets.presentStartGroup(with: peer)
             },
             onSelectBlockTarget: { blockTarget = $0 },
-            onSelectMemberToRemove: { memberToRemove = $0 }
+            onSelectMemberToRemove: { memberToRemove = $0 },
+            onSearchInChat: { openInChatSearch() },
+            onOpenSharedGallery: { openSharedGallery() }
           )
           .inspectorColumnWidth(min: 260, ideal: 310, max: 380)
         }
         .sheet(isPresented: $showingLabyrinthSettings) {
-          let effective = appState.effectiveMLSAppState
-          NavigationStack {
-            LabyrinthSettingsAndRestoreView(
-              coordinator: effective.mlsCoordinator,
-              currentDeviceId: effective.resolvedMLSDeviceID()
-            )
-            .id(effective.mlsCoordinator?.accountDidHash)
-            .catbirdSheetToolbar(
-              cancelTitle: "Done",
-              onCancel: { showingLabyrinthSettings = false }
-            )
-          }
-          .applyAppStateEnvironment(appState)
-          .frame(minWidth: 520, minHeight: 540)
+          labyrinthSettingsSheet
         }
         .sheet(isPresented: $showingChatCheckup) {
-          NavigationStack {
-            ChatCheckupView()
-              .catbirdSheetToolbar(
-                cancelTitle: "Done",
-                onCancel: { showingChatCheckup = false }
-              )
-          }
-          .applyAppStateEnvironment(appState)
-          .frame(minWidth: 520, minHeight: 540)
+          chatCheckupSheet
+        }
+        .sheet(isPresented: $showingSharedGallery) {
+          sharedGallerySheet
         }
         .sheet(item: $controller.reportTarget) { target in
           MLSReportSpamSheet(
@@ -194,6 +184,7 @@
             sceneContext: sceneContext,
             currentUserDID: appState.userDID
           )
+          consumePendingMessageJumpIfNeeded()
         }
         .onAppear {
           controller.handleOnAppear(isChatTabActive: true)
@@ -202,7 +193,9 @@
             currentUserDID: appState.userDID
           )
           consumePendingInspectorRequest()
+          consumePendingMessageJumpIfNeeded()
         }
+        .modifier(MacOSMLSJumpObserverModifier(controller: controller) { consumePendingMessageJumpIfNeeded() })
         .onChange(of: PendingChatShareStore.shared.revision) { _, _ in
           controller.consumePendingShareIfNeeded(
             sceneContext: sceneContext,
@@ -346,6 +339,37 @@
         showingGroupInfo = true
         pendingInspectorConvoId = nil
       }
+    }
+
+    @ViewBuilder
+    fileprivate var labyrinthSettingsSheet: some View {
+      let effective = appState.effectiveMLSAppState
+      NavigationStack {
+        LabyrinthSettingsAndRestoreView(
+          coordinator: effective.mlsCoordinator,
+          currentDeviceId: effective.resolvedMLSDeviceID()
+        )
+        .id(effective.mlsCoordinator?.accountDidHash)
+        .catbirdSheetToolbar(
+          cancelTitle: "Done",
+          onCancel: { showingLabyrinthSettings = false }
+        )
+      }
+      .applyAppStateEnvironment(appState)
+      .frame(minWidth: 520, minHeight: 540)
+    }
+
+    @ViewBuilder
+    fileprivate var chatCheckupSheet: some View {
+      NavigationStack {
+        ChatCheckupView()
+          .catbirdSheetToolbar(
+            cancelTitle: "Done",
+            onCancel: { showingChatCheckup = false }
+          )
+      }
+      .applyAppStateEnvironment(appState)
+      .frame(minWidth: 520, minHeight: 540)
     }
   }
 #endif
