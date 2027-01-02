@@ -122,7 +122,11 @@ extension WorkspaceStore {
         selection = .workspace(joined.groupDid)
         CatbirdFeedback.play(.follow)
       }
+      forgetPendingJoin(identifier, accountDID: appState.userDID)
       return outcome.joinedWorkspace
+    } catch WorkspaceMembershipError.awaitingApproval {
+      rememberPendingJoin(identifier, accountDID: appState.userDID)
+      return nil
     } catch {
       statusBannerError = UserFacingError.message(
         for: error,

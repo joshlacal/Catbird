@@ -243,7 +243,7 @@ final class MLSUnifiedListController {
       }
 
       guard appState.userDID == expectedUserDID, accountDID == expectedUserDID else { return }
-      let workspaceChannelIDs = appState.workspaceStore.allChannelConversationIDs
+      let workspaceChannelIDs = appState.workspaceStore.channelIDs(feedingUnreadFrom: loadedConversations)
         .union(effectiveState.workspaceStore.allChannelConversationIDs)
       let acceptedConversations = loadedConversations.filter {
         canonicalIDs.contains($0.conversationID)

@@ -177,7 +177,7 @@ struct WorkspaceChannelMemberDrawerView: View {
         CatbirdNotice(
           tone: .success,
           message: Text(
-            "Removed \(removed) dormant device leaf(s) without removing any members.",
+            "Removed \(removed) unused devices. Everyone is still in the channel.",
             comment: "Confirmation notice after dormant leaf cleanup."
           )
         )
@@ -330,19 +330,20 @@ private struct WorkspaceChannelMemberRowView: View {
   @Environment(\.catbirdTheme) private var theme
 
   let row: WorkspaceChannelMemberRowModel
+  @State private var profile = WorkspacePersonProfile()
 
   var body: some View {
     HStack(spacing: Space.md) {
       CatbirdAvatar(
-        url: nil,
-        displayName: row.participant.userDid,
-        handle: row.participant.userDid,
+        url: profile.avatarURL,
+        displayName: profile.displayName,
+        handle: profile.handle,
         size: AvatarSize.sm,
         did: row.participant.userDid
       )
 
       VStack(alignment: .leading, spacing: Space.hairline) {
-        Text(verbatim: row.participant.userDid)
+        Text(verbatim: profile.title(did: row.participant.userDid))
           .appFont(AppTextRole.subheadline.weight(.medium))
           .foregroundStyle(theme.text(.primary))
           .lineLimit(1)
@@ -375,6 +376,7 @@ private struct WorkspaceChannelMemberRowView: View {
       Spacer(minLength: Space.xs)
     }
     .frame(minHeight: ControlHeight.minHitTarget)
+    .workspacePersonProfile(did: row.participant.userDid, into: $profile)
     .accessibilityIdentifier("workspaces.memberDrawer.row.\(row.id)")
   }
 }

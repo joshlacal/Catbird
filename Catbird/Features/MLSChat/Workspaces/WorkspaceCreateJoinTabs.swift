@@ -72,7 +72,7 @@ struct WorkspaceCreateFormTab: View {
       CatbirdSectionHeader("Identity")
     } footer: {
       Text(
-        "Creates an Atmosphere Group with #general end-to-end encrypted via MLS while staying on your personal account.",
+        "Creates a workspace with an end-to-end encrypted #general channel. You stay signed in as yourself.",
         comment: "Footer explaining workspace creation stays on personal member session."
       )
       .appFont(AppTextRole.footnote)
@@ -343,7 +343,7 @@ struct WorkspaceJoinFormTab: View {
           .catbirdNoticeRow()
         }
       }
-
+      WorkspacePendingJoinsSection(store: store)
       Section {
         CatbirdTextField(
           text: $joinIdentifier,
@@ -384,6 +384,8 @@ struct WorkspaceJoinFormTab: View {
               inviteCode: trimmedCode.isEmpty ? nil : trimmedCode
             ) != nil {
               onCompleted()
+            } else if store.statusBannerError == nil {
+              (joinIdentifier, joinInviteCode) = ("", "")
             }
           }
         } label: {

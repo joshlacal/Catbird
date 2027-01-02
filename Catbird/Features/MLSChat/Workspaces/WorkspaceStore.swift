@@ -36,6 +36,9 @@ final class WorkspaceStore {
   var isSubmitting: Bool = false
   var reconcilingConversationID: String?
   var statusBannerError: String?
+  /// Workspaces this account asked to join and is waiting to be let into, by what was typed.
+  var pendingJoinIdentifiers: [String] = []
+  @ObservationIgnored var lastPendingJoinCheck: Date?
   /// The account has not granted workspace permissions yet, so nothing was loaded.
   var needsPermissions: Bool = false
   var lastDiscoveredAt: Date?
@@ -225,6 +228,7 @@ final class WorkspaceStore {
     do {
       let result = try await operations.discoverJoinedGroupsPartitioned(appState)
       applyDiscoveryResult(result)
+      Task { await self.retryPendingJoins(appState: appState) }
       await syncLocalBlockedDids(appState: appState)
       lastDiscoveredAt = Date()
       Task { await self.removeDepartedMembersFromAllChannels(appState: appState) }
@@ -285,6 +289,8 @@ extension WorkspaceStore {
     statusBannerError = nil
     needsPermissions = false
     lastDiscoveredAt = nil
+    lastPendingJoinCheck = nil
+    loadPendingJoins(accountDID: accountDID)
     selection = .directMessages
   }
 

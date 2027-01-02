@@ -60,6 +60,7 @@ struct WorkspaceChannelSidebarView: View {
           ForEach(workspace.categories.sorted(by: { $0.order < $1.order }), id: \.rkey) { category in
             categorySection(category, in: workspace)
           }
+          WorkspaceSidebarAdminRow(workspace: workspace, onOpen: onOpenWorkspaceSettings)
         }
         .padding(.bottom, Space.xxl)
       }
@@ -192,7 +193,10 @@ struct WorkspaceChannelSidebarView: View {
       ForEach(items, id: \.rkey) { channel in
         WorkspaceChannelRowView(
           presentation: makeRowPresentation(for: channel),
-          onTap: { onSelectChannel(workspace, channel) }
+          onTap: {
+            store.clearChannelUnread(conversationID: channel.conversationId)
+            onSelectChannel(workspace, channel)
+          }
         )
       }
     }

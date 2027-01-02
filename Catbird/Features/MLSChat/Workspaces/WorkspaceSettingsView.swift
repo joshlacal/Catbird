@@ -16,6 +16,7 @@ struct WorkspaceSettingsView: View {
   @Bindable var store: WorkspaceStore
   let workspace: WorkspaceSummary
   @State private var memberDrawerTarget: WorkspaceChannelMemberDrawerTarget?
+  @State private var isConfirmingLeave = false
 
   private var liveWorkspace: WorkspaceSummary {
     store.workspaces.first(where: { $0.groupDid == workspace.groupDid }) ?? workspace
@@ -43,6 +44,8 @@ struct WorkspaceSettingsView: View {
 
         identitySection
 
+        WorkspacePeopleSection(store: store, workspace: liveWorkspace, canManage: canReconcile)
+
         if !liveWorkspace.channels.isEmpty {
           channelNotificationsAndRosterSection
         }
@@ -54,6 +57,8 @@ struct WorkspaceSettingsView: View {
         if isAdmin {
           WorkspaceAdminChannelSections(store: store, workspace: liveWorkspace)
         }
+
+        leaveSection
       }
       .navigationTitle(Text("Workspace Settings", comment: "Navigation title for workspace settings sheet."))
       .catbirdSheetToolbar(
@@ -82,6 +87,26 @@ struct WorkspaceSettingsView: View {
           channel: channel
         )
       }
+    }
+    .confirmationDialog(
+      Text("Leave \(liveWorkspace.displayName)?", comment: "Title confirming leaving a workspace."),
+      isPresented: $isConfirmingLeave,
+      titleVisibility: .visible
+    ) {
+      Button(role: .destructive) {
+        Task {
+          if await store.leaveWorkspace(appState: appState, workspace: liveWorkspace) {
+            dismiss()
+          }
+        }
+      } label: {
+        Text("Leave Workspace", comment: "Confirms leaving a workspace.")
+      }
+    } message: {
+      Text(
+        "You leave all of its channels. Messages already on this device stay until you delete them.",
+        comment: "Explains what leaving a workspace does."
+      )
     }
     .catbirdSheetChrome(detents: [.large])
     .accessibilityIdentifier("workspaces.settingsSheet")
@@ -142,6 +167,18 @@ struct WorkspaceSettingsView: View {
     }
   }
 
+  private var leaveSection: some View {
+    Section {
+      Button(role: .destructive) {
+        isConfirmingLeave = true
+      } label: {
+        Text("Leave Workspace", comment: "Button that leaves a workspace.")
+      }
+      .buttonStyle(.catbird(.destructive, size: .md, fullWidth: true, isLoading: store.isSubmitting))
+      .accessibilityIdentifier("workspaces.settings.leave")
+    }
+  }
+
   private var channelNotificationsAndRosterSection: some View {
     Section {
       ForEach(liveWorkspace.channels, id: \.rkey) { channel in
@@ -173,8 +210,8 @@ struct WorkspaceSettingsView: View {
       }
     } header: {
       CatbirdSectionHeader(
-        "Channel Roster Sync",
-        subtitle: "Verify MLS channel rosters against Atmosphere Group membership."
+        "Channel Membership",
+        subtitle: "Check that each channel has only people who are in this workspace."
       )
     }
   }
@@ -198,12 +235,12 @@ struct WorkspaceSettingsView: View {
       if let report, report.hasActionableDrift {
         CatbirdNotice(
           tone: .warning,
-          title: Text("Drift Detected"),
+          title: Text("Out of Date"),
           message: Text(
-            "\(report.membersToRemove.count) to remove, \(report.roleUpdates.count) role updates.",
+            "\(report.membersToRemove.count) to remove, \(report.roleUpdates.count) role changes.",
             comment: "Summary of detected drift in workspace settings."
           ),
-          actionTitle: Text(isReconciling ? "Reconciling…" : "Reconcile"),
+          actionTitle: Text(isReconciling ? "Fixing…" : "Fix"),
           action: {
             Task { _ = await store.reconcileDrift(appState: appState, workspace: liveWorkspace, channel: channel) }
           }

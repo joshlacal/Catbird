@@ -121,6 +121,8 @@ struct WorkspaceOperations: Sendable {
     WorkspaceOperations.liveGetChannelAuthOutageState
   var listActiveChannelAuthOutages: @MainActor @Sendable (AppState) async throws -> [ChannelAuthOutageState] =
     WorkspaceOperations.liveListActiveChannelAuthOutages
+  var leaveWorkspace: @MainActor @Sendable (AppState, WorkspaceSummary) async throws -> Void =
+    WorkspaceOperations.liveLeaveWorkspace
   var hasPermissions: @MainActor @Sendable (AppState) async -> Bool = { _ in true }
   var ensurePermissions: @MainActor @Sendable (AppState, @escaping PermissionPage) async throws -> Void = { _, _ in }
 

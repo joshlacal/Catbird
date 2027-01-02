@@ -238,7 +238,7 @@
           }
         )
       } header: {
-        Text("Channel Scaling & Notifications")
+        Text("Notifications")
       }
     }
 
