@@ -10,6 +10,7 @@ struct WorkspaceChannelSettingsRow: View {
   let channel: ChannelRecordDto
   let isAdmin: Bool
   let onOpenMembers: () -> Void
+  let onEdit: () -> Void
 
   private var mode: ChannelNotificationMode {
     store.effectiveNotificationMode(
@@ -77,6 +78,17 @@ struct WorkspaceChannelSettingsRow: View {
 
       Spacer(minLength: Space.xs)
 
+      if isAdmin {
+        CatbirdIconButton(
+          systemImage: "pencil",
+          label: Text("Edit Channel", comment: "Button that edits a workspace channel."),
+          size: .sm,
+          style: .quiet,
+          action: onEdit
+        )
+        .accessibilityIdentifier("workspaces.settings.edit.\(channel.rkey)")
+      }
+
       Button(action: onOpenMembers) {
         Label("Members", systemImage: "person.2")
       }
@@ -119,72 +131,10 @@ struct WorkspaceAdminChannelSections: View {
   @Bindable var store: WorkspaceStore
   let workspace: WorkspaceSummary
 
-  @State private var newChannelName = ""
-  @State private var newChannelTopic = ""
-  @State private var selectedCategoryRkey = ""
-  @State private var postPolicy: ChannelPostPolicy = .allMembers
-  @State private var historyVisibility: ChannelHistoryVisibilityDto = .shared
-  @State private var isPrivateRoleGated = false
-  @State private var allowedRolesText = "moderator"
   @State private var newCategoryName = ""
 
   var body: some View {
-    Section {
-      CatbirdTextField(
-        text: $newChannelName,
-        prompt: String(localized: "Channel name (e.g. announcements)", comment: "New channel name placeholder."),
-        leadingSystemImage: "number",
-        autocorrectionDisabled: true
-      )
-
-      CatbirdTextField(
-        text: $newChannelTopic,
-        prompt: String(localized: "Topic (optional)", comment: "New channel topic placeholder."),
-        leadingSystemImage: "text.alignleft"
-      )
-
-      if !workspace.categories.isEmpty {
-        Picker("Category", selection: $selectedCategoryRkey) {
-          Text("Uncategorized").tag("")
-          ForEach(workspace.categories, id: \.rkey) { category in
-            Text(verbatim: category.name).tag(category.rkey)
-          }
-        }
-      }
-
-      Picker("Who Can Post", selection: $postPolicy) {
-        Text("All Members").tag(ChannelPostPolicy.allMembers)
-        Text("Moderators & Admins").tag(ChannelPostPolicy.moderatorsAndAdmins)
-        Text("Admins Only").tag(ChannelPostPolicy.adminsOnly)
-      }
-
-      WorkspaceChannelHistoryVisibilityPicker(
-        title: "History Visibility",
-        selection: historyVisibility,
-        identifierPrefix: "workspaces.createChannel.historyVisibility"
-      ) { nextVisibility in
-        historyVisibility = nextVisibility
-      }
-
-      Toggle("Private / Role-Gated Space", isOn: $isPrivateRoleGated)
-
-      if isPrivateRoleGated {
-        CatbirdTextField(
-          text: $allowedRolesText,
-          prompt: String(localized: "Allowed roles (comma-separated)", comment: "Allowed roles field placeholder."),
-          leadingSystemImage: "lock.shield",
-          autocorrectionDisabled: true
-        )
-      }
-
-      Button(action: submitChannel) {
-        Text("Create Channel")
-      }
-      .buttonStyle(.catbird(.primary, size: .md, fullWidth: true, isLoading: store.isSubmitting))
-      .disabled(newChannelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-    } header: {
-      CatbirdSectionHeader("New Channel")
-    }
+    WorkspaceNewChannelSection(store: store, workspace: workspace)
 
     Section {
       CatbirdTextField(
@@ -206,30 +156,6 @@ struct WorkspaceAdminChannelSections: View {
       .disabled(newCategoryName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     } header: {
       CatbirdSectionHeader("New Category")
-    }
-  }
-
-  private func submitChannel() {
-    let parsedRoles =
-      allowedRolesText
-      .split(separator: ",")
-      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-      .filter { !$0.isEmpty }
-    let draft = WorkspaceChannelDraft(
-      name: newChannelName,
-      topic: newChannelTopic,
-      categoryRkey: selectedCategoryRkey.isEmpty ? nil : selectedCategoryRkey,
-      postPolicy: postPolicy,
-      historyPolicy: historyVisibility.channelHistoryPolicy,
-      rollingDays: historyVisibility.rollingDaysCount,
-      isPrivateRoleGated: isPrivateRoleGated,
-      allowedRoles: parsedRoles
-    )
-    Task {
-      if await store.createChannel(appState: appState, workspace: workspace, draft: draft) != nil {
-        newChannelName = ""
-        newChannelTopic = ""
-      }
     }
   }
 }

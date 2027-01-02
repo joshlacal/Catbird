@@ -14,7 +14,7 @@ struct ChatPendingJumpInitialLoadTests {
   @Test("MLS jump set before first load finishes stays pending until initial page completes")
   func mlsJumpSetBeforeFirstLoadRemainsPendingUntilInitialLoadFinishes() async throws {
     let fixture = await makeMLSFixture()
-    fixture.store.setPendingJump(for: fixture.scope, messageID: "msg-target", seq: 42, highlightQuery: "launch")
+    fixture.store.setPendingJump(for: fixture.scope, messageID: "msg-target", seq: 42)
     #expect(consumeMLSJump(fixture) == nil)
 
     fixture.controller.dataSource = fixture.dataSource
@@ -35,14 +35,13 @@ struct ChatPendingJumpInitialLoadTests {
     let consumed = try #require(consumeMLSJump(fixture))
     #expect(consumed.messageID == "msg-target")
     #expect(consumed.seq == 42)
-    #expect(consumed.highlightQuery == "launch")
     #expect(consumeMLSJump(fixture) == nil)
   }
 
   @Test("Bluesky jump set before first load finishes stays pending and pages older history")
   func blueskyJumpSetBeforeFirstLoadRemainsPendingAndPagesOlderHistory() async throws {
     let fixture = try await makeBlueskyFixture()
-    fixture.store.setPendingJump(for: fixture.scope, messageID: "msg-older-target", highlightQuery: "needle")
+    fixture.store.setPendingJump(for: fixture.scope, messageID: "msg-older-target")
     #expect(!fixture.controller.isInitialized)
     #expect(fixture.dataSource.messageLoadState == .idle)
     #expect(consumeBlueskyJump(fixture) == nil)
@@ -64,7 +63,6 @@ struct ChatPendingJumpInitialLoadTests {
 
     let consumed = try #require(consumeBlueskyJump(fixture))
     #expect(consumed.messageID == "msg-older-target")
-    #expect(consumed.highlightQuery == "needle")
     #expect(consumeBlueskyJump(fixture) == nil)
 
     let found = await fixture.dataSource.ensureMessageLoadedForJump(id: consumed.messageID, maxPages: 6)

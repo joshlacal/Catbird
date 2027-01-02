@@ -36,6 +36,8 @@
     var onOpenSharedGallery: (() -> Void)?
     /// Invite links, history backup and other per-chat settings.
     @ViewBuilder let settings: () -> Settings
+    /// Set for a workspace channel, which words the screen for a channel.
+    var channel: MLSConversationInfoChannel?
 
     @Environment(\.catbirdTheme) var theme
     @State var confirmingLeave = false
@@ -49,10 +51,12 @@
     var body: some View {
       NavigationStack {
         Form {
+          channelHeaderSection
           kindSection
           membersSection
           actionsSection
-          if isGroup {
+          // A channel's name and topic belong to its record, not to the group metadata edited here.
+          if isGroup, channel == nil {
             detailsSection
           }
           settings()
@@ -65,7 +69,7 @@
           }
         }
         .confirmationDialog(
-          Text("Leave This Chat?", comment: "Title of the confirmation before leaving an encrypted chat"),
+          leaveDialogTitle,
           isPresented: $confirmingLeave,
           titleVisibility: .visible
         ) {
@@ -73,13 +77,10 @@
             Text("Leave", comment: "Confirms leaving an encrypted chat")
           }
         } message: {
-          Text("You will stop receiving new encrypted messages in this conversation on this account.")
+          leaveDialogMessage
         }
         .confirmationDialog(
-          Text(
-            "Remove from Group?",
-            comment: "Title of the confirmation before removing someone from an encrypted group"
-          ),
+          removeDialogTitle,
           isPresented: Binding(get: { memberToRemove != nil }, set: { if !$0 { memberToRemove = nil } }),
           titleVisibility: .visible,
           presenting: memberToRemove
@@ -93,7 +94,7 @@
             )
           }
         }
-        .navigationTitle(Text("Chat Info", comment: "Title of the encrypted chat info screen"))
+        .navigationTitle(infoTitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .confirmationAction) {
@@ -359,10 +360,7 @@
         Button(role: .destructive) {
           memberToRemove = member
         } label: {
-          Label(
-            String(localized: "Remove from Group", comment: "Removes a person from an encrypted group"),
-            systemImage: "person.badge.minus"
-          )
+          Label(removeMemberMenuTitle, systemImage: "person.badge.minus")
         }
       }
     }

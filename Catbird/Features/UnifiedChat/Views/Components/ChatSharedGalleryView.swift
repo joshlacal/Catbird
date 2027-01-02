@@ -7,7 +7,6 @@ struct ChatSharedGalleryView: View {
   @Environment(\.openURL) var openURL
   @Environment(\.dismiss) var dismiss
 
-  let conversationTitle: String
   let items: [ChatSharedGalleryItem]
   let isLoading: Bool
   let canLoadOlderHistory: Bool
@@ -19,7 +18,6 @@ struct ChatSharedGalleryView: View {
   @State var selectedSegment: ChatSharedGallerySegment = .media
 
   init(
-    conversationTitle: String,
     items: [ChatSharedGalleryItem],
     isLoading: Bool = false,
     canLoadOlderHistory: Bool = false,
@@ -28,7 +26,6 @@ struct ChatSharedGalleryView: View {
     onJumpToMessage: @escaping (ChatSharedGalleryItem) -> Void,
     onOpenPostURI: ((String) -> Void)? = nil
   ) {
-    self.conversationTitle = conversationTitle
     self.items = items
     self.isLoading = isLoading
     self.canLoadOlderHistory = canLoadOlderHistory

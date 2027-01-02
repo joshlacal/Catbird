@@ -17,6 +17,7 @@ struct WorkspaceSettingsView: View {
   let workspace: WorkspaceSummary
   @State private var memberDrawerTarget: WorkspaceChannelMemberDrawerTarget?
   @State private var isConfirmingLeave = false
+  @State private var channelEditTarget: WorkspaceChannelEditTarget?
 
   private var liveWorkspace: WorkspaceSummary {
     store.workspaces.first(where: { $0.groupDid == workspace.groupDid }) ?? workspace
@@ -72,6 +73,10 @@ struct WorkspaceSettingsView: View {
         workspace: target.workspace,
         channel: target.channel
       )
+    }
+    .sheet(item: $channelEditTarget) { target in
+      WorkspaceChannelEditSheet(store: store, target: target)
+        .environment(appState)
     }
     .task(id: liveWorkspace.groupDid) {
       for channel in liveWorkspace.channels {
@@ -192,6 +197,9 @@ struct WorkspaceSettingsView: View {
               workspace: liveWorkspace,
               channel: channel
             )
+          },
+          onEdit: {
+            channelEditTarget = WorkspaceChannelEditTarget(workspace: liveWorkspace, channel: channel)
           }
         )
       }

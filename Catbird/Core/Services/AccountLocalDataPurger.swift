@@ -55,6 +55,7 @@ enum AccountLocalDataPurger {
     await circleKeyStoreRegistry.invalidate(accountDID: accountDID)
     await multiAccountSessionClients.invalidate(accountDID: accountDID)
     await crossAccountEngagementStore.clear(accountDID: accountDID)
+    await ChatMessageJumpTargetStore.shared.discard(accountDID: accountDID)
     if let accountDidHash = ChatAvatarFiles.accountDidHash(for: accountDID) {
       await deleteSiriInteractions(accountDidHash)
     }
@@ -99,6 +100,7 @@ enum AccountLocalDataPurger {
   private static func purgeLocalOnlyData(_ context: LocalOnlyPurgeContext) async {
     let accountDID = context.accountDID
     await context.copilotHistory.clear(accountDID: accountDID)
+    ChannelPushNameCache.remove(accountDID: accountDID)
     await clearAccountPreferences(
       accountDID: accountDID,
       defaultsBox: context.defaultsBox,

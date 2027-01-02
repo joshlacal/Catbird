@@ -71,8 +71,7 @@ extension ChatTabSessionController {
     jumpTargetStore.setPendingJump(
       for: scope,
       messageID: result.messageID,
-      seq: result.seq,
-      highlightQuery: result.query
+      seq: result.seq
     )
     if let onSelect {
       onSelect(result)

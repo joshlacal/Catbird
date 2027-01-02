@@ -8,7 +8,6 @@
   extension MacOSMLSOrdinaryConversationView {
     var sharedGallerySheet: some View {
       ChatSharedGalleryView(
-        conversationTitle: displayTitle,
         items: sharedGalleryItems,
         isLoading: isLoadingSharedGallery,
         onJumpToMessage: { item in
@@ -86,7 +85,6 @@
     func jumpToMessage(
       id messageID: String,
       seq: Int64? = nil,
-      highlightQuery: String? = nil,
       scope: ChatMessageJumpScope? = nil
     ) async {
       let expectedSceneID = scope?.sceneID ?? sceneContext.sceneID
@@ -110,12 +108,7 @@
       else {
         return
       }
-      let resolvedHighlight =
-        highlightQuery ?? (searchState.hasActiveQuery ? searchState.query : nil)
-      scrollToMessageRequest = ChatScrollToMessageRequest(
-        messageID: messageID,
-        highlightQuery: resolvedHighlight
-      )
+      scrollToMessageRequest = ChatScrollToMessageRequest(messageID: messageID)
     }
 
     func openSharedGalleryPostURI(_ uri: String) {
@@ -140,7 +133,6 @@
         await jumpToMessage(
           id: target.messageID,
           seq: target.seq,
-          highlightQuery: target.highlightQuery,
           scope: target.scope
         )
       }

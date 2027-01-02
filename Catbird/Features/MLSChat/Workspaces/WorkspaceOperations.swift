@@ -27,6 +27,18 @@ struct WorkspaceJoinOutcome: Sendable {
   let discovery: WorkspaceDiscoveryResult
 }
 
+/// An invite link that opened a chat which no workspace of this account lists.
+enum WorkspaceJoinError: UserFacingLocalizedError, Equatable, Sendable {
+  case chatNotInAWorkspace
+
+  var errorDescription: String? {
+    String(
+      localized: "You joined the chat, but it isn't listed in any of your workspaces. Find it in your messages.",
+      comment: "Error after using an invite link whose chat belongs to no workspace of this account."
+    )
+  }
+}
+
 /// Dependency-injected operations backing `WorkspaceStore` so unit tests can assert zero
 /// network calls on fresh sign-in (`ctl #2`), external group partitioning, and drift reconciliation.
 struct WorkspaceOperations: Sendable {
@@ -89,6 +101,9 @@ struct WorkspaceOperations: Sendable {
     WorkspaceOperations.liveGetChannelAuthOutageState
   var leaveWorkspace: @MainActor @Sendable (AppState, WorkspaceSummary) async throws -> Void =
     WorkspaceOperations.liveLeaveWorkspace
+  var updateChannel:
+    @MainActor @Sendable (AppState, WorkspaceSummary, ChannelRecordDto, WorkspaceChannelEdit) async throws -> Void =
+      WorkspaceOperations.liveUpdateChannel
   var hasPermissions: @MainActor @Sendable (AppState) async -> Bool = { _ in true }
   var ensurePermissions: @MainActor @Sendable (AppState, @escaping PermissionPage) async throws -> Void = { _, _ in }
 
@@ -215,6 +230,7 @@ extension WorkspaceOperations {
       let redeemed = try await coordinator.redeemInviteLink(trimmed)
       let discovery = try await coordinator.discoverJoinedGroupsPartitioned()
       let matched = matchingWorkspace(forConversationID: redeemed.conversationId, in: discovery.workspaces)
+      guard let matched else { throw WorkspaceJoinError.chatNotInAWorkspace }
       return WorkspaceJoinOutcome(joinedWorkspace: matched, discovery: discovery)
     }
 
@@ -285,7 +301,7 @@ extension WorkspaceOperations {
   ) -> WorkspaceSummary? {
     workspaces.first { workspace in
       workspace.channels.contains { $0.conversationId == conversationID }
-    } ?? workspaces.first
+    }
   }
 
   nonisolated static func resolveHostEndpoint(

@@ -123,6 +123,8 @@ struct WorkspaceGroupWriter: Sendable {
   let serviceToken: @Sendable () async throws -> String
   var transport: WorkspaceHostTransport = WorkspaceGroupWriter.liveTransport
   var key = WorkspaceDPoPKey()
+  /// A token from the member's own server for one read method on the host. Needed by `records`.
+  var readToken: (@Sendable (_ method: String) async throws -> String)?
 
   static let liveTransport: WorkspaceHostTransport = { request in
     let (data, response) = try await URLSession.shared.data(for: request)

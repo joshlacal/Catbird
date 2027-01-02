@@ -615,7 +615,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
 
     if pendingSends.isEmpty && securitySystemMessages.isEmpty && !hasAliasedDiffableID {
       messagesIndexByID = byConfirmedIndex
-      messages = confirmedMessages
+      messages = linkingMentions(confirmedMessages)
       return
     }
 
@@ -631,7 +631,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       }
     }
     messagesIndexByID = index
-    messages = visible
+    messages = linkingMentions(visible)
   }
 
   private func mergedConfirmedAndSecurityMessages() -> [MLSMessageAdapter] {
@@ -678,7 +678,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       if adapter.id != adapter.diffableID {
         messagesIndexByID[adapter.id] = visibleIdx
       }
-      messages.append(adapter)
+      messages.append(linkingMentions(adapter))
     } else {
       rebuildVisibleMessages()
     }
@@ -688,7 +688,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   private func replaceConfirmedAdapterInPlace(at idx: Int, with updated: MLSMessageAdapter) {
     confirmedMessages[idx] = updated
     if pendingSends.isEmpty, idx < messages.count, messages[idx].id == updated.id {
-      messages[idx] = updated
+      messages[idx] = linkingMentions(updated)
     } else {
       rebuildVisibleMessages()
     }
@@ -744,7 +744,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     let adapter = makePendingAdapter(for: pending)
     let visibleIdx = messages.count
     messagesIndexByID[adapter.diffableID] = visibleIdx
-    messages.append(adapter)
+    messages.append(linkingMentions(adapter))
     scrollToBottomTrigger += 1
     return pending.id
   }

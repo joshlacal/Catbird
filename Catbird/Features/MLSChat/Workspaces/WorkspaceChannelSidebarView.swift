@@ -13,6 +13,11 @@ struct WorkspaceChannelSidebarView: View {
   let onOpenWorkspaceSettings: (WorkspaceSummary) -> Void
   let onEnableActingGroupChannels: (JoinedGroupWithoutChannels) -> Void
 
+  @State private var editTarget: WorkspaceChannelEditTarget?
+  @State private var newChannelTarget: WorkspaceSettingsTarget?
+  /// A channel made in the sheet, opened once the sheet has gone.
+  @State private var createdChannel: ChannelRecordDto?
+
   var body: some View {
     Group {
       if let workspace = store.activeWorkspace {
@@ -40,6 +45,22 @@ struct WorkspaceChannelSidebarView: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(theme.surface(.canvas))
+    .sheet(item: $editTarget) { target in
+      WorkspaceChannelEditSheet(store: store, target: target)
+        .environment(appState)
+    }
+    .sheet(item: $newChannelTarget, onDismiss: openCreatedChannel) { target in
+      WorkspaceNewChannelSheet(store: store, workspace: target.workspace) { channel in
+        createdChannel = channel
+      }
+      .environment(appState)
+    }
+  }
+
+  private func openCreatedChannel() {
+    guard let channel = createdChannel, let workspace = store.activeWorkspace else { return }
+    createdChannel = nil
+    onSelectChannel(workspace, channel)
   }
 
   private func workspaceChannelList(_ workspace: WorkspaceSummary) -> some View {
@@ -49,7 +70,13 @@ struct WorkspaceChannelSidebarView: View {
 
       ScrollView {
         LazyVStack(alignment: .leading, spacing: Space.sm) {
-          sidebarBanners(for: workspace)
+          WorkspaceSidebarBanners(store: store, workspace: workspace)
+
+          if workspace.channels.isEmpty {
+            WorkspaceNoChannelsView(canCreate: workspace.viewerMlsRole == .admin) {
+              newChannelTarget = WorkspaceSettingsTarget(workspace: workspace)
+            }
+          }
 
           let uncategorized = channels(in: workspace, categoryRkey: nil)
           if !uncategorized.isEmpty {
@@ -57,8 +84,10 @@ struct WorkspaceChannelSidebarView: View {
               .padding(.top, Space.sm)
           }
 
-          ForEach(workspace.categories.sorted(by: { $0.order < $1.order }), id: \.rkey) { category in
-            categorySection(category, in: workspace)
+          if !workspace.channels.isEmpty {
+            ForEach(workspace.categories.sorted(by: { $0.order < $1.order }), id: \.rkey) { category in
+              categorySection(category, in: workspace)
+            }
           }
           WorkspaceSidebarAdminRow(workspace: workspace, onOpen: onOpenWorkspaceSettings)
         }
@@ -69,43 +98,6 @@ struct WorkspaceChannelSidebarView: View {
       }
     }
     .accessibilityIdentifier("workspaces.channelSidebar")
-  }
-
-  @ViewBuilder
-  private func sidebarBanners(for workspace: WorkspaceSummary) -> some View {
-    if let errorText = store.statusBannerError {
-      CatbirdNotice(
-        tone: .danger,
-        message: Text(verbatim: errorText),
-        onDismiss: { store.statusBannerError = nil }
-      )
-      .padding(.horizontal, Space.md)
-      .padding(.top, Space.sm)
-    }
-
-    if let outageReason = store.hostOutageByGroupDID[workspace.groupDid] {
-      CatbirdNotice(
-        tone: .warning,
-        title: Text("Workspace host unreachable", comment: "Outage banner title in workspace sidebar."),
-        message: Text(verbatim: outageReason)
-      )
-      .padding(.horizontal, Space.md)
-      .padding(.top, Space.sm)
-    }
-
-    if let actingBanner = store.sessionResolution.actingAsBannerLabel,
-      store.sessionResolution.actingGroupDID == workspace.groupDid
-    {
-      CatbirdNotice(
-        tone: .info,
-        message: Text(
-          "\(actingBanner). Encrypted messages use \(store.sessionResolution.memberDisplayLabel).",
-          comment: "Banner clarifying that acting as a group routes MLS to the approving member."
-        )
-      )
-      .padding(.horizontal, Space.md)
-      .padding(.top, Space.xs)
-    }
   }
 
   private func workspaceHeader(_ workspace: WorkspaceSummary) -> some View {
@@ -135,6 +127,18 @@ struct WorkspaceChannelSidebarView: View {
       }
 
       Spacer(minLength: Space.xs)
+
+      if workspace.viewerMlsRole == .admin {
+        CatbirdIconButton(
+          systemImage: "plus",
+          label: Text("New Channel", comment: "Accessibility label for the button that adds a channel."),
+          size: .sm,
+          style: .quiet
+        ) {
+          newChannelTarget = WorkspaceSettingsTarget(workspace: workspace)
+        }
+        .accessibilityIdentifier("workspaces.sidebar.newChannel")
+      }
 
       CatbirdIconButton(
         systemImage: "gearshape",
@@ -196,6 +200,12 @@ struct WorkspaceChannelSidebarView: View {
           onTap: {
             store.clearChannelUnread(conversationID: channel.conversationId)
             onSelectChannel(workspace, channel)
+          },
+          onEdit: workspace.viewerMlsRole == .admin
+            ? { editTarget = WorkspaceChannelEditTarget(workspace: workspace, channel: channel) }
+            : nil,
+          onMarkRead: {
+            Task { await store.markChannelRead(appState: appState, conversationID: channel.conversationId) }
           }
         )
       }
@@ -251,136 +261,5 @@ struct WorkspaceChannelSidebarView: View {
     workspace.channels
       .filter { $0.categoryRkey == categoryRkey }
       .sorted { $0.order < $1.order }
-  }
-}
-
-private struct WorkspaceChannelRowPresentation {
-  let channel: ChannelRecordDto
-  let isSelected: Bool
-  let unreadCount: Int
-  let mentionCount: Int
-  let isMuted: Bool
-  let hasWarning: Bool
-
-  var isRoleGated: Bool { !channel.spaceUri.hasSuffix("/default") }
-  var isRestrictedPost: Bool { channel.postPolicy != .allMembers }
-  var isUnreadActive: Bool { unreadCount > 0 && !isMuted }
-
-  var leadingSymbol: String {
-    if isRoleGated { return "lock.fill" }
-    if isRestrictedPost { return "megaphone.fill" }
-    return "number"
-  }
-
-  var accessibilityLabel: Text {
-    var descriptors: [String] = []
-    if isRoleGated { descriptors.append(String(localized: "private channel")) }
-    if isRestrictedPost { descriptors.append(String(localized: "announcements")) }
-    if channel.archived { descriptors.append(String(localized: "archived")) }
-    if unreadCount > 0 { descriptors.append(String(localized: "unread")) }
-    if descriptors.isEmpty {
-      return Text(verbatim: "#\(channel.name)")
-    }
-    return Text(verbatim: "#\(channel.name), \(descriptors.joined(separator: ", "))")
-  }
-}
-
-private struct WorkspaceChannelRowView: View {
-  let presentation: WorkspaceChannelRowPresentation
-  let onTap: () -> Void
-
-  @Environment(\.catbirdTheme) private var theme
-  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-  var body: some View {
-    Button(action: onTap) {
-      Group {
-        if dynamicTypeSize.isAccessibilitySize {
-          VStack(alignment: .leading, spacing: Space.xs) {
-            titleLine
-            accessoryBadges
-          }
-        } else {
-          HStack(spacing: Space.sm) {
-            titleLine
-            Spacer(minLength: Space.xs)
-            accessoryBadges
-          }
-        }
-      }
-      .padding(.horizontal, Space.md)
-      .padding(.vertical, Space.sm)
-      .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget, alignment: .leading)
-      .background {
-        if presentation.isSelected {
-          Radius.md.shape
-            .fill(theme.surface(.elevated))
-        }
-      }
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .accessibilityAddTraits(presentation.isSelected ? .isSelected : [])
-    .accessibilityLabel(presentation.accessibilityLabel)
-    .accessibilityIdentifier("workspaces.channel.\(presentation.channel.rkey)")
-  }
-
-  private var titleLine: some View {
-    HStack(spacing: Space.sm) {
-      Image(systemName: presentation.leadingSymbol)
-        .catbirdSymbol(.compact, weight: .semibold)
-        .foregroundStyle(
-          presentation.isSelected
-            ? theme.accentChrome
-            : (presentation.isMuted || presentation.channel.archived ? theme.text(.tertiary) : theme.text(.secondary))
-        )
-        .frame(width: IconSize.md)
-        .accessibilityHidden(true)
-
-      VStack(alignment: .leading, spacing: Space.hairline) {
-        Text(verbatim: presentation.channel.name)
-          .appFont(
-            AppTextRole.body.weight(presentation.isUnreadActive || presentation.isSelected ? .semibold : .regular)
-          )
-          .foregroundStyle(
-            presentation.channel.archived || presentation.isMuted ? theme.text(.secondary) : theme.text(.primary)
-          )
-          .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-
-        if let topic = presentation.channel.topic?.trimmingCharacters(in: .whitespacesAndNewlines),
-          !topic.isEmpty
-        {
-          Text(verbatim: topic)
-            .appFont(AppTextRole.caption)
-            .foregroundStyle(theme.text(.tertiary))
-            .lineLimit(1)
-        }
-      }
-    }
-  }
-
-  private var accessoryBadges: some View {
-    HStack(spacing: Space.xs) {
-      if presentation.channel.archived {
-        Image(systemName: "archivebox")
-          .catbirdSymbol(.inline)
-          .foregroundStyle(theme.text(.tertiary))
-      }
-      if presentation.isMuted {
-        Image(systemName: "bell.slash")
-          .catbirdSymbol(.inline)
-          .foregroundStyle(theme.text(.tertiary))
-      }
-      if presentation.hasWarning {
-        Image(systemName: "exclamationmark.triangle.fill")
-          .catbirdSymbol(.inline)
-          .foregroundStyle(theme.semantic(.warning))
-      }
-      if presentation.mentionCount > 0 && !presentation.isMuted {
-        CatbirdNewCount(count: presentation.mentionCount)
-      } else if presentation.unreadCount > 0 && !presentation.isMuted {
-        CatbirdNewDot()
-      }
-    }
   }
 }

@@ -49,6 +49,7 @@ extension MLSConversationDetailController {
     async let messagesLoad: Void = source.loadMessages()
     async let metadataLoad: Void = refreshMetadata(appState: appState)
     _ = await (messagesLoad, metadataLoad)
+    await recheckUnverifiedChannelBinding(appState: appState)
   }
 
   func refreshMetadata(appState: AppState) async {

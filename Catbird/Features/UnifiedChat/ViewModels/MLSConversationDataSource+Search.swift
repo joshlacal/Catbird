@@ -26,13 +26,7 @@ extension MLSConversationDataSource {
         limit: limit
       )
       return results.map { result in
-        ChatSearchMatch(
-          messageID: result.messageId,
-          seq: result.seq,
-          sentAt: Date(timeIntervalSince1970: TimeInterval(result.createdAtMs) / 1000.0),
-          senderName: resolvedSenderName(for: result.senderDid),
-          snippet: result.snippet
-        )
+        ChatSearchMatch(messageID: result.messageId, seq: result.seq)
       }
     } catch {
       return []

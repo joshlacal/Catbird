@@ -54,6 +54,8 @@
       self.sceneContext.navigationManager.clearPath(for: AppNavigationManager.chatTabIndex)
       self.session.clearManualUnread(conversationID: convoId, appState: self.appState)
       self.session.selectedConvoId = convoId
+      self.pendingWorkspaceRevealConvoID = convoId
+      self.revealWorkspaceForSelectedChannel()
 
       let isMLS = self.session.isMLSConversation(convoId)
       let onDraftHandover: DraftHandoverCallback = { [weak self] sourceSelectionID, _, createdConversationID in
@@ -218,7 +220,18 @@
       self.sceneContext.navigationManager.clearPath(for: AppNavigationManager.chatTabIndex)
     }
 
+    /// Points the rail and sidebar at the workspace that owns the opened channel, so Back
+    /// returns to its channel list. A channel opened before workspaces loaded is retried then.
+    func revealWorkspaceForSelectedChannel() {
+      guard let convoID = self.pendingWorkspaceRevealConvoID,
+        convoID == self.session.selectedConvoId,
+        self.appState.workspaceStore.selectWorkspace(owningConversation: convoID)
+      else { return }
+      self.pendingWorkspaceRevealConvoID = nil
+    }
+
     func clearSelectionStateOnly() {
+      self.pendingWorkspaceRevealConvoID = nil
       self.session.selectedConvoId = nil
       self.activeSelectionID = nil
       self.activeSelectionController = nil

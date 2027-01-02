@@ -6,38 +6,26 @@ struct ChatSearchMatch: Identifiable, Equatable, Hashable, Sendable {
   let id: String
   let messageID: String
   let seq: Int64?
-  let sentAt: Date
-  let senderName: String
-  let snippet: String
 
-  init(
-    messageID: String,
-    seq: Int64? = nil,
-    sentAt: Date,
-    senderName: String,
-    snippet: String
-  ) {
+  init(messageID: String, seq: Int64? = nil) {
     self.id = messageID
     self.messageID = messageID
     self.seq = seq
-    self.sentAt = sentAt
-    self.senderName = senderName
-    self.snippet = snippet
   }
 }
 
-/// Request emitted to jump to and highlight a specific message in either iOS or macOS transcripts.
-struct ChatScrollToMessageRequest: Equatable, Sendable {
-  let id: UUID
-  let messageID: String
-  let highlightQuery: String?
+#if os(macOS)
+  /// Request emitted to jump to and highlight a specific message in the macOS transcript.
+  struct ChatScrollToMessageRequest: Equatable, Sendable {
+    let id: UUID
+    let messageID: String
 
-  init(id: UUID = UUID(), messageID: String, highlightQuery: String? = nil) {
-    self.id = id
-    self.messageID = messageID
-    self.highlightQuery = highlightQuery
+    init(id: UUID = UUID(), messageID: String) {
+      self.id = id
+      self.messageID = messageID
+    }
   }
-}
+#endif
 
 /// Shared `@MainActor @Observable` state for the inline `Search in Chat` bar across iOS and macOS,
 /// supporting both encrypted MLS conversations and Bluesky DMs.

@@ -26,9 +26,7 @@
 
     func presentSharedMediaGallery() {
       guard let dataSource = self.controller.dataSource else { return }
-      let title = self.conversationTitle
       let galleryHost = BlueskySharedGalleryHostSheet(
-        conversationTitle: title,
         dataSource: dataSource,
         onJumpToMessage: { [weak self] item in
           self?.collectionViewController?.scrollToMessageWithSearchHighlight(id: item.messageID)
@@ -234,7 +232,6 @@
   }
 
   private struct BlueskySharedGalleryHostSheet: View {
-    let conversationTitle: String
     @Bindable var dataSource: BlueskyConversationDataSource
     let onJumpToMessage: (ChatSharedGalleryItem) -> Void
     let onOpenPostURI: (String) -> Void
@@ -243,7 +240,6 @@
 
     var body: some View {
       ChatSharedGalleryView(
-        conversationTitle: conversationTitle,
         items: dataSource.sharedGalleryItems(),
         canLoadOlderHistory: dataSource.hasMoreMessages,
         isLoadingOlderHistory: isLoadingOlder,

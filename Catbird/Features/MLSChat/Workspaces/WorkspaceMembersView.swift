@@ -13,6 +13,7 @@ struct WorkspaceMembersView: View {
   @State private var model = WorkspaceMembersModel()
   @State private var query = ""
   @State private var removalCandidate: WorkspaceMemberItem?
+  @State private var ownRoleCandidate: WorkspaceRoleChange?
 
   var body: some View {
     SettingsForm {
@@ -63,11 +64,32 @@ struct WorkspaceMembersView: View {
         comment: "Explains what removing a workspace member does."
       )
     }
+    .workspaceOwnRoleConfirmation($ownRoleCandidate, onConfirm: applyRole)
     .accessibilityIdentifier("workspaces.members")
   }
 
   private func reload() async {
     await model.load(appState: appState, workspace: workspace, includeRequests: canManage)
+    if workspace.viewerMlsRole == .admin {
+      await model.loadRoles(appState: appState, workspace: workspace)
+    }
+  }
+
+  private func chooseRole(_ role: WorkspaceAssignableRole, for member: WorkspaceMemberItem) {
+    let change = WorkspaceRoleChange(member: member, role: role)
+    // Giving up your own role can't be undone by you, so ask first.
+    if member.did == appState.effectiveMLSAppState.userDID {
+      ownRoleCandidate = change
+    } else {
+      applyRole(change)
+    }
+  }
+
+  private func applyRole(_ change: WorkspaceRoleChange) {
+    Task {
+      await model.setRole(change.role, for: change.member, appState: appState, workspace: workspace)
+      await store.refreshIfPermitted(appState: appState)
+    }
   }
 
   // MARK: - Requests
@@ -136,51 +158,21 @@ struct WorkspaceMembersView: View {
   }
 
   private func memberRow(_ member: WorkspaceMemberItem) -> some View {
-    let isViewer = member.did == appState.effectiveMLSAppState.userDID
-    return WorkspacePersonRow(handle: member.handle, did: member.did) {
-      if member.isAdmin {
-        CatbirdBadge(Text(verbatim: Self.roleLabel(member.roles)), systemImage: "crown.fill", tone: .accent)
-      }
-      if model.busyDIDs.contains(member.did) {
-        BirdSpinner(size: AvatarSize.xs)
-      } else if canManage, !isViewer {
-        CatbirdIconButton(
-          systemImage: "person.badge.minus",
-          label: Text("Remove from Workspace", comment: "Button removing a workspace member."),
-          style: .quiet
-        ) {
-          removalCandidate = member
-        }
-        .accessibilityIdentifier("workspaces.members.remove.\(member.did)")
-      }
-    }
-    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-      if canManage, !isViewer {
-        Button(role: .destructive) {
-          removalCandidate = member
-        } label: {
-          Label {
-            Text("Remove", comment: "Swipe action removing a workspace member.")
-          } icon: {
-            Image(systemName: "person.badge.minus")
-          }
-        }
-      }
-    }
-    .contextMenu {
-      if canManage, !isViewer {
-        Button(role: .destructive) {
-          removalCandidate = member
-        } label: {
-          Label {
-            Text("Remove from Workspace", comment: "Menu action removing a workspace member.")
-          } icon: {
-            Image(systemName: "person.badge.minus")
-          }
-        }
-      }
-    }
-    .accessibilityIdentifier("workspaces.members.row.\(member.did)")
+    let viewerDID = appState.effectiveMLSAppState.userDID
+    return WorkspaceMemberRow(
+      member: member,
+      isBusy: model.busyDIDs.contains(member.did),
+      canRemove: canManage && member.did != viewerDID,
+      roleChoices: WorkspaceRoleRules.choices(
+        for: member,
+        members: model.members,
+        viewerDID: viewerDID,
+        viewerIsAdmin: workspace.viewerMlsRole == .admin,
+        definedRoles: model.definedRoles
+      ),
+      onChooseRole: { chooseRole($0, for: member) },
+      onRemove: { removalCandidate = member }
+    )
   }
 
   nonisolated static func label(handle: String?, did: String) -> String {

@@ -31,9 +31,11 @@
         observing: self.appState.workspaceStore,
         tracking: { store in
           _ = (store.shouldShowRail, store.selection, store.sessionResolution, store.workspaces.count)
+          _ = store.allChannelConversationIDs.count
         },
         onChange: { [weak self] _ in
           guard let self else { return }
+          self.revealWorkspaceForSelectedChannel()
           self.configureShellNavigationItem(self.shellNavigationItem)
           self.updateFABVisibility()
         }

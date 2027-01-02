@@ -18,6 +18,20 @@ struct ChatMessageJumpScope: Hashable, Sendable {
   let accountDID: String
   let transport: ChatMessageJumpTransport
   let conversationID: String
+
+  // Written out rather than synthesized: the transport keeps an MLS jump apart from a DM jump
+  // with the same conversation ID, and its only reader is this key comparison.
+  static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.sceneID == rhs.sceneID && lhs.accountDID == rhs.accountDID
+      && lhs.transport == rhs.transport && lhs.conversationID == rhs.conversationID
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine(sceneID)
+    hasher.combine(accountDID)
+    hasher.combine(transport)
+    hasher.combine(conversationID)
+  }
 }
 
 /// A single message match shown in the unified chat inbox search `Messages` section.
@@ -124,12 +138,6 @@ struct ChatPendingMessageJump: Equatable, Sendable {
   let scope: ChatMessageJumpScope
   let messageID: String
   let seq: Int64?
-  let highlightQuery: String?
-
-  var sceneID: UUID { scope.sceneID }
-  var accountDID: String { scope.accountDID }
-  var transport: ChatMessageJumpTransport { scope.transport }
-  var conversationID: String { scope.conversationID }
 }
 
 /// Lightweight `@MainActor @Observable` handoff store scoped by scene, account, transport,
@@ -146,8 +154,7 @@ final class ChatMessageJumpTargetStore {
   func setPendingJump(
     for scope: ChatMessageJumpScope,
     messageID: String,
-    seq: Int64? = nil,
-    highlightQuery: String? = nil
+    seq: Int64? = nil
   ) {
     guard !scope.accountDID.isEmpty, !scope.conversationID.isEmpty, !messageID.isEmpty else {
       return
@@ -155,8 +162,7 @@ final class ChatMessageJumpTargetStore {
     entries[scope] = ChatPendingMessageJump(
       scope: scope,
       messageID: messageID,
-      seq: seq,
-      highlightQuery: highlightQuery
+      seq: seq
     )
     revision &+= 1
   }
@@ -186,12 +192,6 @@ final class ChatMessageJumpTargetStore {
     let remaining = entries.filter { $0.key.accountDID != accountDID }
     guard remaining.count != entries.count else { return }
     entries = remaining
-    revision &+= 1
-  }
-
-  func clear() {
-    guard !entries.isEmpty else { return }
-    entries.removeAll()
     revision &+= 1
   }
 }

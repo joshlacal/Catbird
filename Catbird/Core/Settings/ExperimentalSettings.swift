@@ -196,6 +196,13 @@ final class ExperimentalSettings {
     return known.contains(conversationID)
   }
 
+  /// Every chat saved as a workspace channel for the account, so the direct message list can leave
+  /// channels out before workspaces have loaded.
+  func knownWorkspaceChannels(for accountDID: String) -> Set<String> {
+    guard let hash = accountHash(for: accountDID) else { return [] }
+    return Set(standardDefaults.stringArray(forKey: Self.workspaceChannelsKeyPrefix + hash) ?? [])
+  }
+
   /// Removes every encrypted chat preference for the account.
   func resetMLSSettings(for accountDID: String) {
     standardDefaults.removeObject(forKey: Self.legacyMLSOptInKeyPrefix + accountDID)

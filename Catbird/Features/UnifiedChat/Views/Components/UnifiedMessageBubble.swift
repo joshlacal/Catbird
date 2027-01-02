@@ -870,6 +870,7 @@ private struct BubbleAccessibilityModifier: ViewModifier {
 
 struct ChatRichTextView: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
+  @Environment(\.catbirdTheme) private var catbirdTheme
   let attributedText: AttributedString
   let isCurrentUser: Bool
 
@@ -884,22 +885,14 @@ struct ChatRichTextView: View {
   }
 
   private var styledAttributedText: AttributedString {
-    var text = attributedText
-    let defaultColor: Color = isCurrentUser ? .white : .primary
-    let linkColor: Color = isCurrentUser ? .white : .accentColor
-
-    for run in Array(text.runs) {
-      let range = run.range
-
-      if run.link == nil {
-        text[range].foregroundColor = defaultColor
-      } else {
-        text[range].foregroundColor = linkColor
-        text[range].underlineStyle = text[range].underlineStyle ?? .single
-      }
-    }
-
-    return text
+    // The outgoing bubble is accent-filled, so its mentions stay in the bubble's text color.
+    let textColor: Color = isCurrentUser ? .white : .primary
+    return ChatRichTextStyle.apply(
+      to: attributedText,
+      textColor: textColor,
+      linkColor: isCurrentUser ? .white : .accentColor,
+      mentionColor: isCurrentUser ? textColor : catbirdTheme.accentText
+    )
   }
 }
 

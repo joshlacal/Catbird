@@ -16,11 +16,8 @@ extension ModerationUI {
 }
 
 extension ModerationDecision {
+  // periphery:ignore - used by the moderation tests.
   var isEmpty: Bool { causes.isEmpty }
-}
-
-extension ModerationOptions {
-  var isAuthenticated: Bool { userDid != nil }
 }
 
 extension InterpretedLabelValueDefinition {

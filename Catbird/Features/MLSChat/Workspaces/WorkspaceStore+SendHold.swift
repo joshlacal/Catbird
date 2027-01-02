@@ -1,4 +1,5 @@
 import CatbirdMLSCore
+import CatbirdShared
 import Foundation
 
 /// Why a message to a workspace channel was not sent.
@@ -105,6 +106,7 @@ extension WorkspaceStore {
     let channels = workspaces.flatMap { $0.channels.map(\.conversationId) }
     guard let boundAccountDID, !channels.isEmpty else { return }
     settings.rememberWorkspaceChannels(channels, for: boundAccountDID)
+    ChannelPushNameCache.update(from: workspaces, accountDID: boundAccountDID)
   }
 }
 

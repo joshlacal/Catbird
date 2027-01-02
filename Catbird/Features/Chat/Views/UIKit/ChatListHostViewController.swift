@@ -121,6 +121,7 @@
     var sessionObserver: UIKitStateObserver<ChatTabSessionController>?
     var shellEnvironmentObserver: UIKitStateObserver<CatbirdShellEnvironment>?
     var workspaceStoreObserver: UIKitStateObserver<WorkspaceStore>?
+    var pendingWorkspaceRevealConvoID: String?
     var mlsLeftToken: NSObjectProtocol?
     var mlsDeletedToken: NSObjectProtocol?
     private var traitRegistration: (any UITraitChangeRegistration)?
