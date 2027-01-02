@@ -1087,10 +1087,15 @@ struct EncryptedChatBackupsTests {
     #expect(!siblingCopy.lowercased().contains("epoch"))
 
     let holdError = CatbirdMLS.MlsError.Internal(
-      message: "purgeMailbox refused (HTTP 401 NotAuthorized): pending device notice hold incomplete"
+      message: "purgeMailbox refused (HTTP 401 NotAuthorized): pending device recovery hold is not complete"
     )
     let holdCopy = BackupHubViewModel.startFreshErrorMessage(for: holdError, approvalState: askApproverState)
-    #expect(holdCopy.contains("one-hour waiting period"))
+    #expect(holdCopy.hasPrefix("Nothing was deleted."))
+    #expect(holdCopy.contains("waiting period"))
+    #expect(holdCopy.contains("MacBook Pro"))
+    #expect(
+      holdCopy.contains(
+        DeviceApprovalCopy.formatted(holdDate, now: Date(), locale: .current, timeZone: .current)))
     #expect(!holdCopy.lowercased().contains("labyrinth"))
 
     let rawProtocolError = CatbirdMLS.MlsError.Internal(
@@ -1120,10 +1125,58 @@ struct EncryptedChatBackupsTests {
 
     let prompt = StartFreshBackupPrompt(isPendingDeviceApproval: true, approvalState: askApproverState)
     #expect(prompt.message.contains("MacBook Pro"))
-    #expect(prompt.message.contains("an hour later"))
-    #expect(prompt.message.contains("can’t be undone"))
     #expect(!prompt.message.lowercased().contains("labyrinth"))
     #expect(!prompt.message.lowercased().contains("epoch"))
+  }
+
+  @Test("Start fresh offers no delete button until the waiting period ends")
+  func startFreshPromptWaitsForTheHold() {
+    let now = Date(timeIntervalSince1970: 1_795_000_000)
+    let holdEnds = now.addingTimeInterval(23 * 3600)
+    let when = DeviceApprovalCopy.formatted(holdEnds, now: now, locale: .current, timeZone: .current)
+    let state = DeviceApprovalState.noApprover(holdEndsAt: holdEnds)
+
+    let waiting = StartFreshBackupPrompt(isPendingDeviceApproval: true, approvalState: state, now: now)
+    #expect(waiting.title.contains(when))
+    #expect(waiting.message.contains("stays as it is"))
+    #expect(!waiting.message.contains("permanently deletes"))
+    #expect(waiting.destructiveTitle == nil)
+    #expect(StartFreshBackupPrompt.waitingNote(for: state, now: now).contains(when))
+
+    let done = StartFreshBackupPrompt(isPendingDeviceApproval: true, approvalState: state, now: holdEnds)
+    #expect(done.message.contains("permanently deletes"))
+    #expect(done.message.contains("can’t be undone"))
+    #expect(done.destructiveTitle != nil)
+
+    // An approved device, or one whose state hasn't loaded, isn't held back by the app.
+    for prompt in [
+      StartFreshBackupPrompt(isPendingDeviceApproval: false, approvalState: state, now: now),
+      StartFreshBackupPrompt(isPendingDeviceApproval: true, approvalState: nil, now: now)
+    ] {
+      #expect(prompt.waitEndsAt == nil)
+      #expect(prompt.message.contains("can’t be undone"))
+      #expect(prompt.destructiveTitle != nil)
+    }
+    let unknown = StartFreshBackupPrompt.waitingNote(for: nil, now: now)
+    #expect(unknown.contains("24 hours"))
+    #expect(unknown.contains("an hour otherwise"))
+  }
+
+  @Test("Start fresh says nothing was deleted only when the server refused the deletion itself")
+  func startFreshRefusalClaimsNothingDeletedOnlyForThePurge() {
+    let state = DeviceApprovalState.noApprover(holdEndsAt: Date().addingTimeInterval(1800))
+    let detail = "(HTTP 401 NotAuthorized): pending device recovery hold is not complete"
+    let purge = BackupHubViewModel.startFreshErrorMessage(
+      for: CatbirdMLS.MlsError.Internal(message: "purgeMailbox refused \(detail)"),
+      approvalState: state
+    )
+    let publish = BackupHubViewModel.startFreshErrorMessage(
+      for: CatbirdMLS.MlsError.Internal(message: "publishEpochHead refused \(detail)"),
+      approvalState: state
+    )
+    #expect(purge.contains("Nothing was deleted"))
+    #expect(!publish.contains("Nothing was deleted"))
+    #expect(publish.contains("waiting period"))
   }
 
   @Test("A refused backup step on a pending device says when setup can finish instead of the raw refusal")
@@ -1138,7 +1191,7 @@ struct EncryptedChatBackupsTests {
       approvalState: .noApprover(holdEndsAt: holdEnds),
       isPendingDeviceApproval: true
     )
-    #expect(waiting?.contains("one-hour waiting period") == true)
+    #expect(waiting?.contains("waiting period") == true)
     #expect(waiting?.contains(holdEnds.formatted(date: .omitted, time: .shortened)) == true)
     #expect(waiting?.lowercased().contains("labyrinth") == false)
     #expect(waiting?.lowercased().contains("refused access") == false)
@@ -1187,7 +1240,8 @@ struct EncryptedChatBackupsTests {
       for: refused,
       approvalState: .noApprover(holdEndsAt: holdEnds)
     )
-    #expect(startFresh.contains("one-hour waiting period"))
+    #expect(startFresh.contains("waiting period"))
+    #expect(!startFresh.contains("Nothing was deleted"))
   }
 
   @Test("A removed device is told it was removed, not to keep waiting")

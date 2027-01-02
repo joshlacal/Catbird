@@ -299,9 +299,7 @@ struct RestoreBackupSheet: View {
         .fixedSize(horizontal: false, vertical: true)
 
         if viewModel.isPendingDeviceApproval {
-          Text(
-            "For your account’s safety, a new device that starts fresh joins your encrypted chats an hour later, and your other devices are alerted so they can remove it."
-          )
+          Text(StartFreshBackupPrompt.waitingNote(for: viewModel.approvalState))
           .appFont(AppTextRole.caption)
           .foregroundStyle(catbirdTheme.text(.tertiary))
           .fixedSize(horizontal: false, vertical: true)
