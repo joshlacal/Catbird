@@ -23,6 +23,7 @@ enum BackupVerificationFailure: Error, Equatable, Sendable {
 /// so CAR writes, deletions, and chunked SHA-256 verification never block `@MainActor`.
 actor BackupFileIOActor {
   static let defaultChunkSize = 256 * 1024 // 256 KiB
+  private let logger = Logger(subsystem: "blue.catbird", category: "BackupFileIOActor")
 
   /// Reports whether the current execution is on the main thread (used by unit tests).
   func isRunningOnMainThread() -> Bool {
@@ -38,8 +39,10 @@ actor BackupFileIOActor {
   ) throws -> BackupWriteResult {
     try Task.checkCancellation()
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    LocalCacheFileProtection.protect(directory, logger: logger)
     let fileURL = directory.appendingPathComponent(filename)
     try data.write(to: fileURL, options: [.atomic])
+    LocalCacheFileProtection.protect(fileURL, logger: logger)
     try Task.checkCancellation()
 
     let digest = SHA256.hash(data: data)
