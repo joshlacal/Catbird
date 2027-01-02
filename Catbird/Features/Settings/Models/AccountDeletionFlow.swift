@@ -880,7 +880,8 @@ struct AccountDeletionCoordinator {
 
   static func resolveAuthTokensForRevocation(
     forDID did: String,
-    explicitToken: String?
+    explicitToken: String?,
+    storageOverride: KeychainStorage? = nil
   ) async -> [String] {
     var tokens: [String] = []
     func appendUnique(_ candidate: String?) {
@@ -893,49 +894,27 @@ struct AccountDeletionCoordinator {
 
     appendUnique(explicitToken)
 
-    #if targetEnvironment(simulator)
-      let accessGroup: String? = nil
-    #else
-      let accessGroup: String? = KeychainPlatformKeyStore.resolvedAccessGroup(suffix: "blue.catbird.shared")
-    #endif
+    let storage: KeychainStorage
+    if let storageOverride {
+      storage = storageOverride
+    } else {
+      #if targetEnvironment(simulator)
+        let accessGroup: String? = nil
+      #else
+        let accessGroup: String? = KeychainPlatformKeyStore.resolvedAccessGroup(suffix: "blue.catbird.shared")
+      #endif
+      storage = KeychainStorage(namespace: "blue.catbird", accessGroup: accessGroup)
+    }
 
-    let storage = KeychainStorage(namespace: "blue.catbird", accessGroup: accessGroup)
     if let session = try? await storage.getSession(for: did) {
       appendUnique(session.accessToken)
     }
 
-    for accountKey in ["blue.catbird.gatewaySession.\(did)", "gatewaySession.\(did)"] {
-      appendUnique(readGenericPasswordUTF8(account: accountKey, accessGroup: accessGroup))
-      if accessGroup != nil {
-        appendUnique(readGenericPasswordUTF8(account: accountKey, accessGroup: nil))
-      }
+    if let gatewaySession = try? await storage.getGatewaySession(for: did) {
+      appendUnique(gatewaySession)
     }
 
     return tokens
-  }
-
-  private static func readGenericPasswordUTF8(account: String, accessGroup: String?) -> String? {
-    var query: [String: Any] = [
-      kSecClass as String: kSecClassGenericPassword,
-      kSecAttrAccount as String: account,
-      kSecReturnData as String: true,
-      kSecMatchLimit as String: kSecMatchLimitOne
-    ]
-    if let accessGroup, !accessGroup.isEmpty {
-      query[kSecAttrAccessGroup as String] = accessGroup
-    }
-    #if os(macOS)
-      query[kSecUseDataProtectionKeychain as String] = true
-    #endif
-    var item: CFTypeRef?
-    let status = SecItemCopyMatching(query as CFDictionary, &item)
-    guard status == errSecSuccess,
-      let data = item as? Data,
-      let text = String(data: data, encoding: .utf8)
-    else {
-      return nil
-    }
-    return text
   }
 
   private static func revokeNestGatewaySession(forDID did: String, tokens: [String]) async {
