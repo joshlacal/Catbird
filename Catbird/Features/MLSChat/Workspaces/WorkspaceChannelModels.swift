@@ -178,7 +178,7 @@ enum WorkspaceChannelStatusBanner: Equatable, Sendable, Identifiable {
     case .channelUnlinked:
       return String(
         localized:
-          "This channel is no longer listed in the workspace directory. Existing members can still read and message here.",
+          "This channel is no longer listed in the workspace directory. You can read it, but new messages are held because its members can’t be checked.",
         comment: "Body for channel unlinked banner."
       )
     case .unverifiedWorkspaceBinding(let reason):

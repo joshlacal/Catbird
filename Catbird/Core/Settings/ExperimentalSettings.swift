@@ -174,13 +174,20 @@ final class ExperimentalSettings {
   }
 
   /// Adds to the account's list of chats that are workspace channels, so that a message sent
-  /// before workspaces load is still checked.
+  /// before workspaces load is still checked. An empty list records that workspaces have loaded.
   func rememberWorkspaceChannels(_ conversationIDs: [String], for accountDID: String) {
-    guard !conversationIDs.isEmpty, let hash = accountHash(for: accountDID) else { return }
+    guard let hash = accountHash(for: accountDID) else { return }
     let key = Self.workspaceChannelsKeyPrefix + hash
-    let known = Set(standardDefaults.stringArray(forKey: key) ?? [])
+    let stored = standardDefaults.stringArray(forKey: key)
+    let known = Set(stored ?? [])
     let updated = known.union(conversationIDs)
-    if updated != known { standardDefaults.set(updated.sorted(), forKey: key) }
+    if stored == nil || updated != known { standardDefaults.set(updated.sorted(), forKey: key) }
+  }
+
+  /// Whether workspaces have ever loaded for this account on this device.
+  func hasLoadedWorkspaceChannels(for accountDID: String) -> Bool {
+    guard let hash = accountHash(for: accountDID) else { return false }
+    return standardDefaults.object(forKey: Self.workspaceChannelsKeyPrefix + hash) != nil
   }
 
   func isKnownWorkspaceChannel(_ conversationID: String, for accountDID: String) -> Bool {

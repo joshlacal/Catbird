@@ -43,9 +43,11 @@ extension WorkspaceStore {
   /// Conversations that are not workspace channels always pass.
   func requireNoDepartedMembers(appState: AppState, conversationID: String, now: Date = Date()) async throws {
     if channelContext(for: conversationID) == nil {
-      guard settings.isKnownWorkspaceChannel(conversationID, for: appState.userDID) else { return }
       // Siri and the share sheet can send before workspaces have loaded.
-      if lastDiscoveredAt == nil { await refreshIfPermitted(appState: appState) }
+      let isKnown = settings.isKnownWorkspaceChannel(conversationID, for: appState.userDID)
+      let neverLoaded = !settings.hasLoadedWorkspaceChannels(for: appState.userDID)
+      if lastDiscoveredAt == nil, isKnown || neverLoaded { await refreshIfPermitted(appState: appState) }
+      guard settings.isKnownWorkspaceChannel(conversationID, for: appState.userDID) else { return }
     }
     guard let context = channelContext(for: conversationID) else {
       // A channel whose workspace is gone or can't be loaded has no member list to check.
@@ -75,9 +77,10 @@ extension WorkspaceStore {
     context: WorkspaceChannelContext
   ) async -> [String]? {
     let (workspace, channel) = (context.workspace, context.channel)
-    guard let report = await inspectDrift(appState: appState, workspace: workspace, channel: channel) else {
-      return nil
-    }
+    // A channel the workspace doesn't list also reports nobody to remove, which proves nothing.
+    guard let report = await inspectDrift(appState: appState, workspace: workspace, channel: channel),
+      report.bindingStatus == .verified
+    else { return nil }
     let departed = report.membersToRemove
     let viewerDID = sessionResolution.effectiveMLSActorDID ?? appState.userDID
     guard context.shouldAutoInspectDrift, Self.shouldRemoveAutomatically(departed, viewerDID: viewerDID),
@@ -85,7 +88,15 @@ extension WorkspaceStore {
     else { return departed }
     await reconcileDrift(appState: appState, workspace: workspace, channel: channel, isAutomatic: true)
     let recheck = await inspectDrift(appState: appState, workspace: workspace, channel: channel)
-    return recheck?.membersToRemove ?? departed
+    guard let recheck, recheck.bindingStatus == .verified else { return departed }
+    return recheck.membersToRemove
+  }
+
+  /// Keeps the saved list of channels complete however a channel was added: loaded, created or joined.
+  func rememberWorkspaceChannels() {
+    let channels = workspaces.flatMap { $0.channels.map(\.conversationId) }
+    guard let boundAccountDID, !channels.isEmpty else { return }
+    settings.rememberWorkspaceChannels(channels, for: boundAccountDID)
   }
 }
 
@@ -100,9 +111,12 @@ extension MLSClientCoordinator {
     text: String
   ) async throws -> MessageRow {
     let shared = AppStateManager.shared.lifecycle.appState
+    // A group account's channels can be held by the personal account that acts for it.
+    let accounts = [appState, appState?.effectiveMLSAppState, shared, shared?.effectiveMLSAppState].compactMap { $0 }
     let owner =
-      [appState, shared].compactMap { $0 }.first { $0.workspaceStore.channelContext(for: conversationId) != nil }
-      ?? appState ?? shared
+      accounts.first { $0.workspaceStore.channelContext(for: conversationId) != nil }
+      ?? accounts.first { $0.workspaceStore.settings.isKnownWorkspaceChannel(conversationId, for: $0.userDID) }
+      ?? accounts.first
     if let owner {
       try await owner.workspaceStore.requireNoDepartedMembers(appState: owner, conversationID: conversationId)
     }

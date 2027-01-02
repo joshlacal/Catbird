@@ -23,6 +23,7 @@ struct WorkspaceSendHoldTests {
   private final class Host {
     var departed: [String] = []
     var reachable = true
+    var binding: WorkspaceBindingStatus = .verified
     var removalWorks = true
     var checks = 0
     var removals = 0
@@ -121,12 +122,33 @@ struct WorkspaceSendHoldTests {
     let setup = await makeStore(role: .member)
     try await setup.store.requireNoDepartedMembers(appState: setup.appState, conversationID: "direct-chat")
     #expect(setup.host.checks == 0)
-    setup.store.settings.rememberWorkspaceChannels([setup.channel], for: Fixtures.personalDID)
     setup.store.workspaces = []
     setup.store.lastDiscoveredAt = Date()
     await #expect(throws: ChannelSendHold.membershipUnchecked) {
       try await setup.store.requireNoDepartedMembers(appState: setup.appState, conversationID: setup.channel)
     }
+  }
+
+  @Test("A channel its workspace doesn't list is held, because nobody can be checked")
+  func unlistedChannel() async {
+    let setup = await makeStore(role: .member)
+    setup.host.binding = .channelUnlinked
+    await #expect(throws: ChannelSendHold.membershipUnchecked) {
+      try await setup.store.requireNoDepartedMembers(appState: setup.appState, conversationID: setup.channel)
+    }
+  }
+
+  @Test("A channel is remembered as soon as it is added, not only after the next refresh")
+  func remembersAddedChannel() async {
+    let setup = await makeStore(role: .admin)
+    let workspace = setup.store.workspaces[0]
+    setup.store.workspaces = []
+    #expect(!setup.store.settings.isKnownWorkspaceChannel("new-channel", for: Fixtures.personalDID))
+    var channel = workspace.channels[0]
+    channel.conversationId = "new-channel"
+    setup.store.upsertWorkspace(workspace)
+    setup.store.appendChannel(channel, toWorkspace: workspace.groupDid)
+    #expect(setup.store.settings.isKnownWorkspaceChannel("new-channel", for: Fixtures.personalDID))
   }
 
   private func makeStore(role: MemberRole) async -> Setup {
@@ -142,7 +164,7 @@ struct WorkspaceSendHoldTests {
         conversationId: target.conversationId,
         channelSpaceUri: target.channelSpaceUri,
         channelRkey: target.channelRkey,
-        bindingStatus: .verified,
+        bindingStatus: host.binding,
         membersToRemove: host.departed,
         roleUpdates: [],
         inviteLinkRotationNeeded: !host.departed.isEmpty,

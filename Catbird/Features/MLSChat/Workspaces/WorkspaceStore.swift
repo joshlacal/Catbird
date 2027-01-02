@@ -9,7 +9,9 @@ import Observation
 @MainActor
 @Observable
 final class WorkspaceStore {
-  var workspaces: [WorkspaceSummary] = []
+  var workspaces: [WorkspaceSummary] = [] {
+    didSet { rememberWorkspaceChannels() }
+  }
   var groupsWithoutChannels: [JoinedGroupWithoutChannels] = []
   var selection: WorkspaceSelection = .directMessages
   var sessionResolution: WorkspaceSessionIdentityResolution = .personal(actorDid: "")
@@ -230,8 +232,7 @@ final class WorkspaceStore {
     do {
       let result = try await operations.discoverJoinedGroupsPartitioned(appState)
       applyDiscoveryResult(result)
-      settings.rememberWorkspaceChannels(
-        result.workspaces.flatMap { $0.channels.map(\.conversationId) }, for: appState.userDID)
+      settings.rememberWorkspaceChannels([], for: appState.userDID)
       Task { await self.retryPendingJoins(appState: appState) }
       await syncLocalBlockedDids(appState: appState)
       lastDiscoveredAt = Date()
