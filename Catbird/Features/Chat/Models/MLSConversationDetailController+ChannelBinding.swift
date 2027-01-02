@@ -13,11 +13,9 @@ extension MLSConversationDetailController {
       try? await Task.sleep(for: .seconds(3))
       guard !Task.isCancelled, appState.userDID == expectedUserDID else { return }
       let effectiveState = appState.effectiveMLSAppState
-      let owningStore =
-        appState.workspaceStore.channelContext(for: conversationId) != nil
-        ? appState.workspaceStore
-        : effectiveState.workspaceStore
-      await owningStore.refreshIfPermitted(appState: appState)
+      // Each store is reloaded with its own account, never another account's.
+      let owner = appState.workspaceStore.channelContext(for: conversationId) != nil ? appState : effectiveState
+      await owner.workspaceStore.refreshIfPermitted(appState: owner)
       workspaceChannelContext =
         appState.workspaceStore.channelContext(for: conversationId)
         ?? effectiveState.workspaceStore.channelContext(for: conversationId)

@@ -153,8 +153,10 @@ extension WorkspaceStore {
         .filter { channelIDs.contains($0.conversationID) }
         .map { ($0.conversationID, $0.unreadCount) }
     )
-    // Saved channels too, so that channels stay out of the direct message list before workspaces load.
-    guard let boundAccountDID else { return channelIDs }
+    // Until workspaces have loaded once, fall back to the saved list so channels don't show up as direct
+    // messages. After that only the live list counts, so a workspace can't keep a chat hidden once it stops
+    // listing it.
+    guard lastDiscoveredAt == nil, let boundAccountDID else { return channelIDs }
     return channelIDs.union(settings.knownWorkspaceChannels(for: boundAccountDID))
   }
 
