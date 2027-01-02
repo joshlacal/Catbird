@@ -18,6 +18,11 @@ final class WorkspaceMembersModel {
       WorkspaceOperations.liveDenyJoinRequest
     var remove: @MainActor @Sendable (AppState, WorkspaceSummary, WorkspaceMemberItem) async throws -> Void =
       WorkspaceOperations.liveRemoveWorkspaceMember
+    var listRoleIDs: @MainActor @Sendable (AppState, WorkspaceSummary) async throws -> Set<String> =
+      WorkspaceOperations.liveListWorkspaceRoleIDs
+    var setRole:
+      @MainActor @Sendable (AppState, WorkspaceSummary, String, WorkspaceAssignableRole) async throws -> Void =
+        WorkspaceOperations.liveSetWorkspaceRole
   }
 
   enum LoadState: Equatable {
@@ -33,6 +38,8 @@ final class WorkspaceMembersModel {
   /// The approval queue is only for people whose role allows it; a refusal hides the section.
   private(set) var canSeeRequests = false
   private(set) var busyDIDs: Set<String> = []
+  /// The roles the group defines. Read only for admins, who can give them out.
+  private(set) var definedRoles: Set<String> = []
   var actionError: String?
 
   @ObservationIgnored private let operations: Operations
@@ -78,6 +85,33 @@ final class WorkspaceMembersModel {
       logger.info("Join requests unavailable: \(error.localizedDescription, privacy: .public)")
       requests = []
       canSeeRequests = false
+    }
+  }
+
+  func loadRoles(appState: AppState, workspace: WorkspaceSummary) async {
+    do {
+      definedRoles = try await operations.listRoleIDs(appState, workspace)
+    } catch {
+      // Admin and member exist in every workspace, so those stay on offer.
+      logger.info("Role list unavailable: \(error.localizedDescription, privacy: .public)")
+      definedRoles = []
+    }
+  }
+
+  func setRole(
+    _ role: WorkspaceAssignableRole,
+    for member: WorkspaceMemberItem,
+    appState: AppState,
+    workspace: WorkspaceSummary
+  ) async {
+    await act(on: member.did, action: String(localized: "change this role", comment: "Error action.")) {
+      // Channel roles follow the workspace role, so the next message checks members again.
+      defer { appState.workspaceStore.cleanMembershipCheckByConversationID = [:] }
+      try await self.operations.setRole(appState, workspace, member.did, role)
+      if let index = self.members.firstIndex(where: { $0.did == member.did }) {
+        self.members[index] = WorkspaceMemberItem(
+          did: member.did, handle: member.handle, roles: role.roles(replacing: member.roles))
+      }
     }
   }
 

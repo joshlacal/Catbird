@@ -341,7 +341,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     }
   }
 
-    private var resolvedTheme: CatbirdThemeColors {
+    var resolvedTheme: CatbirdThemeColors {
       CatbirdThemeColors.resolve(
         themeManager: appState?.themeManager,
         colorScheme: ColorScheme(traitCollection.userInterfaceStyle) ?? .light,

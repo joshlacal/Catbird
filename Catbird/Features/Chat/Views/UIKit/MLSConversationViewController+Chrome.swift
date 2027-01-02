@@ -18,6 +18,10 @@
       return context.map { "#\($0.channel.name)" }
     }
 
+    private var isWorkspaceChannelScreen: Bool {
+      self.controller.workspaceChannelContext != nil || self.workspaceChannelTitle != nil
+    }
+
     var headerTitle: String {
       if let workspaceChannelTitle { return workspaceChannelTitle }
       return self.controller.displayTitle(
@@ -90,7 +94,9 @@
       let primaryActions = self.makePrimaryTrailingActions()
       let moderationMenu = self.makeModerationMenu()
       let leaveAction = UIAction(
-        title: String(localized: "Leave Conversation", comment: "Leave encrypted conversation"),
+        title: self.isWorkspaceChannelScreen
+          ? String(localized: "Leave Channel", comment: "Leaves a workspace channel")
+          : String(localized: "Leave Conversation", comment: "Leave encrypted conversation"),
         image: UIImage(systemName: "rectangle.portrait.and.arrow.right"),
         attributes: .destructive
       ) { [weak self] _ in
@@ -124,7 +130,9 @@
         self?.presentSharedMediaGallery()
       }
       let infoAction = UIAction(
-        title: String(localized: "Chat Info & Metadata", comment: "MLS menu item to open chat info"),
+        title: self.isWorkspaceChannelScreen
+          ? String(localized: "Channel Info", comment: "Title of the workspace channel info screen")
+          : String(localized: "Chat Info & Metadata", comment: "MLS menu item to open chat info"),
         image: UIImage(systemName: "info.circle")
       ) { [weak self] _ in
         self?.presentGroupInfoSheet()

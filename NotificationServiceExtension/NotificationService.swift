@@ -602,7 +602,7 @@ class NotificationService: UNNotificationServiceExtension {
     "mls-\(wake.recipientAccountHash.lowercased().prefix(16))-\(conversationId)"
   }
 
-  private static func applyFallback(to content: UNMutableNotificationContent, wake: PushWakePayload) {
+  static func applyFallback(to content: UNMutableNotificationContent, wake: PushWakePayload) {
     content.title = wake.kind.contains("request")
       ? String(localized: "Message Request", comment: "Notification title for an incoming chat message request.")
       : "Catbird"
@@ -784,14 +784,17 @@ class NotificationService: UNNotificationServiceExtension {
   static func incomingMessageIntent(
     preview: NotificationPreview,
     senderName: String,
-    senderAvatar: Data? = nil
+    senderAvatar: Data? = nil,
+    channel: ChannelPushName? = nil
   ) -> INSendMessageIntent {
     let senderId = preview.senderDid.isEmpty ? preview.conversationId : canonicalRootDID(preview.senderDid)
     return incomingMessageIntent(
       senderID: senderId,
       senderName: senderName,
       conversationID: preview.conversationId,
-      groupTitle: preview.groupTitle,
+      groupTitle: ChatPushHeading.make(
+        senderName: senderName, groupTitle: preview.groupTitle, channel: channel
+      ).groupName,
       senderAvatar: senderAvatar
     )
   }
@@ -828,21 +831,6 @@ class NotificationService: UNNotificationServiceExtension {
   /// The chat server's wake for a device that just enrolled on the account and waits for
   /// approval. Its `conversationId` carries the new device's id.
   static let deviceAddedWakeKind = "deviceAdded"
-
-  /// The chat server's wake for an entry that is not an application message: a commit, device
-  /// add, leaf recovery or other group change (`controlTransition` in `blue.catbird.push.deliver`).
-  static let controlTransitionWakeKind = "controlTransition"
-
-  /// Whether a wake is for a group change rather than a message, in any spelling the gateway or
-  /// an older client has used for it.
-  static func isControlOnlyWake(_ wake: PushWakePayload) -> Bool {
-    switch wake.kind.trimmingCharacters(in: .whitespacesAndNewlines) {
-    case controlTransitionWakeKind, "control_transition", "control-transition":
-      return true
-    default:
-      return false
-    }
-  }
 
   /// "A new device signed in", produced via the shared Rust `catbird-mls` push processor
   /// with what the app needs to open the account's chats, where the waiting device can be
@@ -886,22 +874,6 @@ class NotificationService: UNNotificationServiceExtension {
     return base
   }
 
-  /// "New encrypted message", with what the app needs to open the conversation and nothing
-  /// from the message itself.
-  static func genericChatNotification(
-    base: UNMutableNotificationContent,
-    wake: PushWakePayload
-  ) -> UNNotificationContent {
-    Self.applyFallback(to: base, wake: wake)
-    var info = base.userInfo
-    info["type"] = wake.kind.contains("request") ? "mls_message_request" : "mls_message"
-    info["protocol_version"] = "2"
-    info["convo_id"] = wake.conversationId
-    info["recipient_account"] = wake.recipientAccountHash
-    base.userInfo = info
-    return base
-  }
-
   static func buildCommunicationNotification(
     base: UNMutableNotificationContent,
     preview: NotificationPreview,
@@ -909,8 +881,11 @@ class NotificationService: UNNotificationServiceExtension {
     recipientAccountDID: String? = nil,
     cachedSenderName: String? = nil,
     senderAvatar: Data? = nil,
+    channel: ChannelPushName? = nil,
     hasFilteringEntitlement: Bool = NotificationService.hasManagedNotificationFilteringEntitlement
   ) -> UNNotificationContent {
+    let channel = channel ?? ChannelPushNameCache.name(
+      conversationID: wake.conversationId, accountDID: recipientAccountDID)
     // The engine returns text only for a message it decrypted and whose sender leaf matches a
     // DID-rooted device key. `receiptVerified` is false when that message came from the wake
     // alone, with no sequencer receipt fetched: it is shown, and the app syncs it for real on
@@ -918,7 +893,7 @@ class NotificationService: UNNotificationServiceExtension {
     // A control wake never carries a message, whatever the engine made of it.
     if let early = Self.preDecryptChannelOrControlNotification(
       base: base, preview: preview,
-      wake: wake,
+      wake: wake, channel: channel,
       hasFilteringEntitlement: hasFilteringEntitlement
     ) {
       return early
@@ -946,11 +921,12 @@ class NotificationService: UNNotificationServiceExtension {
     }
 
     let senderName = Self.senderName(preview: preview, cachedSenderName: cachedSenderName)
-    base.title = preview.groupTitle ?? senderName
-    // In a named group the title is the group, so the sender goes on the second line.
-    if preview.groupTitle != nil, senderName != "Catbird" {
-      base.subtitle = senderName
-    }
+    let heading = ChatPushHeading.make(
+      senderName: senderName == "Catbird" && (preview.groupTitle != nil || channel != nil)
+        ? nil : senderName,
+      groupTitle: preview.groupTitle, channel: channel)
+    base.title = heading.title
+    if let subtitle = heading.subtitle { base.subtitle = subtitle }
     base.body = body
     base.threadIdentifier = mlsThreadIdentifier(for: wake, conversationId: preview.conversationId)
     base.categoryIdentifier = "MLS_MESSAGE"
@@ -964,7 +940,7 @@ class NotificationService: UNNotificationServiceExtension {
     base.userInfo = info
 
     let intent = Self.incomingMessageIntent(
-      preview: preview, senderName: senderName, senderAvatar: senderAvatar)
+      preview: preview, senderName: senderName, senderAvatar: senderAvatar, channel: channel)
     return (try? base.updating(from: intent)) ?? base
   }
 }

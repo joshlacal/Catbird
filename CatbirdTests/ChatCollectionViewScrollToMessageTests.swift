@@ -142,7 +142,7 @@
       let performer = MLSMessageActionPerformer(
         edit: { _, _, _ in },
         unsend: { _, _ in },
-        listMessages: { _, _, beforeSeq in
+        listMessages: { _, beforeSeq, _ in
           pageProvider.nextPage(beforeSeq: beforeSeq)
         }
       )

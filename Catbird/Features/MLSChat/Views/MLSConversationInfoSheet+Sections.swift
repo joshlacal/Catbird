@@ -25,14 +25,7 @@
           }
           .accessibilityIdentifier("chatInfo.sharedMediaAndLinks")
         }
-        Toggle(isOn: Binding(get: { isMuted }, set: { _ in onToggleMute() })) {
-          Label {
-            Text("Mute Notifications", comment: "Toggle that mutes an encrypted chat")
-          } icon: {
-            Image(systemName: "bell.slash")
-          }
-        }
-        .accessibilityIdentifier("chatInfo.mute")
+        muteToggle
         if members.count == 1, let peer = members.first {
           Button {
             onStartGroup(peer)
@@ -52,7 +45,7 @@
           confirmingLeave = true
         } label: {
           Label {
-            Text("Leave Chat", comment: "Leaves an encrypted chat")
+            leaveLabel
           } icon: {
             Image(systemName: "rectangle.portrait.and.arrow.right")
           }

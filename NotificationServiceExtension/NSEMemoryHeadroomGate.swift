@@ -284,7 +284,9 @@ extension NotificationService {
         intent: Self.incomingMessageIntent(
           preview: preview,
           senderName: Self.senderName(preview: preview, cachedSenderName: cachedSenderName),
-          senderAvatar: senderAvatar
+          senderAvatar: senderAvatar,
+          channel: ChannelPushNameCache.name(
+            conversationID: wake.conversationId, accountDID: wakeRecipient)
         ),
         recipientAccountHash: recipientAccountHash
       )

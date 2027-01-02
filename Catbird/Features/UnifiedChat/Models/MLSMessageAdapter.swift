@@ -129,6 +129,7 @@ struct MLSMessageAdapter: UnifiedChatMessage {
   }
 
   private let backing: Backing
+  var mentionRoster: ChatMentionLinking.Roster = [:]
 
   private var metadata: MessageMetadata { backing.metadata }
   /// Stable collection-view identity. Equals `id` except for messages that
@@ -665,13 +666,12 @@ struct MLSMessageAdapter: UnifiedChatMessage {
     )
   }
 
-  /// The text as decoded from the row, without the sender's name a status line is shown with.
+  /// The row's text, without the sender's name a status line is shown with.
   var storedText: String { metadata.text }
 
-  var renderSignature: String {
+  var contentSignature: String {
     backing.renderSignature.withLock { cached in
-      if let cached { return cached }
-      let signature = UnifiedChatRenderSignature.makeSignature(for: self)
+      let signature = cached ?? UnifiedChatRenderSignature.makeSignature(for: self)
       cached = signature
       return signature
     }
@@ -739,8 +739,8 @@ struct MLSMessageAdapter: UnifiedChatMessage {
   }
 
   static func == (lhs: MLSMessageAdapter, rhs: MLSMessageAdapter) -> Bool {
-    if lhs.backing === rhs.backing { return true }
-    return lhs.metadata == rhs.metadata
+    if lhs.backing === rhs.backing { return lhs.mentionRoster == rhs.mentionRoster }
+    return lhs.mentionRoster == rhs.mentionRoster && lhs.metadata == rhs.metadata
       && lhs.diffableID == rhs.diffableID
       && lhs.currentUserDID == rhs.currentUserDID
       && lhs.senderProfile == rhs.senderProfile

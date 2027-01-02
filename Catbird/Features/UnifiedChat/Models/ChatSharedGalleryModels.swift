@@ -21,16 +21,6 @@ enum ChatSharedGallerySegment: String, CaseIterable, Identifiable, Sendable {
     }
   }
 
-  var mlsEmbedKinds: [MLSEmbedFilterKind] {
-    switch self {
-    case .media:
-      return MLSMediaGalleryCategory.media.embedKinds
-    case .links:
-      return MLSMediaGalleryCategory.links.embedKinds
-    case .posts:
-      return MLSMediaGalleryCategory.posts.embedKinds
-    }
-  }
 }
 
 /// Concrete payload carried by a `ChatSharedGalleryItem`.

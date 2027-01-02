@@ -27,9 +27,7 @@
     func presentSharedMediaGallery() {
       let dataSource = self.controller.dataSource
       let coordinator = self.appState.mlsCoordinator
-      let title = self.headerTitle
       let galleryHost = MLSSharedGalleryHostSheet(
-        conversationTitle: title,
         loadItems: {
           guard let dataSource else { return [] }
           return await dataSource.loadSharedGalleryItems(coordinator: coordinator)
@@ -233,7 +231,6 @@
 
   /// Async wrapper loading MLS indexed media items into `ChatSharedGalleryView`.
   private struct MLSSharedGalleryHostSheet: View {
-    let conversationTitle: String
     let loadItems: () async -> [ChatSharedGalleryItem]
     let onJumpToMessage: (ChatSharedGalleryItem) -> Void
     let onOpenPostURI: (String) -> Void
@@ -243,7 +240,6 @@
 
     var body: some View {
       ChatSharedGalleryView(
-        conversationTitle: conversationTitle,
         items: items,
         isLoading: isLoading,
         onJumpToMessage: onJumpToMessage,

@@ -8,6 +8,37 @@ import UserNotifications
 /// Notifications delivered for encrypted chat wakes that should not alert anyone: a message
 /// synced from the account's own other device, a control message, or a group change.
 extension NotificationService {
+  /// The chat server's wake for an entry that is not an application message: a commit, device
+  /// add, leaf recovery or other group change (`controlTransition` in `blue.catbird.push.deliver`).
+  static let controlTransitionWakeKind = "controlTransition"
+
+  /// Whether a wake is for a group change rather than a message, in any spelling the gateway or
+  /// an older client has used for it.
+  static func isControlOnlyWake(_ wake: PushWakePayload) -> Bool {
+    switch wake.kind.trimmingCharacters(in: .whitespacesAndNewlines) {
+    case controlTransitionWakeKind, "control_transition", "control-transition":
+      return true
+    default:
+      return false
+    }
+  }
+
+  /// "New encrypted message", with what the app needs to open the conversation and nothing
+  /// from the message itself.
+  static func genericChatNotification(
+    base: UNMutableNotificationContent,
+    wake: PushWakePayload
+  ) -> UNNotificationContent {
+    Self.applyFallback(to: base, wake: wake)
+    var info = base.userInfo
+    info["type"] = wake.kind.contains("request") ? "mls_message_request" : "mls_message"
+    info["protocol_version"] = "2"
+    info["convo_id"] = wake.conversationId
+    info["recipient_account"] = wake.recipientAccountHash
+    base.userInfo = info
+    return base
+  }
+
   static func quietedForOwnSiblingDevice(
     wake: PushWakePayload,
     preview: NotificationPreview,
@@ -52,6 +83,7 @@ extension NotificationService {
     base: UNMutableNotificationContent,
     preview: NotificationPreview,
     wake: PushWakePayload,
+    channel: ChannelPushName? = nil,
     hasFilteringEntitlement: Bool
   ) -> UNNotificationContent? {
     if isControlOnlyWake(wake) {
@@ -69,7 +101,7 @@ extension NotificationService {
       )
     }
     if MLSPushExtensionProcessor.isContentFreeChannelFallback(preview, wake: wake) {
-      return contentFreeChannelNotification(base: base, preview: preview, wake: wake)
+      return contentFreeChannelNotification(base: base, preview: preview, wake: wake, channel: channel)
     }
     return nil
   }
@@ -79,10 +111,13 @@ extension NotificationService {
   static func contentFreeChannelNotification(
     base: UNMutableNotificationContent,
     preview: NotificationPreview,
-    wake: PushWakePayload
+    wake: PushWakePayload,
+    channel: ChannelPushName? = nil
   ) -> UNNotificationContent {
-    base.title = nonEmpty(preview.groupTitle) ?? "Catbird"
-    base.subtitle = ""
+    let heading = ChatPushHeading.make(
+      senderName: nil, groupTitle: nonEmpty(preview.groupTitle), channel: channel)
+    base.title = heading.title
+    base.subtitle = heading.subtitle ?? ""
     base.body = MLSPushExtensionProcessor.contentFreeChannelFallbackBody
     base.threadIdentifier = mlsThreadIdentifier(for: wake, conversationId: wake.conversationId)
     base.categoryIdentifier = "MLS_MESSAGE"

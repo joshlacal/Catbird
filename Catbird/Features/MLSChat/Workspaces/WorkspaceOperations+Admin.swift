@@ -223,7 +223,7 @@ extension WorkspaceOperations {
   }
 
   @MainActor
-  private static func groupWriter(
+  static func groupWriter(
     appState: AppState,
     workspace: WorkspaceSummary
   ) throws -> WorkspaceGroupWriter {
@@ -242,6 +242,9 @@ extension WorkspaceOperations {
           audience: audience,
           lexiconMethod: WorkspaceGroupWriter.getGroupAuth
         ).token
+      },
+      readToken: { method in
+        try await client.getServiceAuthToken(audience: audience, lexiconMethod: method).token
       }
     )
   }

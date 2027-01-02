@@ -217,10 +217,8 @@ struct MLSInviteAndMembershipBannersView: View {
           "Waiting for Members",
           comment: "Banner title in an encrypted group before any other member joins"
         ),
-        message: Text(
-          "Messages can be sent once at least one other person joins this encrypted group.",
-          comment: "Banner body explaining why sending is paused until another member joins"
-        )
+        message: MLSChannelCopy.waitingForMembersMessage(
+          isChannel: self.controller.workspaceChannelContext != nil)
       )
       if self.controller.isInviteLinkAdmin {
         Button(action: self.onInvitePeople) {

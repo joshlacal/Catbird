@@ -25,7 +25,6 @@
 
     var sharedGallerySheet: some View {
       ChatSharedGalleryView(
-        conversationTitle: conversationTitle,
         items: sharedGalleryItems,
         canLoadOlderHistory: controller.dataSource?.hasMoreMessages ?? false,
         isLoadingOlderHistory: searchState.isLoadingOlderHistory,
@@ -72,10 +71,7 @@
         searchState.isSearching = false
         searchState.updateMatches(hits)
         if let activeHit = searchState.currentMatch {
-          scrollToMessageRequest = ChatScrollToMessageRequest(
-            messageID: activeHit.messageID,
-            highlightQuery: trimmed
-          )
+          scrollToMessageRequest = ChatScrollToMessageRequest(messageID: activeHit.messageID)
         }
       }
     }
@@ -83,10 +79,7 @@
     func stepSearchMatch(direction: Int) {
       let hit = direction < 0 ? searchState.stepPrevious() : searchState.stepNext()
       guard let hit else { return }
-      scrollToMessageRequest = ChatScrollToMessageRequest(
-        messageID: hit.messageID,
-        highlightQuery: searchState.hasActiveQuery ? searchState.query : nil
-      )
+      scrollToMessageRequest = ChatScrollToMessageRequest(messageID: hit.messageID)
     }
 
     func loadOlderHistoryForSearch() {
@@ -101,10 +94,7 @@
           let hits = dataSource.searchLoadedMessages(query: searchState.query)
           searchState.updateMatches(hits, preservingMessageID: preservedID)
           if preservedID == nil, let activeHit = searchState.currentMatch {
-            scrollToMessageRequest = ChatScrollToMessageRequest(
-              messageID: activeHit.messageID,
-              highlightQuery: searchState.query
-            )
+            scrollToMessageRequest = ChatScrollToMessageRequest(messageID: activeHit.messageID)
           }
         }
       }
@@ -120,7 +110,6 @@
 
     func jumpToMessage(
       id messageID: String,
-      highlightQuery: String? = nil,
       scope: ChatMessageJumpScope? = nil
     ) async {
       let expectedSceneID = scope?.sceneID ?? sceneContext.sceneID
@@ -149,10 +138,7 @@
       else {
         return
       }
-      scrollToMessageRequest = ChatScrollToMessageRequest(
-        messageID: messageID,
-        highlightQuery: highlightQuery
-      )
+      scrollToMessageRequest = ChatScrollToMessageRequest(messageID: messageID)
     }
 
     func openSharedGalleryPostURI(_ uri: String) {
@@ -176,7 +162,6 @@
       Task { @MainActor in
         await jumpToMessage(
           id: target.messageID,
-          highlightQuery: target.highlightQuery,
           scope: target.scope
         )
       }

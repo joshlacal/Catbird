@@ -177,15 +177,10 @@ extension MLSConversationDetailController {
   }
 
   var leaveConversationPrompt: LeaveConversationPrompt {
-    LeaveConversationPrompt(
-      title: String(
-        localized: "Leave Encrypted Conversation?",
-        comment: "Alert title confirming leaving an encrypted conversation"
-      ),
-      message: String(
-        localized: "You will stop receiving new encrypted messages in this conversation on this account.",
-        comment: "Alert body confirming leaving an encrypted conversation"
-      ),
+    let isChannel = workspaceChannelContext != nil
+    return LeaveConversationPrompt(
+      title: MLSChannelCopy.leaveTitle(isChannel: isChannel),
+      message: MLSChannelCopy.leaveMessage(isChannel: isChannel),
       confirmButtonTitle: String(
         localized: "Leave",
         comment: "Destructive action confirming leaving an encrypted conversation"

@@ -123,6 +123,9 @@
         onOpenSharedGallery: self.onOpenSharedGallery,
         settings: {
           self.settingsContent
+        },
+        channel: self.controller.workspaceChannelContext.map {
+          MLSConversationInfoChannel(name: $0.channel.name, topic: $0.channel.topic)
         }
       )
       .confirmationDialog(
@@ -216,7 +219,11 @@
             channel: context.channel
           )
         } label: {
-          Label("Channel Members (\(context.workspace.memberCount))", systemImage: "person.2")
+          Label {
+            MLSChannelCopy.membersLabel(rosterDIDs: self.controller.memberDIDs)
+          } icon: {
+            Image(systemName: "person.2")
+          }
         }
         .accessibilityIdentifier("chatInfo.channelMemberDrawer")
 

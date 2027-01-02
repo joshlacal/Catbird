@@ -84,7 +84,56 @@ extension WorkspaceStore {
     }
   }
 
+  /// Selects the workspace whose channel `conversationID` is. False when it is no known channel.
+  @discardableResult
+  func selectWorkspace(owningConversation conversationID: String) -> Bool {
+    guard let workspace = workspace(owningConversation: conversationID) else { return false }
+    if selection != .workspace(workspace.groupDid) { selection = .workspace(workspace.groupDid) }
+    return true
+  }
+
   // MARK: - Unread
+
+  /// Marks a channel read through its newest stored message. False, with a banner, if that failed.
+  @discardableResult
+  func markChannelRead(appState: AppState, conversationID: String) async -> Bool {
+    let accountDID = appState.userDID
+    statusBannerError = nil
+    do {
+      guard let coordinator = await appState.getOrOpenMLSCoordinator() else {
+        throw MlsError.ContextNotInitialized(message: "")
+      }
+      var newestSeq =
+        try await coordinator.listConversations(limit: 200)
+        .first { $0.conversationId == conversationID }?.lastSeq ?? 0
+      if newestSeq <= 0 {
+        newestSeq =
+          try await coordinator.listMessages(conversationId: conversationID, beforeSeq: nil, limit: 1)
+          .first?.seq ?? 0
+      }
+      // A channel with nothing stored has nothing to mark.
+      if newestSeq > 0 {
+        _ = try await coordinator.markConversationRead(
+          conversationId: conversationID, readThroughSeq: newestSeq)
+        try await coordinator.acknowledgeEntriesUpTo(
+          conversationId: conversationID, upToSeq: newestSeq)
+        // Other devices learn of this on their next sync if publishing it fails now.
+        _ = try? await coordinator.advanceReadState(
+          conversationId: conversationID, candidateSeq: UInt64(newestSeq))
+      }
+      guard appState.userDID == accountDID else { return false }
+      clearChannelUnread(conversationID: conversationID)
+      channelMentionCounts[conversationID] = nil
+      appState.updateMLSUnreadCount()
+      appState.stateInvalidationBus.notify(.mlsConversationListChanged)
+      return true
+    } catch {
+      guard appState.userDID == accountDID else { return false }
+      logger.error("Failed to mark channel read: \(error.localizedDescription, privacy: .public)")
+      statusBannerError = ChatFailureMessage.text(for: error, context: .markAsRead)
+      return false
+    }
+  }
 
   /// Takes each channel's unread count from the conversation list, which already tracks them.
   func applyChannelUnreadCounts(from counts: some Sequence<(String, Int)>) {

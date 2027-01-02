@@ -27,11 +27,9 @@ struct ChatSearchAndGalleryTests {
     #expect(state.stepNext() == nil)
 
     let hits = [
-      ChatSearchMatch(messageID: "m3", seq: 3, sentAt: baseDate, senderName: "Alice", snippet: "sunset 3"),
-      ChatSearchMatch(
-        messageID: "m2", seq: 2, sentAt: baseDate.addingTimeInterval(-60), senderName: "Bob", snippet: "sunset 2"),
-      ChatSearchMatch(
-        messageID: "m1", seq: 1, sentAt: baseDate.addingTimeInterval(-120), senderName: "Alice", snippet: "sunset 1")
+      ChatSearchMatch(messageID: "m3", seq: 3),
+      ChatSearchMatch(messageID: "m2", seq: 2),
+      ChatSearchMatch(messageID: "m1", seq: 1)
     ]
     state.updateMatches(hits)
     #expect(state.currentMatch?.messageID == "m3")
@@ -68,18 +66,14 @@ struct ChatSearchAndGalleryTests {
     let state = ChatInConversationSearchState()
     state.present(initialQuery: "plan")
     let initial = [
-      ChatSearchMatch(messageID: "m2", sentAt: baseDate, senderName: "Alice", snippet: "plan 2"),
-      ChatSearchMatch(messageID: "m1", sentAt: baseDate.addingTimeInterval(-30), senderName: "Bob", snippet: "plan 1")
+      ChatSearchMatch(messageID: "m2"),
+      ChatSearchMatch(messageID: "m1")
     ]
     state.updateMatches(initial)
     _ = state.stepPrevious()
     #expect(state.currentMatch?.messageID == "m1")
 
-    let expanded =
-      initial + [
-        ChatSearchMatch(
-          messageID: "m0", sentAt: baseDate.addingTimeInterval(-60), senderName: "Alice", snippet: "plan 0")
-      ]
+    let expanded = initial + [ChatSearchMatch(messageID: "m0")]
     state.updateMatches(expanded, preservingMessageID: "m1")
     #expect(state.currentMatch?.messageID == "m1")
     #expect(state.matchCounterLabel == "2 of 3")
@@ -195,7 +189,7 @@ struct ChatPendingMessageJumpScopingTests {
     )
     let revisionBefore = store.revision
 
-    store.setPendingJump(for: mlsScope, messageID: "msg-99", seq: 99, highlightQuery: "launch")
+    store.setPendingJump(for: mlsScope, messageID: "msg-99", seq: 99)
     #expect(store.revision == revisionBefore &+ 1)
     #expect(store.consumePendingJump(for: otherConvo) == nil)
     #expect(store.consumePendingJump(for: blueskyScope) == nil)
@@ -204,7 +198,6 @@ struct ChatPendingMessageJumpScopingTests {
     let consumed = store.consumePendingJump(for: mlsScope)
     #expect(consumed?.messageID == "msg-99")
     #expect(consumed?.seq == 99)
-    #expect(consumed?.highlightQuery == "launch")
     #expect(store.consumePendingJump(for: mlsScope) == nil)
   }
 
@@ -303,17 +296,15 @@ struct ChatPendingMessageJumpScopingTests {
     let consumedOne = store.consumePendingJump(for: scopeOne)
     #expect(consumedOne?.messageID == "msg-win-1")
     #expect(consumedOne?.seq == 10)
-    #expect(consumedOne?.highlightQuery == "window one")
     #expect(store.consumePendingJump(for: scopeOne) == nil)
 
     let consumedTwo = store.consumePendingJump(for: scopeTwo)
     #expect(consumedTwo?.messageID == "msg-win-2")
     #expect(consumedTwo?.seq == 20)
-    #expect(consumedTwo?.highlightQuery == "window two")
     #expect(store.consumePendingJump(for: scopeTwo) == nil)
 
-    store.setPendingJump(for: scopeOne, messageID: "msg-win-1-b", seq: 11, highlightQuery: "q1")
-    store.setPendingJump(for: scopeTwo, messageID: "msg-win-2-b", seq: 21, highlightQuery: "q2")
+    store.setPendingJump(for: scopeOne, messageID: "msg-win-1-b", seq: 11)
+    store.setPendingJump(for: scopeTwo, messageID: "msg-win-2-b", seq: 21)
     sessionOne.clearPendingMessageJumps()
     #expect(store.consumePendingJump(for: scopeOne) == nil)
     #expect(store.consumePendingJump(for: scopeTwo)?.messageID == "msg-win-2-b")
