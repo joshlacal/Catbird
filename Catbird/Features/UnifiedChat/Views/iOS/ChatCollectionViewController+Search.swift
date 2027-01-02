@@ -44,6 +44,10 @@
     }
 
     private func performScrollToMessage(at indexPath: IndexPath, highlight: Bool) {
+      let layout = collectionView.collectionViewLayout as? ChatAnchoredLayout
+      layout?.preservesSelfSizingAnchor = false
+      defer { layout?.preservesSelfSizingAnchor = true }
+      collectionView.layoutIfNeeded()
       collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: true)
 
       guard highlight else { return }
