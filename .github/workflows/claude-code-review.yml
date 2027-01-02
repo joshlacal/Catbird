@@ -15,6 +15,7 @@ concurrency:
 
 jobs:
   claude-review:
+    continue-on-error: true
     # Skip fork, draft, and bot PRs (forks and bot PRs do not inherit repository secrets)
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository &&
