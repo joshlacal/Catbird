@@ -137,9 +137,11 @@ struct ChatPendingJumpInitialLoadTests {
     let performer = MLSMessageActionPerformer(
       edit: { _, _, _ in },
       unsend: { _, _ in },
-      listMessages: { _, _, _ in
+      listMessages: { _, beforeSeq, limit in
         await gate.pauseOnce()
-        return rows
+        // Pages like the chat library: at most `limit` rows, newest first, older than `beforeSeq`.
+        let older = rows.filter { row in beforeSeq.map { row.seq < $0 } ?? true }
+        return Array(older.suffix(limit))
       }
     )
     let dataSource = MLSConversationDataSource(

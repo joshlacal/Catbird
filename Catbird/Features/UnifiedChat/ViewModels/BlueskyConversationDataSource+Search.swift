@@ -48,6 +48,8 @@ extension BlueskyConversationDataSource {
     }
     guard hasMoreMessages else { return false }
     for _ in 0..<maxPages {
+      // Don't fetch another page for a chat the person has already left.
+      guard shouldContinue() else { return false }
       let loaded = await loadOlderMessagesPageForSearch()
       guard shouldContinue() else { return false }
       if message(for: targetMessageID) != nil {

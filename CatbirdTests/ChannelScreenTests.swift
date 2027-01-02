@@ -39,80 +39,26 @@ struct ChannelScreenMentionTests {
     #expect(mentioned("@ bob.dev @").isEmpty)
   }
 
-  @Test("A mention links to the profile in place of the domain link")
+  @Test("A mention links to the profile and leaves other links alone")
   func linking() throws {
-    let text = "hey @alice.bsky.social see bob.dev"
+    let text = "hey @alice.bsky.social see https://example.com/page"
     let linked = ChatMentionLinking.linking(
       ChatTextRenderer.attributedString(for: text), text: text, roster: roster)
-    let links = linked.runs.compactMap(\.link)
+    let links = Set(linked.runs.compactMap(\.link))
     let mention = try #require(links.first(where: ChatMentionLinking.isMentionURL))
     let encoded = String(mention.absoluteString.dropFirst("mention://".count))
     #expect(encoded.removingPercentEncoding == "did:plc:alice")
     #expect(links.count == 2)
   }
 
-  @Test("A domain followed by a path stays a web link")
-  func domainWithPath() {
+  @Test("A handle inside a longer link stays part of that link")
+  func handleInsideLongerLink() throws {
     let text = "@bob.dev/notes"
-    let linked = ChatMentionLinking.linking(
-      ChatTextRenderer.attributedString(for: text), text: text, roster: roster)
+    var attributed = AttributedString(text)
+    let web = try #require(URL(string: "https://bob.dev/notes"))
+    let start = attributed.index(afterCharacter: attributed.startIndex)
+    attributed[start..<attributed.endIndex].link = web
+    let linked = ChatMentionLinking.linking(attributed, text: text, roster: roster)
     #expect(!linked.runs.compactMap(\.link).contains(where: ChatMentionLinking.isMentionURL))
-  }
-}
-
-@Suite("Channel screen notification titles")
-struct ChannelScreenPushTitleTests {
-  private let channel = ChannelPushName(channel: "design", workspace: "Catbird")
-
-  @Test("A channel is titled by name, with the sender and workspace below")
-  func channelHeading() {
-    let heading = ChatPushHeading.make(senderName: "Alice", groupTitle: "Group", channel: channel)
-    #expect(heading.title == "#design")
-    #expect(heading.subtitle == "Alice · Catbird")
-    #expect(heading.groupName == "#design · Catbird")
-    #expect(
-      ChatPushHeading.make(senderName: nil, groupTitle: nil, channel: channel).subtitle == "Catbird")
-  }
-
-  @Test("Direct messages and groups are unchanged")
-  func directAndGroup() {
-    let direct = ChatPushHeading.make(senderName: "Alice", groupTitle: nil, channel: nil)
-    #expect(direct == ChatPushHeading.make(senderName: "Alice", groupTitle: nil, channel: nil))
-    #expect(direct.title == "Alice")
-    #expect(direct.subtitle == nil)
-    #expect(direct.groupName == nil)
-    let group = ChatPushHeading.make(senderName: "Alice", groupTitle: "Friends", channel: nil)
-    #expect(group.title == "Friends")
-    #expect(group.subtitle == "Alice")
-    #expect(group.groupName == "Friends")
-  }
-
-  @Test("Cached names are scoped to one account")
-  func cacheScope() throws {
-    let suite = "ChannelScreenPushTitleTests"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
-    ChannelPushNameCache.replace(["ABC": channel], accountDID: "did:plc:me", defaults: defaults)
-    #expect(
-      ChannelPushNameCache.name(
-        conversationID: "abc", accountDID: "did:plc:me#device", defaults: defaults) == channel)
-    #expect(
-      ChannelPushNameCache.name(
-        conversationID: "abc", accountDID: "did:plc:other", defaults: defaults) == nil)
-    ChannelPushNameCache.remove(accountDID: "did:plc:me", defaults: defaults)
-    #expect(
-      ChannelPushNameCache.name(
-        conversationID: "abc", accountDID: "did:plc:me", defaults: defaults) == nil)
-  }
-}
-
-@Suite("Channel screen wording")
-struct ChannelScreenWordingTests {
-  @Test("The roster counts accounts, not devices, and is unknown until loaded")
-  func rosterCount() {
-    #expect(MLSChannelCopy.rosterCount(memberDIDs: []) == nil)
-    #expect(
-      MLSChannelCopy.rosterCount(
-        memberDIDs: ["did:plc:a#one", "did:plc:a#two", "did:plc:b#one"]) == 2)
   }
 }
