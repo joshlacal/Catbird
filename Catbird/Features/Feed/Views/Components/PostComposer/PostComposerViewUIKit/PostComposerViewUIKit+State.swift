@@ -4,7 +4,6 @@
 //
 
 import SwiftUI
-import Petrel
 #if os(iOS)
 import UIKit
 #endif

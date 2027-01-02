@@ -7,7 +7,6 @@
   /// sign-in boundary when `@member` is not signed in on device.
   struct ChatWorkspacesShellView: View {
     @Environment(AppState.self) private var appState
-    @Environment(SceneNavigationContext.self) private var sceneContext
     @Environment(\.catbirdTheme) private var theme
 
     @Bindable var session: ChatTabSessionController

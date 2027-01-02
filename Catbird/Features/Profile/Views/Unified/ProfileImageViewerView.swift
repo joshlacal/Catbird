@@ -1,7 +1,8 @@
-import Petrel
 import SwiftUI
 
 #if os(macOS)
+  import Petrel
+
 struct ProfileImageViewerView: View {
     let avatar: URI?
     @Binding var isPresented: Bool

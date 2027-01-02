@@ -204,21 +204,12 @@ enum WorkspacesPhase1TestSupport {
         onJoinChannel?(input)
         return makeRedeemResult(for: input)
       },
-      updateChannelCategory: { _, _ in try trackAndFail() },
       inspectWorkspaceChannelDrift: { _, _ in try trackAndFail() },
       reconcileWorkspaceChannel: { _, target in
         onNetworkCall()
         return makeReconcileOutcome(for: target)
       },
-      reconcileWorkspaceEjection: { _, _ in
-        onNetworkCall()
-        return []
-      },
-      syncLocalBlockedDids: { _, _ in onNetworkCall() },
-      listChannelMessagesWithBlockFlags: { _, _, _, _ in
-        onNetworkCall()
-        return []
-      }
+      syncLocalBlockedDids: { _, _ in onNetworkCall() }
     )
     operations.setOd1cEnforcementEnabled = { _, _ in }
     return operations

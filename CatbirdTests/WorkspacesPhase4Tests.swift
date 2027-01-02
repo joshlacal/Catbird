@@ -6,7 +6,7 @@ import Testing
 
 @testable import Catbird
 
-@Suite("Wave 4 OD-1C Binding, Outage Banner & Share Extension Coordination (W4-2)")
+@Suite("Wave 4 OD-1C Binding & Outage Banner (W4-2)")
 @MainActor
 struct WorkspacesPhase4Tests {
   private typealias Fixtures = WorkspacesPhase1TestSupport
@@ -119,69 +119,12 @@ struct WorkspacesPhase4Tests {
 
     let rateLimited = Self.makeOutageState(active: false, graceExpiresAt: nil, retryAfter: 45)
     let ratePresentation = try #require(WorkspaceOd1cOutagePresentation.evaluate(rateLimited, nowMs: nowMs))
-    #expect(!ratePresentation.isPolicyBStaleAllow && ratePresentation.retryAfterSeconds == 45)
+    #expect(!ratePresentation.isPolicyBStaleAllow && ratePresentation.message.contains("45"))
 
     currentOutage = Self.makeOutageState(active: false, graceExpiresAt: nil, retryAfter: nil)
     await store.refreshChannelAuthOutageState(appState: appState, conversationId: Self.channelConvoID)
     #expect(store.channelAuthOutageByConversationID[Self.channelConvoID] == nil)
     #expect(store.channelContext(for: Self.channelConvoID)?.statusBanners.isEmpty == true)
-  }
-
-  @Test("Wave 4 Share Extension cold-cache coordination avoids OAuth refresh token races and honors 429 backoff")
-  func test_wave4_share_extension_cold_cache_coordination_zero_oauth_race() async throws {
-    let suiteName = "blue.catbird.tests.sharehandoff.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suiteName))
-    defaults.removePersistentDomain(forName: suiteName)
-    defer { defaults.removePersistentDomain(forName: suiteName) }
-
-    let backend = InMemoryDelegationSlotBackend()
-    let shareCoordinator = Self.makeShareCoordinator(backend: backend, defaults: defaults)
-    let request = Self.makeShareRequest()
-
-    let coldOutcome = try await shareCoordinator.prepareShareExtensionSend(
-      request,
-      holderId: "share-ext-cold-1",
-      allowExtensionOAuthRefresh: false
-    )
-    guard case .handedOffToMainApp(let handoff) = coldOutcome else {
-      Issue.record("Expected cold Share Extension handoff, got \(coldOutcome)")
-      return
-    }
-    let mintsAfterCold = await backend.mintCount
-    #expect(handoff.reason == .coldCacheDelegationRefresh && mintsAfterCold == 0)
-    #expect(SharedChannelSendHandoffStore.load(forAccountDID: "did:plc:other0000000000", in: defaults) == nil)
-    #expect(SharedChannelSendHandoffStore.load(forAccountDID: Self.accountDID, in: defaults) == handoff)
-
-    let mainResult = try #require(
-      try await shareCoordinator.consumeMainAppHandoff(forAccountDID: Self.accountDID, holderId: "main-app-1")
-    )
-    guard case .readyWithFreshDelegation(let mintedToken, _) = mainResult.outcome else {
-      Issue.record("Expected main app fresh delegation, got \(mainResult.outcome)")
-      return
-    }
-    let mintsAfterMain = await backend.mintCount
-    #expect(mintedToken == "delegation-jwt-1" && mintsAfterMain == 1)
-    #expect(SharedChannelSendHandoffStore.load(forAccountDID: Self.accountDID, in: defaults) == nil)
-
-    let warmOutcome = try await shareCoordinator.prepareShareExtensionSend(
-      request,
-      holderId: "share-ext-warm-2",
-      allowExtensionOAuthRefresh: false
-    )
-    guard case .readyWithWarmLease = warmOutcome else {
-      Issue.record("Expected warm lease hit, got \(warmOutcome)")
-      return
-    }
-    #expect(await backend.mintCount == 1)
-
-    await backend.injectRateLimit(retryAfterMs: 30_000)
-    let rateLimited = try await shareCoordinator.prepareShareExtensionSend(
-      request,
-      holderId: "share-ext-rate-3",
-      allowExtensionOAuthRefresh: false
-    )
-    let mintsAfterRateLimit = await backend.mintCount
-    #expect(rateLimited == .rateLimited(retryAfterMs: 30_000) && mintsAfterRateLimit == 1)
   }
 }
 
@@ -204,42 +147,6 @@ extension WorkspacesPhase4Tests {
       retryAfterSeconds: retryAfter,
       message: active ? "HTTP 503" : nil
     )
-  }
-
-  private static func makeShareRequest() -> WorkspaceChannelShareRequest {
-    WorkspaceChannelShareRequest(
-      accountDID: Self.accountDID,
-      groupDID: Fixtures.groupDID,
-      channelSpaceUri: Self.channelSpaceURI,
-      conversationID: Self.channelConvoID,
-      text: "Shared link from iOS Share Sheet",
-      urls: ["https://catbird.blue"],
-      imageURLs: [],
-      videoURLs: []
-    )
-  }
-
-  private static func makeShareCoordinator(
-    backend: InMemoryDelegationSlotBackend,
-    defaults: UserDefaults
-  ) -> WorkspaceChannelShareCoordinator {
-    let refreshCoordinator = MLSDelegationRefreshCoordinator(
-      operations: MLSDelegationRefreshCoordinator.Operations(
-        tryAcquireSlot: { spaceUri, _, holderId, ttlMs in
-          await backend.tryAcquire(spaceUri: spaceUri, holderId: holderId, ttlMs: ttlMs ?? 15_000)
-        },
-        releaseSlot: { spaceUri, holderId in
-          await backend.release(spaceUri: spaceUri, holderId: holderId)
-        },
-        recordLease: { spaceUri, groupDid, ttlMs in
-          await backend.recordLease(spaceUri: spaceUri, groupDid: groupDid, ttlMs: ttlMs ?? 270_000)
-        },
-        mintDelegationToken: { spaceUri, groupDid in
-          await backend.mint(spaceUri: spaceUri, groupDid: groupDid)
-        }
-      )
-    )
-    return WorkspaceChannelShareCoordinator(refreshCoordinator: refreshCoordinator, defaults: defaults)
   }
 
   private static func makeOd1cBindingOps(probe: Od1cBindingProbe) -> WorkspaceOperations {
@@ -307,94 +214,4 @@ private final class Od1cBindingProbe {
   var didCallLegacyJoin = false
   var capturedBinding: WorkspaceBinding?
   var failPublicRead = false
-}
-
-private actor InMemoryDelegationSlotBackend {
-  private var leaseExpiresAtMs: Int64 = 0
-  private var activeHolder: String?
-  private var slotExpiresAtMs: Int64 = 0
-  private var rateLimitRetryAfterMs: Int64 = 0
-  private(set) var mintCount = 0
-
-  func tryAcquire(spaceUri: String, holderId: String, ttlMs: Int64) -> DelegationRefreshSlotAcquisition {
-    let nowMs = Int64(Date().timeIntervalSince1970 * 1_000)
-    if rateLimitRetryAfterMs > 0 {
-      return DelegationRefreshSlotAcquisition(
-        acquired: false,
-        holderId: activeHolder ?? holderId,
-        slotExpiresAtMs: slotExpiresAtMs,
-        existingLeaseValid: false,
-        leaseExpiresAtMs: nil,
-        retryAfterMs: rateLimitRetryAfterMs
-      )
-    }
-    if leaseExpiresAtMs > nowMs + 30_000 {
-      return DelegationRefreshSlotAcquisition(
-        acquired: false,
-        holderId: holderId,
-        slotExpiresAtMs: 0,
-        existingLeaseValid: true,
-        leaseExpiresAtMs: leaseExpiresAtMs,
-        retryAfterMs: nil
-      )
-    }
-    if let existing = activeHolder, existing != holderId, slotExpiresAtMs > nowMs {
-      return DelegationRefreshSlotAcquisition(
-        acquired: false,
-        holderId: existing,
-        slotExpiresAtMs: slotExpiresAtMs,
-        existingLeaseValid: false,
-        leaseExpiresAtMs: nil,
-        retryAfterMs: nil
-      )
-    }
-    activeHolder = holderId
-    slotExpiresAtMs = nowMs + ttlMs
-    return DelegationRefreshSlotAcquisition(
-      acquired: true,
-      holderId: holderId,
-      slotExpiresAtMs: slotExpiresAtMs,
-      existingLeaseValid: false,
-      leaseExpiresAtMs: nil,
-      retryAfterMs: nil
-    )
-  }
-
-  func release(spaceUri: String, holderId: String) {
-    if activeHolder == holderId {
-      activeHolder = nil
-      slotExpiresAtMs = 0
-    }
-  }
-
-  func recordLease(spaceUri: String, groupDid: String, ttlMs: Int64) -> ChannelDelegationLeaseRecord {
-    let nowMs = Int64(Date().timeIntervalSince1970 * 1_000)
-    leaseExpiresAtMs = nowMs + ttlMs
-    activeHolder = nil
-    slotExpiresAtMs = 0
-    return ChannelDelegationLeaseRecord(
-      memberDid: "did:plc:alicepersonal00000000000",
-      channelSpaceUri: spaceUri,
-      groupDid: groupDid,
-      lastVerifiedAtMs: nowMs,
-      leaseExpiresAtMs: leaseExpiresAtMs,
-      staleAllowActive: false,
-      staleGraceExpiresAtMs: nil,
-      retryAfterUntilMs: nil,
-      retryAfterSeconds: nil,
-      outageMessage: nil,
-      refreshHolderId: nil,
-      refreshSlotExpiresAtMs: nil,
-      updatedAtMs: nowMs
-    )
-  }
-
-  func mint(spaceUri: String, groupDid: String) -> String {
-    mintCount += 1
-    return "delegation-jwt-\(mintCount)"
-  }
-
-  func injectRateLimit(retryAfterMs: Int64) {
-    rateLimitRetryAfterMs = retryAfterMs
-  }
 }

@@ -21,17 +21,6 @@ enum WorkspaceHistoryVisibilityKind: String, CaseIterable, Identifiable, Sendabl
     }
   }
 
-  var shortTitle: String {
-    switch self {
-    case .shared:
-      return String(localized: "Shared", comment: "Short label for shared channel history.")
-    case .rollingDays:
-      return String(localized: "Rolling", comment: "Short label for rolling window channel history.")
-    case .fromJoin:
-      return String(localized: "From Join", comment: "Short label for from-join-only channel history.")
-    }
-  }
-
   var systemImage: String {
     switch self {
     case .shared: return "clock.arrow.circlepath"
@@ -130,7 +119,6 @@ struct WorkspaceScrollbackSourcePresentation: Equatable, Sendable {
   let systemImage: String
   let tone: CatbirdTone
   let detailMessage: String
-  let didFallbackToShards: Bool
 
   /// Only a recovery worth knowing about interrupts the conversation. A routine, verified load
   /// of older messages stays out of the way; Workspace Settings still shows where it came from.
@@ -154,7 +142,6 @@ struct WorkspaceScrollbackSourcePresentation: Equatable, Sendable {
       )
       self.systemImage = "bolt.horizontal.circle.fill"
       self.tone = .info
-      self.didFallbackToShards = false
       self.detailMessage = Self.indexerDetailMessage(recoveredEraLinks: recoveredEraLinks)
     case .indexerWithShardFallback:
       self.badgeText = String(
@@ -163,7 +150,6 @@ struct WorkspaceScrollbackSourcePresentation: Equatable, Sendable {
       )
       self.systemImage = "arrow.triangle.2.circlepath.circle.fill"
       self.tone = .warning
-      self.didFallbackToShards = true
       self.detailMessage = Self.fallbackDetailMessage(
         fallbackReason: fallbackReason,
         witnessRecoveredCount: witnessRecoveredCount,
@@ -176,7 +162,6 @@ struct WorkspaceScrollbackSourcePresentation: Equatable, Sendable {
       )
       self.systemImage = "externaldrive.badge.checkmark"
       self.tone = .neutral
-      self.didFallbackToShards = true
       self.detailMessage = Self.ownerShardsDetailMessage(witnessRecoveredCount: witnessRecoveredCount)
     }
   }

@@ -25,10 +25,8 @@ struct GroupSessionIdentityTests {
     #expect(account.approvingMemberDID == nil)
     #expect(account.approvingMemberHandle == nil)
     #expect(!account.isGroupSession)
-    #expect(account.groupPresentation == nil)
 
     let labels = AccountMenuLabels(account: account)
-    #expect(!labels.isGroupSession)
     #expect(labels.title == "Alice")
     #expect(labels.subtitle == "@alice.bsky.social")
   }
@@ -79,7 +77,6 @@ struct GroupSessionIdentityTests {
       approvingMemberHandle: "alice.bsky.social"
     )
     let namedLabels = AccountMenuLabels(account: namedGroup)
-    #expect(namedLabels.isGroupSession)
     #expect(namedLabels.title == "Engineering")
     #expect(namedLabels.subtitle == "@eng.groups.tidder.online · via @alice.bsky.social")
 
@@ -91,7 +88,6 @@ struct GroupSessionIdentityTests {
       approvingMemberHandle: "alice.bsky.social"
     )
     let handleOnlyLabels = AccountMenuLabels(account: handleOnlyGroup)
-    #expect(handleOnlyLabels.isGroupSession)
     #expect(handleOnlyLabels.title == "@eng.groups.tidder.online")
     #expect(handleOnlyLabels.subtitle == "via @alice.bsky.social")
 
@@ -103,7 +99,6 @@ struct GroupSessionIdentityTests {
       approvingMemberHandle: memberDID
     )
     let didOnlyLabels = AccountMenuLabels(account: didOnlyGroup)
-    #expect(didOnlyLabels.isGroupSession)
     #expect(didOnlyLabels.title == "Loading…")
     #expect(didOnlyLabels.subtitle == "via group member")
     #expect(!didOnlyLabels.title.contains("did:"))

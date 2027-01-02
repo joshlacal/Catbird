@@ -21,7 +21,8 @@ struct WorkspaceAdminTests {
 
   @Test("A proof names the request, carries the nonce and token hash, and verifies with its own key")
   func proofIsWellFormed() throws {
-    let key = WorkspaceDPoPKey()
+    let signingKey = P256.Signing.PrivateKey()
+    let key = WorkspaceDPoPKey(key: signingKey)
     let url = try #require(URL(string: "https://groups.example.test/xrpc/com.atproto.space.putRecord?x=1#f"))
     let proof = try key.proof(url: url, nonce: "n-1", accessToken: "token", now: Date(timeIntervalSince1970: 1000))
     let parts = proof.split(separator: ".")
@@ -45,7 +46,7 @@ struct WorkspaceAdminTests {
     while signatureText.count % 4 != 0 { signatureText += "=" }
     let signatureData = try #require(Data(base64Encoded: signatureText))
     let signature = try P256.Signing.ECDSASignature(rawRepresentation: signatureData)
-    #expect(key.publicKey.isValidSignature(signature, for: Data("\(parts[0]).\(parts[1])".utf8)))
+    #expect(signingKey.publicKey.isValidSignature(signature, for: Data("\(parts[0]).\(parts[1])".utf8)))
   }
 
   @Test("A proof without a token or nonce leaves both out")

@@ -159,16 +159,6 @@ struct WorkspacesPhase1Tests {
     #expect(blocked.isCollapsedByLocalBlock)
     #expect(!normal.isCollapsedByLocalBlock)
     #expect(blocked.renderSignature != normal.renderSignature)
-
-    let store = WorkspaceStore(
-      operations: Fixtures.makeTrackingOperations(onNetworkCall: {}),
-      settings: Fixtures.makeIsolatedSettings()
-    )
-    #expect(!store.isBlockedMessageRevealed(blocked.id))
-    store.toggleBlockedMessageReveal(blocked.id)
-    #expect(store.isBlockedMessageRevealed(blocked.id))
-    store.toggleBlockedMessageReveal(blocked.id)
-    #expect(!store.isBlockedMessageRevealed(blocked.id))
   }
 
   @Test("postPolicy gates composer by role and shows megaphone badge for restricted channels")
@@ -370,6 +360,6 @@ extension WorkspacesPhase1Tests {
       appState: memberAppState,
       isWorkspaceChannel: true
     )
-    #expect(source.isWorkspaceChannelForTesting)
+    #expect(source.resolvedIsWorkspaceChannel)
   }
 }

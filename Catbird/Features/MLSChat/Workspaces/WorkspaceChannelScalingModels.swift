@@ -7,10 +7,6 @@ import Observation
 enum WorkspaceChannelNotificationPresentation {
   static let allModes: [ChannelNotificationMode] = [.all, .mentions, .muted]
 
-  static func defaultMode(forMemberCount memberCount: UInt32) -> ChannelNotificationMode {
-    ChannelNotificationMode.defaultForChannelMemberCount(memberCount)
-  }
-
   static func label(for mode: ChannelNotificationMode) -> String {
     switch mode {
     case .all:
@@ -19,17 +15,6 @@ enum WorkspaceChannelNotificationPresentation {
       return String(localized: "Mentions Only", comment: "Channel notification mode label for mentions only.")
     case .muted:
       return String(localized: "Muted", comment: "Channel notification mode label for muted channel.")
-    }
-  }
-
-  static func shortLabel(for mode: ChannelNotificationMode) -> String {
-    switch mode {
-    case .all:
-      return String(localized: "All", comment: "Short label for all-messages channel notifications.")
-    case .mentions:
-      return String(localized: "Mentions", comment: "Short label for mentions-only channel notifications.")
-    case .muted:
-      return String(localized: "Muted", comment: "Short label for muted channel notifications.")
     }
   }
 
@@ -53,13 +38,6 @@ enum WorkspaceChannelNotificationPresentation {
     }
   }
 
-  static func systemImage(for mode: ChannelNotificationMode) -> String {
-    switch mode {
-    case .all: return "bell.fill"
-    case .mentions: return "at"
-    case .muted: return "bell.slash.fill"
-    }
-  }
 }
 
 // MARK: - Non-Blocking D-1 Verification Progress Presentation (`Spec §6.4 #4`)
@@ -70,7 +48,6 @@ struct WorkspaceChannelVerificationPresentation: Equatable, Sendable {
   let tone: CatbirdTone
   let detailMessage: String
   let isVerifying: Bool
-  let hasWarnings: Bool
 
   init(progress: ChannelVerificationProgress) {
     if progress.failedLeaves > 0 || !progress.quarantinedLeafIdentities.isEmpty {
@@ -87,7 +64,6 @@ struct WorkspaceChannelVerificationPresentation: Equatable, Sendable {
         comment: "Non-blocking explanation for quarantined channel D-1 proofs."
       )
       self.isVerifying = false
-      self.hasWarnings = true
     } else if progress.fullyVerified {
       self.badgeText = String(
         localized: "Verified",
@@ -100,7 +76,6 @@ struct WorkspaceChannelVerificationPresentation: Equatable, Sendable {
         comment: "Explanation when all channel device leaves are verified."
       )
       self.isVerifying = false
-      self.hasWarnings = false
     } else {
       self.badgeText = String(
         localized: "Verifying \(progress.verifiedLeaves)/\(progress.totalLeaves)",
@@ -114,7 +89,6 @@ struct WorkspaceChannelVerificationPresentation: Equatable, Sendable {
         comment: "Non-blocking explanation while channel D-1 verification is in progress."
       )
       self.isVerifying = true
-      self.hasWarnings = false
     }
   }
 }
@@ -129,10 +103,6 @@ struct WorkspaceChannelMemberRowModel: Identifiable, Equatable, Sendable {
 
   var dormantLeafCount: Int {
     leaves.filter { $0.isDormant || $0.deviceStatus.lowercased() == "dormant" }.count
-  }
-
-  var activeLeafCount: Int {
-    max(0, Int(participant.leafCount) - dormantLeafCount)
   }
 
   var hasDormantLeaves: Bool { dormantLeafCount > 0 }

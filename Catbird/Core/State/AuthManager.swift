@@ -2864,7 +2864,7 @@ final class AuthenticationManager: AuthProgressDelegate {
   /// Account information struct
   struct AccountInfo: Identifiable, Equatable {
     let did: String
-    let handle: String?
+    var handle: String?
     var isActive: Bool = false
     var cachedHandle: String?
     var cachedDisplayName: String?
@@ -2878,21 +2878,6 @@ final class AuthenticationManager: AuthProgressDelegate {
 
     var isGroupSession: Bool {
       approvingMemberDID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-    }
-
-    var groupPresentation: GroupSessionPresentation? {
-      guard let memberDID = approvingMemberDID?.trimmingCharacters(in: .whitespacesAndNewlines),
-        !memberDID.isEmpty
-      else {
-        return nil
-      }
-      return GroupSessionPresentation(
-        groupDID: did,
-        groupHandle: loginHandle,
-        groupDisplayName: cachedDisplayName,
-        approvingMemberDID: memberDID,
-        approvingMemberHandle: approvingMemberHandle
-      )
     }
 
     var loginHandle: String? {
@@ -2989,7 +2974,8 @@ final class AuthenticationManager: AuthProgressDelegate {
 
     // 5. Update in-memory availableAccounts entry if present
     if let index = availableAccounts.firstIndex(where: { $0.did == expectedDID }) {
-      availableAccounts[index] = availableAccounts[index].withUpdatedHandle(canonicalHandle)
+      availableAccounts[index].handle = canonicalHandle
+      availableAccounts[index].cachedHandle = canonicalHandle
     }
 
     // 6. Update expiredAccountInfo if it targets this DID

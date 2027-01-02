@@ -63,15 +63,6 @@ extension WorkspaceOperations {
   }
 
   @MainActor
-  static func liveFetchChannelNotificationMode(
-    appState: AppState,
-    conversationId: String
-  ) async throws -> ChannelNotificationMode {
-    let coordinator = try await requireCoordinator(for: appState)
-    return try await coordinator.fetchChannelNotificationMode(conversationId: conversationId)
-  }
-
-  @MainActor
   static func liveCleanupDormantChannelLeaves(
     appState: AppState,
     conversationId: String,

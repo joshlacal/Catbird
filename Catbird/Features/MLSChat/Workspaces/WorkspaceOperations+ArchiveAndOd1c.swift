@@ -82,24 +82,6 @@ extension WorkspaceOperations {
   }
 
   @MainActor
-  static func liveFlushChannelArchiveV2(
-    appState: AppState,
-    conversationId: String
-  ) async throws -> ChannelArchiveFlushReport {
-    let coordinator = try await requireCoordinator(for: appState)
-    return try await coordinator.flushChannelArchiveV2(conversationId: conversationId)
-  }
-
-  @MainActor
-  static func liveRequestChannelEraRoll(
-    appState: AppState,
-    conversationId: String
-  ) async throws -> ChannelEraStateDto {
-    let coordinator = try await requireCoordinator(for: appState)
-    return try await coordinator.requestChannelEraRoll(conversationId: conversationId)
-  }
-
-  @MainActor
   static func liveSetOd1cEnforcementEnabled(
     appState: AppState,
     enabled: Bool
@@ -112,16 +94,6 @@ extension WorkspaceOperations {
   static func liveIsOd1cEnforcementEnabled(appState: AppState) async throws -> Bool {
     let coordinator = try await requireCoordinator(for: appState)
     return try await coordinator.isOd1cEnforcementEnabled()
-  }
-
-  @MainActor
-  static func liveSetChannelOd1cEnabled(
-    appState: AppState,
-    conversationId: String,
-    enabled: Bool
-  ) async throws {
-    let coordinator = try await requireCoordinator(for: appState)
-    try await coordinator.setChannelOd1cEnabled(conversationId: conversationId, enabled: enabled)
   }
 
   @MainActor
@@ -168,77 +140,11 @@ extension WorkspaceOperations {
   }
 
   @MainActor
-  static func liveMintChannelDelegationToken(
-    appState: AppState,
-    channelSpaceUri: String,
-    groupDid: String
-  ) async throws -> String {
-    let coordinator = try await requireCoordinator(for: appState)
-    return try await coordinator.mintChannelDelegationToken(
-      channelSpaceUri: channelSpaceUri,
-      groupDid: groupDid
-    )
-  }
-
-  @MainActor
-  static func liveTryAcquireDelegationRefreshSlot(
-    appState: AppState,
-    channelSpaceUri: String,
-    groupDid: String,
-    holderId: String,
-    slotTtlMs: Int64?
-  ) async throws -> DelegationRefreshSlotAcquisition {
-    let coordinator = try await requireCoordinator(for: appState)
-    return try await coordinator.tryAcquireDelegationRefreshSlot(
-      channelSpaceUri: channelSpaceUri,
-      groupDid: groupDid,
-      holderId: holderId,
-      slotTtlMs: slotTtlMs
-    )
-  }
-
-  @MainActor
-  static func liveReleaseDelegationRefreshSlot(
-    appState: AppState,
-    channelSpaceUri: String,
-    holderId: String
-  ) async throws {
-    let coordinator = try await requireCoordinator(for: appState)
-    try await coordinator.releaseDelegationRefreshSlot(
-      channelSpaceUri: channelSpaceUri,
-      holderId: holderId
-    )
-  }
-
-  @MainActor
-  static func liveRecordDelegationLease(
-    appState: AppState,
-    channelSpaceUri: String,
-    groupDid: String,
-    leaseTtlMs: Int64?
-  ) async throws -> ChannelDelegationLeaseRecord {
-    let coordinator = try await requireCoordinator(for: appState)
-    return try await coordinator.recordDelegationLease(
-      channelSpaceUri: channelSpaceUri,
-      groupDid: groupDid,
-      leaseTtlMs: leaseTtlMs
-    )
-  }
-
-  @MainActor
   static func liveGetChannelAuthOutageState(
     appState: AppState,
     conversationId: String
   ) async throws -> ChannelAuthOutageState {
     let coordinator = try await requireCoordinator(for: appState)
     return try await coordinator.getChannelAuthOutageState(conversationId: conversationId)
-  }
-
-  @MainActor
-  static func liveListActiveChannelAuthOutages(
-    appState: AppState
-  ) async throws -> [ChannelAuthOutageState] {
-    let coordinator = try await requireCoordinator(for: appState)
-    return try await coordinator.listActiveChannelAuthOutages()
   }
 }

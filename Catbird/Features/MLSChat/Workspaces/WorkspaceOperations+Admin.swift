@@ -9,7 +9,6 @@ struct WorkspaceJoinRequestItem: Identifiable, Sendable, Equatable {
   let did: String
   let handle: String?
   let message: String?
-  let requestedAt: Date
 
   var id: String { did }
 }
@@ -56,8 +55,7 @@ extension WorkspaceOperations {
       WorkspaceJoinRequestItem(
         did: request.member.didString(),
         handle: request.actor?.handle?.description,
-        message: request.message,
-        requestedAt: request.createdAt.date
+        message: request.message
       )
     }
   }

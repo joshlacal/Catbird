@@ -168,18 +168,3 @@ public struct GroupSessionPresentation: Equatable, Sendable {
     return client.groupHost(config, proxyMode: proxyMode)
   }
 }
-
-extension AuthenticationManager.AccountInfo {
-  func withUpdatedHandle(_ canonicalHandle: String) -> Self {
-    AuthenticationManager.AccountInfo(
-      did: did,
-      handle: canonicalHandle,
-      isActive: isActive,
-      cachedHandle: canonicalHandle,
-      cachedDisplayName: cachedDisplayName,
-      cachedAvatarURL: cachedAvatarURL,
-      approvingMemberDID: approvingMemberDID,
-      approvingMemberHandle: approvingMemberHandle
-    )
-  }
-}

@@ -1,5 +1,4 @@
 import CatbirdMLSCore
-import CatbirdShared
 import Foundation
 
 // MARK: - Wave 3 & Wave 4 WorkspaceStore Actions
@@ -98,30 +97,6 @@ extension WorkspaceStore {
   }
 
   @discardableResult
-  func setOd1cEnforcement(
-    appState: AppState,
-    enabled: Bool
-  ) async -> Bool {
-    statusBannerError = nil
-    do {
-      try await operations.setOd1cEnforcementEnabled(appState, enabled)
-      od1cEnforcementEnabled = enabled
-      return true
-    } catch {
-      statusBannerError =
-        WorkspaceOd1cErrorCopy.message(for: error)
-        ?? UserFacingError.message(
-          for: error,
-          action: String(
-            localized: "update delegation-token enforcement",
-            comment: "Error action when toggling OD-1C delegation enforcement fails."
-          )
-        )
-      return false
-    }
-  }
-
-  @discardableResult
   func setChannelWorkspaceBinding(
     appState: AppState,
     workspace: WorkspaceSummary,
@@ -198,33 +173,6 @@ extension WorkspaceStore {
         )
       return nil
     }
-  }
-
-  func makeChannelShareCoordinator(
-    appState: AppState,
-    defaults: UserDefaults? = AppGroupConstants.sharedDefaults
-  ) -> WorkspaceChannelShareCoordinator {
-    let ops = operations
-    let refreshCoordinator = MLSDelegationRefreshCoordinator(
-      operations: MLSDelegationRefreshCoordinator.Operations(
-        tryAcquireSlot: { spaceUri, groupDid, holderId, ttlMs in
-          try await ops.tryAcquireDelegationRefreshSlot(appState, spaceUri, groupDid, holderId, ttlMs)
-        },
-        releaseSlot: { spaceUri, holderId in
-          try await ops.releaseDelegationRefreshSlot(appState, spaceUri, holderId)
-        },
-        recordLease: { spaceUri, groupDid, ttlMs in
-          try await ops.recordDelegationLease(appState, spaceUri, groupDid, ttlMs)
-        },
-        mintDelegationToken: { spaceUri, groupDid in
-          try await ops.mintChannelDelegationToken(appState, spaceUri, groupDid)
-        }
-      )
-    )
-    return WorkspaceChannelShareCoordinator(
-      refreshCoordinator: refreshCoordinator,
-      defaults: defaults
-    )
   }
 
   private func updateChannelRecord(

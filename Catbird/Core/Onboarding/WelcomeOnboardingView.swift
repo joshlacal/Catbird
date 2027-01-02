@@ -1,7 +1,6 @@
 import Foundation
 import OSLog
 import Petrel
-import PetrelCatbird
 import SwiftUI
 
 /// A primer followed by optional profile identity and community suggestions. Only the explicit

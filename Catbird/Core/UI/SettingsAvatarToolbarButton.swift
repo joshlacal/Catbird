@@ -171,7 +171,6 @@ struct SettingsAvatarToolbarButton: View {
 struct AccountMenuLabels: Equatable {
   let title: String
   let subtitle: String?
-  let isGroupSession: Bool
 
   init(account: AuthenticationManager.AccountInfo) {
     self.init(
@@ -196,7 +195,6 @@ struct AccountMenuLabels: Equatable {
         memberHandle: approvingMemberHandle,
         memberDID: approvingMemberDID
       ) != nil
-    isGroupSession = hasGroupAttribution
 
     if let validName {
       title = validName
@@ -215,7 +213,8 @@ struct AccountMenuLabels: Equatable {
         memberDID: approvingMemberDID
       )
     } else {
-      title = String(localized: "Loading…", comment: "Placeholder in account switcher menu while account profile is loading.")
+      title = String(
+        localized: "Loading…", comment: "Placeholder in account switcher menu while account profile is loading.")
       subtitle = GroupSessionPresentation.viaMemberLabel(
         memberHandle: approvingMemberHandle,
         memberDID: approvingMemberDID

@@ -1,7 +1,6 @@
 import CryptoKit
 import Foundation
 import Petrel
-import PetrelGroups
 
 /// A proof that a request comes from the holder of a key (DPoP, RFC 9449), signed with a key that
 /// lives only for one group write.
@@ -11,8 +10,6 @@ struct WorkspaceDPoPKey: Sendable {
   init(key: P256.Signing.PrivateKey = P256.Signing.PrivateKey()) {
     self.key = key
   }
-
-  var publicKey: P256.Signing.PublicKey { key.publicKey }
 
   /// The proof for one POST to `url`. `accessToken` is named when the request carries one.
   func proof(

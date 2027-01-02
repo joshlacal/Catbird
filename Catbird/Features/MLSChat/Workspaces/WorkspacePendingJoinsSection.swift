@@ -23,7 +23,17 @@ struct WorkspacePendingJoinsSection: View {
         )
         .appFont(AppTextRole.footnote)
         .foregroundStyle(theme.text(.secondary))
+        .task { await keepChecking() }
       }
+    }
+  }
+
+  /// Keeps asking while the person is looking at the wait, so an approval shows up without
+  /// closing the sheet. The store spaces the requests out.
+  private func keepChecking() async {
+    while !Task.isCancelled, !store.pendingJoinIdentifiers.isEmpty {
+      await store.retryPendingJoins(appState: appState)
+      try? await Task.sleep(for: .seconds(15))
     }
   }
 

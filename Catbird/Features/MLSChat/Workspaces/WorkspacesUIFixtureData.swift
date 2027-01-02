@@ -236,12 +236,9 @@
         createChannel: { _, _ in throw MlsError.InvalidInput(message: "fixture") },
         isLocallyJoinedConversation: { _, _ in true },
         joinChannel: { _, _ in throw MlsError.InvalidInput(message: "fixture") },
-        updateChannelCategory: { _, _ in throw MlsError.InvalidInput(message: "fixture") },
         inspectWorkspaceChannelDrift: { _, _ in throw MlsError.InvalidInput(message: "fixture") },
         reconcileWorkspaceChannel: { _, _ in throw MlsError.InvalidInput(message: "fixture") },
-        reconcileWorkspaceEjection: { _, _ in [] },
         syncLocalBlockedDids: { _, _ in },
-        listChannelMessagesWithBlockFlags: { _, _, _, _ in [] },
         getConversationRosterPage: { _, conversationId, cursor, _, _ in
           makeFixtureRosterPage(conversationId: conversationId, cursor: cursor)
         },
@@ -255,7 +252,6 @@
           conversationId == "ch-coord-raw" ? .muted : .mentions
         },
         setChannelNotificationMode: { _, _, mode in mode },
-        fetchChannelNotificationMode: { _, _ in .mentions },
         cleanupDormantChannelLeaves: { _, _, _ in 1 }
       )
     }

@@ -83,14 +83,14 @@ struct WorkspacesPhase2Tests {
     )
 
     let pendingUI = WorkspaceChannelVerificationPresentation(progress: pending)
-    #expect(pendingUI.isVerifying && !pendingUI.hasWarnings && pendingUI.tone == .info)
+    #expect(pendingUI.isVerifying && pendingUI.tone == .info)
     #expect(pendingUI.badgeText.contains("140/200"))
 
     let verifiedUI = WorkspaceChannelVerificationPresentation(progress: verified)
-    #expect(!verifiedUI.isVerifying && !verifiedUI.hasWarnings && verifiedUI.tone == .success)
+    #expect(!verifiedUI.isVerifying && verifiedUI.tone == .success)
 
     let warnedUI = WorkspaceChannelVerificationPresentation(progress: quarantined)
-    #expect(!warnedUI.isVerifying && warnedUI.hasWarnings && warnedUI.tone == .warning)
+    #expect(!warnedUI.isVerifying && warnedUI.tone == .warning)
 
     var advanceCalls = 0
     var ops = Fixtures.makeTrackingOperations(onNetworkCall: {})
@@ -110,8 +110,8 @@ struct WorkspacesPhase2Tests {
 
   @Test("Per-channel notification mode defaults to mentions >50 members and syncs mutedChannelIDs")
   func test_channel_notification_mode_defaults_and_updates() async {
-    #expect(WorkspaceChannelNotificationPresentation.defaultMode(forMemberCount: 50) == .all)
-    #expect(WorkspaceChannelNotificationPresentation.defaultMode(forMemberCount: 51) == .mentions)
+    #expect(ChannelNotificationMode.defaultForChannelMemberCount(50) == .all)
+    #expect(ChannelNotificationMode.defaultForChannelMemberCount(51) == .mentions)
 
     var savedModes: [ChannelNotificationMode] = []
     var ops = Fixtures.makeTrackingOperations(onNetworkCall: {})

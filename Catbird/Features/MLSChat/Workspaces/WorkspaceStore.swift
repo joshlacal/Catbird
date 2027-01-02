@@ -119,18 +119,6 @@ final class WorkspaceStore {
     }
   }
 
-  func isBlockedMessageRevealed(_ messageID: String) -> Bool {
-    revealedBlockedMessageIDs.contains(messageID)
-  }
-
-  func toggleBlockedMessageReveal(_ messageID: String) {
-    if revealedBlockedMessageIDs.contains(messageID) {
-      revealedBlockedMessageIDs.remove(messageID)
-    } else {
-      revealedBlockedMessageIDs.insert(messageID)
-    }
-  }
-
   func syncLocalBlockedDids(appState: AppState) async {
     guard sessionResolution.allowsMLSRuntime else { return }
     let targetState = appState.effectiveMLSAppState
@@ -154,19 +142,9 @@ final class WorkspaceStore {
           driftReport: driftReportsByConversationID[conversationId],
           hostOutageReason: hostOutageByGroupDID[workspace.groupDid],
           verificationProgress: channelVerificationByConversationID[conversationId],
-          notificationMode: effectiveNotificationMode(
-            for: conversationId,
-            memberCount: UInt32(clamping: workspace.memberCount)
-          ),
           eraState: channelEraStateByConversationID[conversationId],
-          historyVisibility: channelHistoryVisibilityByConversationID[conversationId]
-            ?? channelEraStateByConversationID[conversationId]?.historyVisibility
-            ?? ChannelHistoryVisibilityDto.from(historyPolicy: channel.historyPolicy, rollingDays: channel.rollingDays),
           scrollbackState: channelScrollbackStateByConversationID[conversationId],
-          authOutageState: channelAuthOutageByConversationID[conversationId],
-          od1cEnabled: od1cEnforcementEnabled
-            || (channelOd1cEnabledByConversationID[conversationId] ?? false)
-            || channel.inviteSecret == nil
+          authOutageState: channelAuthOutageByConversationID[conversationId]
         )
       }
     }

@@ -28,7 +28,7 @@
         )
         if context.permissions.showsMegaphoneBadge {
           Label(
-            context.permissions.postPolicy == .adminsOnly
+            context.channel.postPolicy == .adminsOnly
               ? "Admins Only Posting"
               : "Moderators & Admins Posting",
             systemImage: "megaphone.fill"

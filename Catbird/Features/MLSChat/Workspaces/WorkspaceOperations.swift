@@ -22,14 +22,6 @@ struct WorkspaceCategoryCreateParams: Sendable {
   let collapsedByDefault: Bool
 }
 
-struct WorkspaceEjectionParams: Sendable {
-  let groupDid: String
-  let hostOrigin: String
-  let hostDid: String
-  let ejectedDid: String
-  let ejectedPriorRoles: [String]?
-}
-
 struct WorkspaceJoinOutcome: Sendable {
   let joinedWorkspace: WorkspaceSummary?
   let discovery: WorkspaceDiscoveryResult
@@ -48,17 +40,11 @@ struct WorkspaceOperations: Sendable {
   var isLocallyJoinedConversation: @MainActor @Sendable (AppState, String) async -> Bool
   var isRemovedFromConversation: @MainActor @Sendable (AppState, String) async -> Bool = Self.liveIsRemoved
   var joinChannel: @MainActor @Sendable (AppState, JoinChannelInput) async throws -> RedeemInviteLinkResult
-  var updateChannelCategory:
-    @MainActor @Sendable (AppState, UpdateChannelCategoryInput) async throws -> ChannelRecordDto
   var inspectWorkspaceChannelDrift:
     @MainActor @Sendable (AppState, WorkspaceChannelTarget) async throws -> WorkspaceDriftReport
   var reconcileWorkspaceChannel:
     @MainActor @Sendable (AppState, WorkspaceChannelTarget) async throws -> ChannelReconciliationOutcome
-  var reconcileWorkspaceEjection:
-    @MainActor @Sendable (AppState, WorkspaceEjectionParams) async throws -> [ChannelReconciliationOutcome]
   var syncLocalBlockedDids: @MainActor @Sendable (AppState, [String]) async throws -> Void
-  var listChannelMessagesWithBlockFlags:
-    @MainActor @Sendable (AppState, String, Int64?, UInt32) async throws -> [ChannelMessageRow]
   var getConversationRosterPage:
     @MainActor @Sendable (AppState, String, String?, UInt32?, Int64?) async throws -> PaginatedRosterPage =
       WorkspaceOperations.liveGetConversationRosterPage
@@ -73,8 +59,6 @@ struct WorkspaceOperations: Sendable {
   var setChannelNotificationMode:
     @MainActor @Sendable (AppState, String, ChannelNotificationMode) async throws -> ChannelNotificationMode =
       WorkspaceOperations.liveSetChannelNotificationMode
-  var fetchChannelNotificationMode: @MainActor @Sendable (AppState, String) async throws -> ChannelNotificationMode =
-    WorkspaceOperations.liveFetchChannelNotificationMode
   var cleanupDormantChannelLeaves: @MainActor @Sendable (AppState, String, UInt32) async throws -> UInt32 =
     WorkspaceOperations.liveCleanupDormantChannelLeaves
   var getChannelEraState: @MainActor @Sendable (AppState, String) async throws -> ChannelEraStateDto =
@@ -86,16 +70,10 @@ struct WorkspaceOperations: Sendable {
   var fetchChannelScrollbackPage:
     @MainActor @Sendable (AppState, WorkspaceScrollbackQuery) async throws -> ChannelScrollbackPage =
       WorkspaceOperations.liveFetchChannelScrollbackPage
-  var flushChannelArchiveV2: @MainActor @Sendable (AppState, String) async throws -> ChannelArchiveFlushReport =
-    WorkspaceOperations.liveFlushChannelArchiveV2
-  var requestChannelEraRoll: @MainActor @Sendable (AppState, String) async throws -> ChannelEraStateDto =
-    WorkspaceOperations.liveRequestChannelEraRoll
   var setOd1cEnforcementEnabled: @MainActor @Sendable (AppState, Bool) async throws -> Void =
     WorkspaceOperations.liveSetOd1cEnforcementEnabled
   var isOd1cEnforcementEnabled: @MainActor @Sendable (AppState) async throws -> Bool =
     WorkspaceOperations.liveIsOd1cEnforcementEnabled
-  var setChannelOd1cEnabled: @MainActor @Sendable (AppState, String, Bool) async throws -> Void =
-    WorkspaceOperations.liveSetChannelOd1cEnabled
   var isChannelOd1cEnabled: @MainActor @Sendable (AppState, String) async throws -> Bool =
     WorkspaceOperations.liveIsChannelOd1cEnabled
   var setWorkspaceBinding:
@@ -107,20 +85,8 @@ struct WorkspaceOperations: Sendable {
   var joinChannelWithDelegation:
     @MainActor @Sendable (AppState, JoinChannelOd1cInput) async throws -> RedeemInviteLinkResult =
       WorkspaceOperations.liveJoinChannelWithDelegation
-  var mintChannelDelegationToken: @MainActor @Sendable (AppState, String, String) async throws -> String =
-    WorkspaceOperations.liveMintChannelDelegationToken
-  var tryAcquireDelegationRefreshSlot:
-    @MainActor @Sendable (AppState, String, String, String, Int64?) async throws -> DelegationRefreshSlotAcquisition =
-      WorkspaceOperations.liveTryAcquireDelegationRefreshSlot
-  var releaseDelegationRefreshSlot: @MainActor @Sendable (AppState, String, String) async throws -> Void =
-    WorkspaceOperations.liveReleaseDelegationRefreshSlot
-  var recordDelegationLease:
-    @MainActor @Sendable (AppState, String, String, Int64?) async throws -> ChannelDelegationLeaseRecord =
-      WorkspaceOperations.liveRecordDelegationLease
   var getChannelAuthOutageState: @MainActor @Sendable (AppState, String) async throws -> ChannelAuthOutageState =
     WorkspaceOperations.liveGetChannelAuthOutageState
-  var listActiveChannelAuthOutages: @MainActor @Sendable (AppState) async throws -> [ChannelAuthOutageState] =
-    WorkspaceOperations.liveListActiveChannelAuthOutages
   var leaveWorkspace: @MainActor @Sendable (AppState, WorkspaceSummary) async throws -> Void =
     WorkspaceOperations.liveLeaveWorkspace
   var hasPermissions: @MainActor @Sendable (AppState) async -> Bool = { _ in true }
@@ -195,10 +161,6 @@ struct WorkspaceOperations: Sendable {
       let coordinator = try await Self.requireCoordinator(for: appState)
       return try await coordinator.joinChannel(input)
     },
-    updateChannelCategory: { appState, input in
-      let coordinator = try await Self.requireCoordinator(for: appState)
-      return try await coordinator.updateChannelCategory(input)
-    },
     inspectWorkspaceChannelDrift: { appState, target in
       let coordinator = try await Self.requireCoordinator(for: appState)
       return try await coordinator.inspectWorkspaceChannelDrift(
@@ -221,34 +183,15 @@ struct WorkspaceOperations: Sendable {
         conversationId: target.conversationId
       )
     },
-    reconcileWorkspaceEjection: { appState, params in
-      let coordinator = try await Self.requireCoordinator(for: appState)
-      return try await coordinator.reconcileWorkspaceEjection(
-        groupDid: params.groupDid,
-        hostOrigin: params.hostOrigin,
-        hostDid: params.hostDid,
-        ejectedDid: params.ejectedDid,
-        ejectedPriorRoles: params.ejectedPriorRoles
-      )
-    },
     syncLocalBlockedDids: { appState, blockedDids in
       guard let coordinator = await appState.resolvedMLSCoordinatorForCurrentSession() else { return }
       try await coordinator.setLocalBlockedDids(blockedDids)
-    },
-    listChannelMessagesWithBlockFlags: { appState, conversationId, beforeSeq, limit in
-      let coordinator = try await Self.requireCoordinator(for: appState)
-      return try await coordinator.listChannelMessagesWithBlockFlags(
-        conversationId: conversationId,
-        beforeSeq: beforeSeq,
-        limit: limit
-      )
     },
     getConversationRosterPage: WorkspaceOperations.liveGetConversationRosterPage,
     getChannelVerificationProgress: WorkspaceOperations.liveGetChannelVerificationProgress,
     advanceChannelD1VerificationBacklog: WorkspaceOperations.liveAdvanceChannelD1VerificationBacklog,
     getChannelNotificationMode: WorkspaceOperations.liveGetChannelNotificationMode,
     setChannelNotificationMode: WorkspaceOperations.liveSetChannelNotificationMode,
-    fetchChannelNotificationMode: WorkspaceOperations.liveFetchChannelNotificationMode,
     cleanupDormantChannelLeaves: WorkspaceOperations.liveCleanupDormantChannelLeaves,
     hasPermissions: WorkspaceOperations.liveHasPermissions,
     ensurePermissions: WorkspaceOperations.liveEnsurePermissions

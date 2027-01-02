@@ -4,8 +4,6 @@ import Foundation
 // MARK: - Channel Permissions, Banners & Context
 
 struct WorkspaceChannelPermissions: Equatable, Sendable {
-  let postPolicy: ChannelPostPolicy
-  let viewerRole: MemberRole
   let canPost: Bool
   let showsMegaphoneBadge: Bool
   let composerBlockedReason: String?
@@ -18,8 +16,6 @@ struct WorkspaceChannelPermissions: Equatable, Sendable {
     let showsMegaphone = postPolicy != .allMembers
     if isArchived {
       return WorkspaceChannelPermissions(
-        postPolicy: postPolicy,
-        viewerRole: viewerRole,
         canPost: false,
         showsMegaphoneBadge: showsMegaphone,
         composerBlockedReason: String(
@@ -31,8 +27,6 @@ struct WorkspaceChannelPermissions: Equatable, Sendable {
     let canPost = allowsPosting(postPolicy: postPolicy, viewerRole: viewerRole)
     let reason = canPost ? nil : blockedReason(for: postPolicy)
     return WorkspaceChannelPermissions(
-      postPolicy: postPolicy,
-      viewerRole: viewerRole,
       canPost: canPost,
       showsMegaphoneBadge: showsMegaphone,
       composerBlockedReason: reason
@@ -206,12 +200,9 @@ struct WorkspaceChannelContext: Equatable, Sendable {
   let driftReport: WorkspaceDriftReport?
   let hostOutageReason: String?
   let verificationProgress: ChannelVerificationProgress?
-  let notificationMode: ChannelNotificationMode
   let eraState: ChannelEraStateDto?
-  let historyVisibility: ChannelHistoryVisibilityDto
   let scrollbackState: WorkspaceChannelScrollbackState?
   let authOutageState: ChannelAuthOutageState?
-  let od1cEnabled: Bool
 
   init(
     workspace: WorkspaceSummary,
@@ -220,12 +211,9 @@ struct WorkspaceChannelContext: Equatable, Sendable {
     driftReport: WorkspaceDriftReport?,
     hostOutageReason: String?,
     verificationProgress: ChannelVerificationProgress? = nil,
-    notificationMode: ChannelNotificationMode? = nil,
     eraState: ChannelEraStateDto? = nil,
-    historyVisibility: ChannelHistoryVisibilityDto? = nil,
     scrollbackState: WorkspaceChannelScrollbackState? = nil,
-    authOutageState: ChannelAuthOutageState? = nil,
-    od1cEnabled: Bool = false
+    authOutageState: ChannelAuthOutageState? = nil
   ) {
     self.workspace = workspace
     self.channel = channel
@@ -233,20 +221,10 @@ struct WorkspaceChannelContext: Equatable, Sendable {
     self.driftReport = driftReport
     self.hostOutageReason = hostOutageReason
     self.verificationProgress = verificationProgress
-    self.notificationMode =
-      notificationMode
-      ?? ChannelNotificationMode.defaultForChannelMemberCount(UInt32(clamping: workspace.memberCount))
     self.eraState = eraState
-    self.historyVisibility =
-      historyVisibility
-      ?? eraState?.historyVisibility
-      ?? ChannelHistoryVisibilityDto.from(historyPolicy: channel.historyPolicy, rollingDays: channel.rollingDays)
     self.scrollbackState = scrollbackState
     self.authOutageState = authOutageState
-    self.od1cEnabled = od1cEnabled
   }
-
-  var isPrivateRoleGatedSpace: Bool { !channel.spaceUri.hasSuffix("/default") }
 
   var canViewerReconcileDrift: Bool {
     workspace.viewerMlsRole == .admin || workspace.viewerMlsRole == .moderator

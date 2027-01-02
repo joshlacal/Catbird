@@ -438,11 +438,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     }
   }
 
-  var isWorkspaceChannelForTesting: Bool {
-    resolvedIsWorkspaceChannel
-  }
-
-  private var resolvedIsWorkspaceChannel: Bool {
+  var resolvedIsWorkspaceChannel: Bool {
     if isWorkspaceChannelFlag { return true }
     if appState?.workspaceStore.channelContext(for: conversationId) != nil { return true }
     return AppStateManager.shared.lifecycle.appState?.workspaceStore.channelContext(for: conversationId) != nil
@@ -1615,7 +1611,8 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
         await applyBlockList(from: appState.graphManager, using: coordinator)
       }
       var blockedFlaggedIDs = Set<String>()
-      let window = try await Self.readMessageWindow(minimumCount: requestedRowCount, through: oldestLoadedSeq) { cursor, limit in
+      let count = requestedRowCount
+      let window = try await Self.readMessageWindow(minimumCount: count, through: oldestLoadedSeq) { cursor, limit in
         if isWorkspaceChannel {
           let flagged = try await coordinator.listChannelMessagesWithBlockFlags(
             conversationId: self.conversationId,

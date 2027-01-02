@@ -28,7 +28,6 @@
     @State private var sceneContext: SceneNavigationContext?
     @State private var store: WorkspaceStore?
     @State private var selectedConversationID: String? = "ch-announcements"
-    @State private var navPath = CatbirdNavigationPath()
 
     var body: some View {
       Group {
@@ -173,8 +172,7 @@
         FixtureTranscriptShell(
           context: context,
           blockedMessage: blockedMessage,
-          normalMessage: normalMessage,
-          navPath: $navPath
+          normalMessage: normalMessage
         )
       }
     }
@@ -185,7 +183,6 @@
     let context: WorkspaceChannelContext?
     let blockedMessage: MLSMessageAdapter
     let normalMessage: MLSMessageAdapter
-    @Binding var navPath: CatbirdNavigationPath
 
     var body: some View {
       VStack(spacing: 0) {
@@ -220,8 +217,8 @@
 
         ScrollView {
           VStack(spacing: Space.md) {
-            UnifiedMessageBubble(message: blockedMessage, navigationPath: $navPath)
-            UnifiedMessageBubble(message: normalMessage, navigationPath: $navPath)
+            UnifiedMessageBubble(message: blockedMessage, navigationPath: .constant(CatbirdNavigationPath()))
+            UnifiedMessageBubble(message: normalMessage, navigationPath: .constant(CatbirdNavigationPath()))
           }
           .padding(Space.md)
         }

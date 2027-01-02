@@ -26,7 +26,6 @@ enum QRDeviceRendezvousError: UserFacingLocalizedError, Equatable, Sendable {
   case expired
   case cancelled
   case missingSession
-  // periphery:ignore - Used by QR rendezvous handoff unit tests
   case encryptedChatUnavailable
   case invalidOfferIntegrity
   case handoffBuildFailed(String)
@@ -241,11 +240,10 @@ enum QRDeviceRendezvousConfig {
 
 // MARK: - In-Memory Pre-Staged New Device Identity
 
-/// Ephemeral in-memory device identity (`deviceId` + Ed25519 signing keypair) staged on the New
+/// Ephemeral in-memory device identity (`deviceId` + Ed25519 public key) staged on the New
 /// Device before starting QR rendezvous. Never written to `UserDefaults` or unencrypted disk.
 struct QRDeviceRendezvousPreStagedIdentity: Sendable {
   let deviceIdentity: MLSQrRendezvousDeviceIdentity
-  let signingKey: Curve25519.Signing.PrivateKey  // gitleaks:allow
 
   static func generate(
     deviceId: String = UUID().uuidString.lowercased(),
@@ -257,7 +255,7 @@ struct QRDeviceRendezvousPreStagedIdentity: Sendable {
       signaturePublicKey: key.publicKey.rawRepresentation,
       authGeneration: authGeneration
     )
-    return QRDeviceRendezvousPreStagedIdentity(deviceIdentity: identity, signingKey: key)
+    return QRDeviceRendezvousPreStagedIdentity(deviceIdentity: identity)
   }
 }
 
