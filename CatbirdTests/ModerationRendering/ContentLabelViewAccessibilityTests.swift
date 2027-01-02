@@ -13,12 +13,15 @@
   @Suite("Moderation rendering: post label chip accessibility", .serialized, .timeLimit(.minutes(1)))
   struct ContentLabelViewAccessibilityTests {
     private func cause(_ value: String) throws -> ModerationCause {
-      let definition = try #require(ModerationLabelDefinition.builtins[value])
+      let definition = try #require(KnownLabels.definitions[value])
       let label = try RenderingFixtures.label(value)
       return ModerationCause(
-        label: label, labelerDID: label.src.didString(), definition: definition, target: .content,
-        setting: .warn, behavior: definition.behaviors[.content] ?? .noop, noOverride: false,
-        priority: 7, source: .labeler(did: label.src.didString()))
+        kind: .label(
+          .init(
+            label: label, labelDef: definition, target: .content,
+            setting: .warn, behavior: definition.behaviors.content, noOverride: false)),
+        source: .labeler(label.src),
+        priority: 7)
     }
 
     private func waitForChips(
@@ -69,13 +72,13 @@
       let chips = try zip(causes, expectedIdentifiers).map { cause, identifier in
         let chip = try #require(
           chipsByIdentifier[identifier],
-          "VoiceOver must reach the \(cause.label.val) post label chip"
+          "VoiceOver must reach the \(cause.labelCause?.label.val ?? "") post label chip"
         )
         let title = ModerationPresentation.title(for: cause)
         #expect(chip.label == "Post label: \(title)")
         #expect(
           chip.traits.contains(.button),
-          "VoiceOver must announce the \(cause.label.val) chip as a button"
+          "VoiceOver must announce the \(cause.labelCause?.label.val ?? "") chip as a button"
         )
         return chip
       }

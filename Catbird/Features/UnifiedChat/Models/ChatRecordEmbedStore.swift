@@ -315,7 +315,7 @@ extension ChatRecordEmbedStore {
     let policy = appState.moderationPolicy
     guard policy.accountDID == appState.userDID else { return nil }
     return coveringLabelers(
-      policyLabelerDIDs: policy.prefs.labelers.map(\.did),
+      policyLabelerDIDs: policy.prefs.labelers.map { $0.did.didString() },
       applied: appState.preferencesManager.appliedAcceptLabelerDIDs)
   }
 

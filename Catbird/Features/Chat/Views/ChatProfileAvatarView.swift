@@ -21,15 +21,15 @@ struct ChatProfileAvatarView: View {
       url: profile?.finalAvatarURL(),
       sizeInPoints: sizeInPoints,
       displayScale: displayScale,
-      did: profile?.moderationDID,
-      labels: profile?.moderationLabels,
+      did: profile?.did.didString(),
+      labels: profile?.labels,
       policy: policy
     )
   }
 
   var body: some View {
     let avatarURL = profile?.finalAvatarURL()
-    let profileKey = "\(profile?.moderationDID ?? "nil"):\(avatarURL?.absoluteString ?? "nil")"
+    let profileKey = "\(profile?.did.didString() ?? "nil"):\(avatarURL?.absoluteString ?? "nil")"
 
     CatbirdAvatar(
       url: avatarURL,
@@ -37,8 +37,8 @@ struct ChatProfileAvatarView: View {
       handle: profile?.handle.description,
       size: size,
       shape: .circle,
-      did: profile?.moderationDID,
-      labels: profile?.moderationLabels
+      did: profile?.did.didString(),
+      labels: profile?.labels
     )
     .id(profileKey)
     .overlay(Circle().stroke(theme.border(.subtle), lineWidth: 1))

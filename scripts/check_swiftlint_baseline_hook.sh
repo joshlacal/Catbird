@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Shared SwiftLint baseline zero-growth ratchet for both lefthook and CI.
+# Shared SwiftLint count-budget zero-growth ratchet for both lefthook and CI.
 #
-# Invokes `scripts/check_swiftlint_baseline.py` against `HEAD:.swiftlint-baseline.json`
-# locally (`--staged`) and against `BASE_REF:.swiftlint-baseline.json` in CI (`--base-ref`).
+# Invokes `scripts/check_swiftlint_baseline.py --diff-budgets` against
+# `HEAD:.swiftlint-budget.json` locally (`--staged`) and against
+# `BASE_REF:.swiftlint-budget.json` in CI (`--base-ref`), with fallback to
+# legacy `.swiftlint-baseline.json` on base commits prior to budget migration.
 #
 # Usage:
-#   scripts/check_swiftlint_baseline_hook.sh --staged [--baseline .swiftlint-baseline.json]
-#   scripts/check_swiftlint_baseline_hook.sh --base-ref <REF> [--baseline .swiftlint-baseline.json]
+#   scripts/check_swiftlint_baseline_hook.sh --staged [--budget .swiftlint-budget.json]
+#   scripts/check_swiftlint_baseline_hook.sh --base-ref <REF> [--budget .swiftlint-budget.json]
 
 set -euo pipefail
 
@@ -16,10 +18,12 @@ REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 
 MODE=""
 BASE_REF=""
-BASELINE_FILE=".swiftlint-baseline.json"
+BUDGET_FILE=".swiftlint-budget.json"
+LEGACY_BASELINE_FILE=".swiftlint-baseline.json"
+EMPTY_BUDGET='{"errors":{},"files":{},"schemaVersion":2}'
 
 usage() {
-  echo "Usage: $0 (--staged | --base-ref <REF>) [--baseline <PATH>]" >&2
+  echo "Usage: $0 (--staged | --base-ref <REF>) [--budget <PATH>]" >&2
 }
 
 while [[ $# -gt 0 ]]; do
@@ -48,13 +52,13 @@ while [[ $# -gt 0 ]]; do
       BASE_REF="$2"
       shift 2
       ;;
-    --baseline)
+    --budget|--baseline)
       if [[ $# -lt 2 || -z "$2" ]]; then
-        echo "ERROR: --baseline requires a path." >&2
+        echo "ERROR: $1 requires a path." >&2
         usage
         exit 2
       fi
-      BASELINE_FILE="$2"
+      BUDGET_FILE="$2"
       shift 2
       ;;
     -h|--help)
@@ -75,49 +79,45 @@ fi
 
 cd "$REPO_ROOT"
 
-BASE_BASELINE="$(mktemp)"
-HEAD_BASELINE="$(mktemp)"
-trap 'rm -f "$BASE_BASELINE" "$HEAD_BASELINE"' EXIT
+BASE_BUDGET="$(mktemp)"
+HEAD_BUDGET="$(mktemp)"
+trap 'rm -f "$BASE_BUDGET" "$HEAD_BUDGET"' EXIT
+
+extract_ref_budget() {
+  local ref="$1"
+  local dest="$2"
+  if git cat-file -e "${ref}:${BUDGET_FILE}" 2>/dev/null; then
+    git show "${ref}:${BUDGET_FILE}" > "$dest"
+  elif [[ "$BUDGET_FILE" == ".swiftlint-budget.json" ]] && git cat-file -e "${ref}:${LEGACY_BASELINE_FILE}" 2>/dev/null; then
+    git show "${ref}:${LEGACY_BASELINE_FILE}" > "$dest"
+  else
+    printf '%s\n' "$EMPTY_BUDGET" > "$dest"
+  fi
+}
 
 if [[ "$MODE" == "staged" ]]; then
-  if git cat-file -e ":${BASELINE_FILE}" 2>/dev/null; then
-    git show ":${BASELINE_FILE}" > "$HEAD_BASELINE"
-  elif [[ -f "$BASELINE_FILE" ]]; then
-    cp "$BASELINE_FILE" "$HEAD_BASELINE"
+  if git cat-file -e ":${BUDGET_FILE}" 2>/dev/null; then
+    git show ":${BUDGET_FILE}" > "$HEAD_BUDGET"
+  elif [[ -f "$BUDGET_FILE" ]]; then
+    cp "$BUDGET_FILE" "$HEAD_BUDGET"
   else
-    echo "[]" > "$HEAD_BASELINE"
+    printf '%s\n' "$EMPTY_BUDGET" > "$HEAD_BUDGET"
   fi
 
   if ! git rev-parse --verify HEAD >/dev/null 2>&1; then
     # Repository has no HEAD commit yet; validate JSON syntax against itself.
-    python3 "$CHECK_SCRIPT" \
-      --base "$HEAD_BASELINE" \
-      --head "$HEAD_BASELINE"
+    python3 "$CHECK_SCRIPT" --diff-budgets "$HEAD_BUDGET" "$HEAD_BUDGET"
     exit $?
   fi
 
-  if git cat-file -e "HEAD:${BASELINE_FILE}" 2>/dev/null; then
-    git show "HEAD:${BASELINE_FILE}" > "$BASE_BASELINE"
-  else
-    echo "[]" > "$BASE_BASELINE"
-  fi
+  extract_ref_budget "HEAD" "$BASE_BUDGET"
 
-  python3 "$CHECK_SCRIPT" \
-    --base "$BASE_BASELINE" \
-    --head "$HEAD_BASELINE"
+  python3 "$CHECK_SCRIPT" --diff-budgets "$BASE_BUDGET" "$HEAD_BUDGET"
 else
   if [[ -n "$BASE_REF" ]] && git cat-file -e "${BASE_REF}^{commit}" 2>/dev/null; then
-    if git cat-file -e "${BASE_REF}:${BASELINE_FILE}" 2>/dev/null; then
-      git show "${BASE_REF}:${BASELINE_FILE}" > "$BASE_BASELINE"
-    else
-      echo "[]" > "$BASE_BASELINE"
-    fi
-    python3 "$CHECK_SCRIPT" \
-      --base "$BASE_BASELINE" \
-      --head "$BASELINE_FILE"
+    extract_ref_budget "$BASE_REF" "$BASE_BUDGET"
+    python3 "$CHECK_SCRIPT" --diff-budgets "$BASE_BUDGET" "$BUDGET_FILE"
   else
-    python3 "$CHECK_SCRIPT" \
-      --base "$BASELINE_FILE" \
-      --head "$BASELINE_FILE"
+    python3 "$CHECK_SCRIPT" --diff-budgets "$BUDGET_FILE" "$BUDGET_FILE"
   fi
 fi

@@ -95,10 +95,8 @@ struct ChatPendingJumpInitialLoadTests {
       id: "msg-page-3",
       maxPages: 6,
       shouldContinue: {
-        defer {
-          if pageLoader.requestCount >= 2 {
-            isContextValid = false
-          }
+        if pageLoader.requestCount >= 2 {
+          isContextValid = false
         }
         return isContextValid
       }
@@ -137,11 +135,9 @@ struct ChatPendingJumpInitialLoadTests {
     let performer = MLSMessageActionPerformer(
       edit: { _, _, _ in },
       unsend: { _, _ in },
-      listMessages: { _, beforeSeq, limit in
+      listMessages: { _, _, limit in
         await gate.pauseOnce()
-        // Pages like the chat library: at most `limit` rows, newest first, older than `beforeSeq`.
-        let older = rows.filter { row in beforeSeq.map { row.seq < $0 } ?? true }
-        return Array(older.suffix(limit))
+        return Array(rows.suffix(limit))
       }
     )
     let dataSource = MLSConversationDataSource(

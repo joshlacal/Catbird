@@ -234,6 +234,12 @@ class PeripheryBaselineTests(unittest.TestCase):
         self.assertIn("PERIPHERY_VERSION:", text)
         self.assertIn("PERIPHERY_SHA256:", text)
         self.assertIn("--quiet", text)
+        self.assertIn("ONLY_ACTIVE_ARCH=YES", text)
+        self.assertIn("ARCHS=arm64", text)
+        self.assertIn('cache_derived_data: "true"', text)
+        self.assertIn("cache_scope: periphery", text)
+        self.assertIn("runs-on: ubuntu-24.04", text)
+        self.assertIn("merge_group:", text)
 
 
 if __name__ == "__main__":

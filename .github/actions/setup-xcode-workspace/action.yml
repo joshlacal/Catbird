@@ -33,6 +33,10 @@ inputs:
     description: 'Build configuration scope for DerivedData cache ("debug" or "release")'
     required: false
     default: debug
+  cache_scope:
+    description: 'Workflow scope segment for DerivedData cache keys so distinct build types (e.g. "periphery") stay isolated'
+    required: false
+    default: default
   developer_dir:
     description: 'Path to the pinned Xcode Developer directory'
     required: false
@@ -68,6 +72,7 @@ runs:
         CONFIGURATION: ${{ inputs.configuration }}
         CACHE_DERIVED_DATA: ${{ inputs.cache_derived_data }}
         DERIVED_DATA_CACHE_MODE: ${{ inputs.derived_data_cache_mode }}
+        CACHE_SCOPE: ${{ inputs.cache_scope }}
         PINNED_DEVELOPER_DIR: ${{ inputs.developer_dir }}
       run: |
         set -euo pipefail
@@ -106,6 +111,10 @@ runs:
             exit 1
             ;;
         esac
+        if [[ ! "$CACHE_SCOPE" =~ ^[a-z0-9][a-z0-9._-]*$ ]]; then
+          echo "Invalid cache_scope '$CACHE_SCOPE' (expected lowercase alphanumeric/._- token)" >&2
+          exit 1
+        fi
         echo "DEVELOPER_DIR=$PINNED_DEVELOPER_DIR" >> "$GITHUB_ENV"
 
     - name: Read immutable sibling revisions
@@ -196,9 +205,9 @@ runs:
         path: ${{ runner.temp }}/DerivedData
         # The pinned dependencies belong in both keys: after the chat library changes, saved
         # products still hold a module built from its old header, and the build fails.
-        key: derived-data-v2-${{ inputs.dependency_mode }}-${{ inputs.platform }}-${{ inputs.configuration }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.xcode_build }}-${{ inputs.working_directory == '.' && hashFiles('.github/ci/ios-dependencies.json') || hashFiles(format('{0}/.github/ci/ios-dependencies.json', inputs.working_directory)) }}-${{ github.sha }}
+        key: derived-data-v2-${{ inputs.cache_scope }}-${{ inputs.dependency_mode }}-${{ inputs.platform }}-${{ inputs.configuration }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.xcode_build }}-${{ inputs.working_directory == '.' && hashFiles('.github/ci/ios-dependencies.json') || hashFiles(format('{0}/.github/ci/ios-dependencies.json', inputs.working_directory)) }}-${{ github.sha }}
         restore-keys: |
-          derived-data-v2-${{ inputs.dependency_mode }}-${{ inputs.platform }}-${{ inputs.configuration }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.xcode_build }}-${{ inputs.working_directory == '.' && hashFiles('.github/ci/ios-dependencies.json') || hashFiles(format('{0}/.github/ci/ios-dependencies.json', inputs.working_directory)) }}-
+          derived-data-v2-${{ inputs.cache_scope }}-${{ inputs.dependency_mode }}-${{ inputs.platform }}-${{ inputs.configuration }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.xcode_build }}-${{ inputs.working_directory == '.' && hashFiles('.github/ci/ios-dependencies.json') || hashFiles(format('{0}/.github/ci/ios-dependencies.json', inputs.working_directory)) }}-
 
     - name: Restore DerivedData
       if: inputs.cache_derived_data == 'true' && inputs.derived_data_cache_mode == 'restore-only'
@@ -208,9 +217,9 @@ runs:
         path: ${{ runner.temp }}/DerivedData
         # The pinned dependencies belong in both keys: after the chat library changes, saved
         # products still hold a module built from its old header, and the build fails.
-        key: derived-data-v2-${{ inputs.dependency_mode }}-${{ inputs.platform }}-${{ inputs.configuration }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.xcode_build }}-${{ inputs.working_directory == '.' && hashFiles('.github/ci/ios-dependencies.json') || hashFiles(format('{0}/.github/ci/ios-dependencies.json', inputs.working_directory)) }}-${{ github.sha }}
+        key: derived-data-v2-${{ inputs.cache_scope }}-${{ inputs.dependency_mode }}-${{ inputs.platform }}-${{ inputs.configuration }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.xcode_build }}-${{ inputs.working_directory == '.' && hashFiles('.github/ci/ios-dependencies.json') || hashFiles(format('{0}/.github/ci/ios-dependencies.json', inputs.working_directory)) }}-${{ github.sha }}
         restore-keys: |
-          derived-data-v2-${{ inputs.dependency_mode }}-${{ inputs.platform }}-${{ inputs.configuration }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.xcode_build }}-${{ inputs.working_directory == '.' && hashFiles('.github/ci/ios-dependencies.json') || hashFiles(format('{0}/.github/ci/ios-dependencies.json', inputs.working_directory)) }}-
+          derived-data-v2-${{ inputs.cache_scope }}-${{ inputs.dependency_mode }}-${{ inputs.platform }}-${{ inputs.configuration }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.xcode_build }}-${{ inputs.working_directory == '.' && hashFiles('.github/ci/ios-dependencies.json') || hashFiles(format('{0}/.github/ci/ios-dependencies.json', inputs.working_directory)) }}-
 
     - name: Install trusted Swift macros
       shell: bash

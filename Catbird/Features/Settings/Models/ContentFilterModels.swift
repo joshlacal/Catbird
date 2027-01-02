@@ -58,7 +58,7 @@ enum ContentFilterSettings {
   /// engine applies them.
   static func rows(for prefs: ModerationPrefs) -> [ContentFilterRow] {
     builtinIdentifiers.compactMap { identifier in
-      guard let definition = ModerationLabelDefinition.builtin(forLabelValue: identifier) else { return nil }
+      guard let definition = KnownLabels.definitions[identifier] else { return nil }
       let control: ContentFilterRow.Control =
         definition.flags.contains(.adult) && !prefs.adultContentEnabled
         ? .hiddenWhileAdultContentOff
@@ -142,8 +142,8 @@ enum ContentFilterPreview {
     guard let source = try? DID(didString: ModerationPrefs.blueskyModerationDID) else { return nil }
     let label = ComAtprotoLabelDefs.Label(
       src: source, uri: URI(uriString: samplePostURI), val: identifier, cts: ATProtocolDate(date: now))
-    var decision = ModerationDecision(did: sampleAuthorDID)
-    decision.addLabel(label, target: .content, options: ModerationOptions(userDID: nil, prefs: prefs, now: now))
+    var decision = ModerationDecision(did: try? DID(didString: sampleAuthorDID))
+    decision.addLabel(.content, label, options: ModerationOptions(userDid: nil, prefs: prefs, now: now))
     return outcome(from: decision)
   }
 
@@ -162,22 +162,22 @@ enum ContentFilterPreview {
 
     var effectivePrefs = prefs
     if let pendingPreference,
-      let index = effectivePrefs.labelers.firstIndex(where: { $0.did == labelerDID })
+      let index = effectivePrefs.labelers.firstIndex(where: { $0.did.didString() == labelerDID })
     {
       effectivePrefs.labelers[index].labels[identifier] = pendingPreference
     }
 
-    let interpreted = ModerationLabelDefinition.interpretAll(definitions, definedBy: labelerDID)
+    let interpreted = InterpretedLabelValueDefinition.interpretAllValidated(definitions, definedBy: source)
     let label = ComAtprotoLabelDefs.Label(
       src: source, uri: URI(uriString: samplePostURI), val: identifier, cts: ATProtocolDate(date: now))
-    var decision = ModerationDecision(did: sampleAuthorDID)
+    var decision = ModerationDecision(did: try? DID(didString: sampleAuthorDID))
     decision.addLabel(
+      .content,
       label,
-      target: .content,
       options: ModerationOptions(
-        userDID: nil,
+        userDid: nil,
         prefs: effectivePrefs,
-        labelDefinitions: [labelerDID: interpreted],
+        labelDefs: [source: interpreted],
         now: now
       )
     )
@@ -238,7 +238,7 @@ enum LabelerLabelSettings {
   /// Whether the engine trusts labels from `labelerDID`. The Bluesky moderation
   /// service is always trusted.
   static func isSubscribed(_ labelerDID: String, prefs: ModerationPrefs) -> Bool {
-    prefs.labelers.contains { $0.did == labelerDID }
+    prefs.labelers.contains { $0.did.didString() == labelerDID }
   }
 
   /// The configurable labels a service publishes, in its order, without
@@ -251,8 +251,12 @@ enum LabelerLabelSettings {
     prefs: ModerationPrefs,
     preferredLanguages: [String]? = nil
   ) -> [LabelerLabelRow] {
-    let custom = ModerationLabelDefinition.interpretAll(definitions, definedBy: labelerDID)
-    let labelerPrefs = prefs.labelers.first { $0.did == labelerDID }
+    let parsedLabelerDID = try? DID(didString: labelerDID)
+    let custom =
+      parsedLabelerDID.map { did in
+        InterpretedLabelValueDefinition.interpretAllValidated(definitions, definedBy: did)
+      } ?? []
+    let labelerPrefs = prefs.labelers.first { $0.did.didString() == labelerDID }
     var seen: Set<String> = []
     var rows: [LabelerLabelRow] = []
     for value in labelValues {
@@ -277,17 +281,23 @@ enum LabelerLabelSettings {
   /// `lookupLabelValueDefinition` in social-app: the service's own definition,
   /// else the builtin. Catbird refuses service definitions for builtin and `!`
   /// identifiers, and shows the deprecated `gore` as `graphic-media`.
-  private static func definition(for value: String, custom: [ModerationLabelDefinition]) -> ModerationLabelDefinition? {
-    if !value.hasPrefix("!"), let own = custom.first(where: { $0.identifier == value }) { return own }
-    guard ModerationLabelDefinition.builtin(forLabelValue: value) != nil else { return nil }
-    return ModerationLabelDefinition.builtin(forLabelValue: ModerationPrefs.canonicalLabelIdentifier(value))
+  private static func definition(
+    for value: String, custom: [InterpretedLabelValueDefinition]
+  ) -> InterpretedLabelValueDefinition? {
+    if !value.hasPrefix("!"), KnownLabels.definitions[value] == nil,
+      let own = custom.first(where: { $0.identifier == value })
+    {
+      return own
+    }
+    guard KnownLabels.definitions[value] != nil else { return nil }
+    return KnownLabels.definitions[ModerationPrefs.canonicalLabelIdentifier(value)]
   }
 
   /// The engine's precedence for one label: adult gate, then the service's
   /// choice, then the global choice, then the definition's default.
   private static func control(
-    for definition: ModerationLabelDefinition,
-    labelerPrefs: LabelerModerationPrefs?,
+    for definition: InterpretedLabelValueDefinition,
+    labelerPrefs: ModerationPrefsLabeler?,
     prefs: ModerationPrefs
   ) -> LabelerLabelRow.Control {
     let identifier = definition.identifier
@@ -309,7 +319,7 @@ enum LabelerLabelSettings {
       (stored, source) = (definition.defaultSetting, .serviceDefault)
     }
     // A label with no blur and no severity has nothing to warn with, so `warn` acts as `ignore`.
-    let canWarn = !(definition.blurs == LabelBlurs.none && definition.severity == LabelSeverity.none)
+    let canWarn = !(definition.blurs == "none" && definition.severity == "none")
     return .selectable(!canWarn && stored == .warn ? .ignore : stored, canWarn: canWarn, source: source)
   }
 }

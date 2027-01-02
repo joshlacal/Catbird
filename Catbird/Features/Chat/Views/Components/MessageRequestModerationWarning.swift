@@ -94,7 +94,7 @@ extension MessageRequestPresentation {
   /// The setting for the label's own source wins over the general one.
   private static func isIgnored(_ label: LabelKey, in prefs: ModerationPrefs?) -> Bool {
     guard let prefs, !label.val.hasPrefix("!") else { return false }
-    let own = prefs.labelers.first { canonicalDID($0.did) == label.src }?.labels[label.val]
+    let own = prefs.labelers.first { canonicalDID($0.did.didString()) == label.src }?.labels[label.val]
     return (own ?? prefs.labels[label.val]) == .ignore
   }
 

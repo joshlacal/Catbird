@@ -11,14 +11,13 @@ private func custom(
   locales: [(String, String, String)] = [],
   blurs: String = "content",
   severity: String = "alert"
-) throws -> ModerationLabelDefinition {
+) throws -> InterpretedLabelValueDefinition {
   let strings = locales.map {
     ComAtprotoLabelDefs.LabelValueDefinitionStrings(lang: LanguageCodeContainer(languageCode: $0.0), name: $0.1, description: $0.2)
   }
-  return try #require(
-    ModerationLabelDefinition.interpret(
-      .init(identifier: identifier, severity: severity, blurs: blurs, defaultSetting: "warn", locales: strings),
-      definedBy: ModerationFixtures.customLabelerDID))
+  return Moderation.interpretLabelValueDefinition(
+    .init(identifier: identifier, severity: severity, blurs: blurs, defaultSetting: "warn", locales: strings),
+    definedBy: try DID(didString: ModerationFixtures.customLabelerDID))
 }
 
 @Suite("Moderation: presentation")
@@ -35,7 +34,7 @@ struct ModerationPresentationTests {
     ("!no-unauthenticated", "Sign-in Required", "This user has requested that their content only be shown to signed-in users."),
   ])
   func builtinStrings(identifier: String, name: String, description: String) throws {
-    let definition = try #require(ModerationLabelDefinition.builtins[identifier])
+    let definition = try #require(KnownLabels.definitions[identifier])
     let strings = ModerationPresentation.strings(for: definition, preferredLanguages: ["fr-FR"])
     #expect(strings.name == name)
     #expect(strings.description == description)
@@ -45,7 +44,7 @@ struct ModerationPresentationTests {
 
   @Test("Every builtin has display strings")
   func allBuiltinsCovered() {
-    for definition in ModerationLabelDefinition.builtins.values {
+    for definition in KnownLabels.definitions.values {
       let strings = ModerationPresentation.strings(for: definition, preferredLanguages: ["en"])
       #expect(strings.name != definition.identifier, "\(definition.identifier) fell back to its identifier")
     }
@@ -95,13 +94,18 @@ struct ModerationPresentationTests {
 
   private func decision(_ labels: [(String, String)], adult: Bool = true, settings: [String: LabelPreference] = [:]) throws -> ModerationDecision {
     let src = ModerationFixtures.customLabelerDID
+    let srcDID = try DID(didString: src)
     let spoiler = try custom(locales: [("en", "Spoiler", "Plot details.")])
     let options = ModerationFixtures.options(
       adult: adult, settings: settings,
-      labelers: [LabelerModerationPrefs(did: ModerationFixtures.labelerDID), LabelerModerationPrefs(did: src, labels: ["spoiler": .warn])],
-      definitions: [src: [spoiler]])
+      labelers: [
+        ModerationPrefsLabeler(did: try DID(didString: ModerationFixtures.labelerDID)),
+        ModerationPrefsLabeler(did: srcDID, labels: ["spoiler": .warn])
+      ],
+      definitions: [srcDID: [spoiler]])
     let list = try labels.map { try ModerationFixtures.postLabel($0.0, name: "alice", src: $0.1) }
-    return ModerationSubjects.decidePost(try ModerationFixtures.post(author: try ModerationFixtures.profile("alice"), labels: list), options: options)
+    let post = try ModerationFixtures.post(author: try ModerationFixtures.profile("alice"), labels: list)
+    return Moderation.moderatePost(post, options: options)
   }
 
   @Test("The title names the highest-priority blur cause")
@@ -127,14 +131,15 @@ struct ModerationPresentationTests {
   @Test("With no blur the title uses the highest-priority alert")
   func titleFromAlert() throws {
     let src = ModerationFixtures.customLabelerDID
+    let srcDID = try DID(didString: src)
     let alertOnly = try custom("heads-up", blurs: "none", severity: "alert")
     let options = ModerationFixtures.options(
-      labelers: [LabelerModerationPrefs(did: src, labels: ["heads-up": .warn])], definitions: [src: [alertOnly]])
+      labelers: [ModerationPrefsLabeler(did: srcDID, labels: ["heads-up": .warn])], definitions: [srcDID: [alertOnly]])
     let label = try ModerationFixtures.postLabel("heads-up", name: "alice", src: src)
     let post = try ModerationFixtures.post(author: try ModerationFixtures.profile("alice"), labels: [label])
-    let ui = ModerationSubjects.decidePost(post, options: options).ui(.contentView)
-    #expect(ui.alert && !ui.blur)
-    #expect(ModerationPresentation.title(for: ui) == "heads-up")
+    let viewUI = Moderation.moderatePost(post, options: options).ui(.contentView)
+    #expect(viewUI.alert && !viewUI.blur)
+    #expect(ModerationPresentation.title(for: viewUI) == "heads-up")
   }
 
   @Test("With nothing to name, the title is a generic content warning")

@@ -31,7 +31,7 @@ struct ContentFilterSettingsTests {
     #expect(rows.map(\.identifier) == ["porn", "sexual", "graphic-media", "nudity"])
     #expect(rows.map(\.name) == ["Adult Content", "Sexually Suggestive", "Graphic Media", "Non-sexual Nudity"])
     for row in rows {
-      let definition = try #require(ModerationLabelDefinition.builtin(forLabelValue: row.identifier))
+      let definition = try #require(KnownLabels.definitions[row.identifier])
       #expect(row.description == ModerationPresentation.description(for: definition))
       #expect(row.controlID.rawValue == "moderation.\(row.identifier)")
     }

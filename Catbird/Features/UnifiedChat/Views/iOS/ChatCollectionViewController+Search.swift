@@ -25,7 +25,7 @@
         return
       }
       pendingMessageScrollRequest = nil
-      performScrollToMessage(id: id, at: indexPath, highlight: highlight)
+      performScrollToMessage(at: indexPath, highlight: highlight)
     }
 
     func finishSnapshotUpdate() {
@@ -40,22 +40,22 @@
         return
       }
       pendingMessageScrollRequest = nil
-      performScrollToMessage(id: request.id, at: indexPath, highlight: request.highlight)
+      performScrollToMessage(at: indexPath, highlight: request.highlight)
     }
 
-    private func performScrollToMessage(id: String, at indexPath: IndexPath, highlight: Bool) {
-      collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: true)
+    private func performScrollToMessage(at indexPath: IndexPath, highlight: Bool) {
+      let layout = collectionView.collectionViewLayout as? ChatAnchoredLayout
+      layout?.preservesSelfSizingAnchor = false
+      defer { layout?.preservesSelfSizingAnchor = true }
+      UIView.performWithoutAnimation {
+        collectionView.layoutIfNeeded()
+        collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
+        collectionView.layoutIfNeeded()
+      }
 
+      guard highlight else { return }
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-        guard let self, let current = self.messageIndexPath(for: id) else { return }
-        // An older page that lands during the animated scroll puts the transcript back where it was.
-        // Settle on the message without animation when that happened.
-        if !self.collectionView.indexPathsForVisibleItems.contains(current) {
-          self.collectionView.layoutIfNeeded()
-          self.collectionView.scrollToItem(at: current, at: .centeredVertically, animated: false)
-          self.collectionView.layoutIfNeeded()
-        }
-        guard highlight, let cell = self.collectionView.cellForItem(at: current) else { return }
+        guard let self, let cell = self.collectionView.cellForItem(at: indexPath) else { return }
         let highlightColor = UIColor(self.resolvedTheme.surface(.card))
         CatbirdUIMotion.animate(.instant) {
           cell.contentView.backgroundColor = highlightColor

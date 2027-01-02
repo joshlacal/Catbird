@@ -127,7 +127,7 @@ enum AskCatbirdEntityModeration {
       if definition.flags.contains(.adult) && !policy.adultContentEnabled {
         return nil
       }
-      if definition.blurs != .none || definition.severity == .alert {
+      if definition.blurs != "none" || definition.severity == "alert" {
         return nil
       }
     }

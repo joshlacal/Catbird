@@ -175,7 +175,7 @@ enum SettingsCatalog {
             "porn": ["NSFW", "porn", "explicit", "sexual"], "sexual": ["suggestive", "sexual"],
             "graphic-media": ["gore", "violence", "graphic"], "nudity": ["nudity", "nude", "artistic"]]
         for identifier in ContentFilterSettings.builtinIdentifiers {
-            guard let definition = ModerationLabelDefinition.builtin(forLabelValue: identifier) else { continue }
+      guard let definition = ModerationPresentation.builtinDefinition(for: identifier) else { continue }
             add(ModerationPresentation.name(for: definition), .moderation, ContentFilterSettings.controlID(for: identifier).rawValue,
                 SettingsScreenID.moderation.title, currentAccountScope, contentFilterAliases[identifier] ?? [])
         }

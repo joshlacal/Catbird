@@ -1,6 +1,13 @@
 import Foundation
 import Petrel
 
+extension ModerationCause {
+  var isConfigurableLabelCause: Bool {
+    guard let info = labelCause else { return false }
+    return !info.noOverride && info.labelDef.configurable
+  }
+}
+
 /// Pure resolution and write helpers for `ModerationCauseDetailsView`.
 enum ModerationCausePreferenceActions {
   /// Returns the active preference the moderation engine applies to `cause`:
@@ -12,21 +19,22 @@ enum ModerationCausePreferenceActions {
     policy: ModerationPolicy,
     accountDID: String
   ) -> LabelPreference {
+    guard let info = cause.labelCause else { return .ignore }
     guard policy.isConfirmed, policy.accountDID == accountDID else {
-      return cause.setting
+      return info.setting
     }
-    let identifier = cause.definition.identifier
+    let identifier = info.labelDef.identifier
     if case .labeler(let did) = cause.source {
       if let scoped = policy.prefs.labelers.first(where: { $0.did == did })?.labels[identifier] {
         return scoped
       }
     }
-    return policy.prefs.labels[identifier] ?? cause.setting
+    return policy.prefs.labels[identifier] ?? info.setting
   }
 
   /// Builds the preference writes for changing `cause` to `preference`.
   ///
-  /// - Labels defined by a labeler (`definition.definedBy != nil`) always save
+  /// - Labels defined by a labeler (`labelDef.definedBy != nil`) always save
   ///   to that labeler via `LabelerLabelSettings.serviceWrite`.
   /// - Built-in labels issued by a labeler that already has a stored choice for
   ///   the label save back to that labeler via `LabelerLabelSettings.serviceWrite`.
@@ -38,9 +46,9 @@ enum ModerationCausePreferenceActions {
     policy: ModerationPolicy,
     accountDID: String
   ) -> [ContentLabelPreference] {
-    let identifier = cause.definition.identifier
-    if let labelerDIDString = targetLabelerDID(for: cause, policy: policy, accountDID: accountDID) {
-      guard let labelerDID = try? DID(didString: labelerDIDString) else { return [] }
+    guard let info = cause.labelCause else { return [] }
+    let identifier = info.labelDef.identifier
+    if let labelerDID = targetLabelerDID(for: cause, info: info, policy: policy, accountDID: accountDID) {
       return [
         LabelerLabelSettings.serviceWrite(
           identifier: identifier,
@@ -55,16 +63,17 @@ enum ModerationCausePreferenceActions {
 
   private static func targetLabelerDID(
     for cause: ModerationCause,
+    info: ModerationCause.LabelCause,
     policy: ModerationPolicy,
     accountDID: String
-  ) -> String? {
-    if let definedBy = cause.definition.definedBy {
+  ) -> DID? {
+    if let definedBy = info.labelDef.definedBy {
       return definedBy
     }
     guard policy.isConfirmed,
       policy.accountDID == accountDID,
       case .labeler(let did) = cause.source,
-      policy.prefs.labelers.first(where: { $0.did == did })?.labels[cause.definition.identifier] != nil
+      policy.prefs.labelers.first(where: { $0.did == did })?.labels[info.labelDef.identifier] != nil
     else {
       return nil
     }

@@ -57,9 +57,9 @@ Start by building the **Catbird** scheme with its three sibling Swift packages (
    xcrun swift format lint --strict --configuration .swift-format <file.swift>
    xcrun swift format --in-place --configuration .swift-format <file.swift>
 
-   # General SwiftLint against the zero-growth baseline
-   swiftlint lint --strict --baseline .swiftlint-baseline.json
-   python3 scripts/check_swiftlint_baseline.py
+   # General SwiftLint against the zero-growth count budget
+   swiftlint lint --reporter json --quiet | python3 scripts/check_swiftlint_baseline.py --check --budget .swiftlint-budget.json --report -
+   ./scripts/check_swiftlint_baseline_hook.sh --base-ref origin/main
    ```
 
 5. When touching SwiftPM dependencies, entitlements, Xcode project targets or GitHub Actions workflows, run the matching guardrail checks locally. All Xcode targets enforce `ENABLE_USER_SCRIPT_SANDBOXING = YES`, so any Run Script build phase must declare explicit input and output paths.

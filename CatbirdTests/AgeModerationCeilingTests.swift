@@ -81,12 +81,16 @@ struct AgeModerationCeilingTests {
 
     #expect(base.prefs.labels["porn"] == .warn)
     #expect(base.prefs.labels["graphic-media"] == .hide)
-    #expect(base.prefs.labelers.map(\.did) == [ModerationPrefs.blueskyModerationDID, Self.labelerB, Self.labelerA])
-    #expect(base.prefs.labelers.first(where: { $0.did == Self.labelerA })?.labels["spoiler"] == .hide)
-    #expect(base.prefs.labelers.first(where: { $0.did == Self.labelerB })?.labels["spoiler"] == .ignore)
-    #expect(Set(base.labelDefinitions.keys) == [Self.labelerA, Self.labelerB])
-    #expect(base.labelDefinitions[Self.labelerA]?.first?.identifier == "spoiler")
-    #expect(base.labelDefinitions[Self.labelerA]?.first?.definedBy == Self.labelerA)
+    #expect(
+      base.prefs.labelers.map { $0.did.didString() } == [
+        ModerationPrefs.blueskyModerationDID, Self.labelerB, Self.labelerA
+      ]
+    )
+    #expect(base.prefs.labelers.first(where: { $0.did.didString() == Self.labelerA })?.labels["spoiler"] == .hide)
+    #expect(base.prefs.labelers.first(where: { $0.did.didString() == Self.labelerB })?.labels["spoiler"] == .ignore)
+    #expect(Set(base.labelDefinitions.keys.map { $0.didString() }) == [Self.labelerA, Self.labelerB])
+    #expect((try? base.labelDefinitions[DID(didString: Self.labelerA)]?.first?.identifier) == "spoiler")
+    #expect((try? base.labelDefinitions[DID(didString: Self.labelerA)]?.first?.definedBy?.didString()) == Self.labelerA)
 
     #expect(restricted.accountDID == before.accountDID)
     #expect(restricted.isConfirmed == before.isConfirmed)

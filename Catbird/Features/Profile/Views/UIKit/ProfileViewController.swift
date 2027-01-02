@@ -116,7 +116,7 @@
         did.map {
           ProfileViewModelSlot.initialTab(
             for: $0,
-            subscribedLabelerDIDs: appState.moderationPolicy.prefs.labelers.lazy.map(\.did)
+            subscribedLabelerDIDs: appState.moderationPolicy.prefs.labelers.lazy.map { $0.did.didString() }
           )
         } ?? nil
 

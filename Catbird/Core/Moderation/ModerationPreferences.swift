@@ -1,18 +1,14 @@
 import Foundation
 import Petrel
 
-// Preference model for the moderation engine, plus the legacy-key
-// normalization that `@atproto/api` does in `agent.ts`
-// (`adjustLegacyContentLabelPref`, `remapLegacyLabels`, `DEFAULT_LABEL_SETTINGS`).
+// Legacy-key normalization and preference helpers extending Petrel's
+// `LabelPreference` and `ModerationPrefs`, matching `@atproto/api`'s
+// `agent.ts` (`adjustLegacyContentLabelPref`, `remapLegacyLabels`,
+// `DEFAULT_LABEL_SETTINGS`) plus Catbird's legacy `graphic` key.
 
 // MARK: - Label preference
 
-/// How a user wants a label handled.
-enum LabelPreference: String, Sendable, Equatable, CaseIterable {
-  case ignore
-  case warn
-  case hide
-
+extension LabelPreference {
   /// Parse a visibility string that Catbird or the Bluesky app wrote. Matches
   /// exactly and case-sensitively, like the SDK: `ignore`, `warn`, `hide`, and the
   /// legacy `show` (treated as `ignore`). Anything else, `HIDE` and `Show`
@@ -45,60 +41,16 @@ enum LabelPreference: String, Sendable, Equatable, CaseIterable {
   }
 }
 
-// MARK: - Labeler-scoped preferences
-
-/// Preferences a user set for one specific labeler. They take precedence over
-/// the global preference for the same label.
-struct LabelerModerationPrefs: Sendable, Equatable {
-  var did: String
-  var labels: [String: LabelPreference]
-
-  init(did: String, labels: [String: LabelPreference] = [:]) {
-    self.did = did
-    self.labels = labels
-  }
-}
-
 // MARK: - Moderation prefs
 
-/// The preference snapshot the engine reads. Global label keys are the
-/// canonical ids (`porn`, `sexual`, `graphic-media`, `nudity`), plus the stored
-/// legacy names and custom labeler values exactly as the server sent them.
-struct ModerationPrefs: Sendable, Equatable {
+extension ModerationPrefs {
   /// DID of the Bluesky moderation service (`moderation.bsky.app`). It is a
   /// trusted label source for every user without subscribing.
   static let blueskyModerationDID = "did:plc:ar7c4by46qjdydhdevvrndac"
 
-  /// Whether adult content may be shown. Callers pass the effective value.
-  var adultContentEnabled: Bool
-  /// Global label preferences. The engine reads a label's own identifier.
-  var labels: [String: LabelPreference]
-  /// Trusted third-party label sources, in subscription order.
-  var labelers: [LabelerModerationPrefs]
-
   /// `DEFAULT_LABEL_SETTINGS` upstream: the default setting of every
-  /// configurable builtin label except the deprecated aliases (`gore`), which the
-  /// SDK does not seed.
-  static let builtinDefaultLabels: [String: LabelPreference] = {
-    var defaults: [String: LabelPreference] = [:]
-    for definition in ModerationLabelDefinition.builtins.values
-    where definition.configurable && !ModerationLabelDefinition.deprecatedAliasIdentifiers.contains(definition.identifier) {
-      defaults[definition.identifier] = definition.defaultSetting
-    }
-    return defaults
-  }()
-
-  /// Direct construction, used by tests and by callers that already hold
-  /// normalized values. Does not seed defaults or add the Bluesky labeler.
-  init(
-    adultContentEnabled: Bool,
-    labels: [String: LabelPreference],
-    labelers: [LabelerModerationPrefs]
-  ) {
-    self.adultContentEnabled = adultContentEnabled
-    self.labels = labels
-    self.labelers = labelers
-  }
+  /// configurable builtin label except deprecated aliases (`gore`).
+  static let builtinDefaultLabels: [String: LabelPreference] = KnownLabels.defaultSettings
 
   /// Build prefs from stored server preferences, the way `@bsky/sdk`'s
   /// `getPreferences` does.
@@ -128,12 +80,20 @@ struct ModerationPrefs: Sendable, Equatable {
     contentLabelPrefs: [ContentLabelPreference],
     labelerDIDs: [String]
   ) {
-    var labelers = [LabelerModerationPrefs(did: Self.blueskyModerationDID)]
-    var seen: Set<String> = [Self.blueskyModerationDID]
-    for did in labelerDIDs where seen.insert(did).inserted {
-      labelers.append(LabelerModerationPrefs(did: did))
+    var labelers: [ModerationPrefsLabeler] = []
+    var seen: Set<String> = []
+    if let blueskyDID = try? DID(didString: Self.blueskyModerationDID) {
+      labelers.append(ModerationPrefsLabeler(did: blueskyDID))
+      seen.insert(Self.blueskyModerationDID)
     }
-    let labelerIndex = Dictionary(uniqueKeysWithValues: labelers.enumerated().map { ($1.did, $0) })
+    for didString in labelerDIDs where seen.insert(didString).inserted {
+      if let did = try? DID(didString: didString) {
+        labelers.append(ModerationPrefsLabeler(did: did))
+      }
+    }
+    let labelerIndex = Dictionary(
+      uniqueKeysWithValues: labelers.enumerated().map { ($1.did.didString(), $0) }
+    )
 
     var labels = Self.builtinDefaultLabels
     let hasGlobalGraphicMedia = contentLabelPrefs.contains {
@@ -163,7 +123,13 @@ struct ModerationPrefs: Sendable, Equatable {
       }
     }
 
-    self.init(adultContentEnabled: adultContentEnabled, labels: labels, labelers: labelers)
+    self.init(
+      adultContentEnabled: adultContentEnabled,
+      labels: labels,
+      labelers: labelers,
+      mutedWords: [],
+      hiddenPosts: []
+    )
   }
 
   // MARK: - Legacy key mapping

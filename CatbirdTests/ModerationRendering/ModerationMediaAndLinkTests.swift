@@ -36,7 +36,7 @@ struct ModerationMediaAndLinkTests {
     let item = try #require(VideoFeedItem(post: try videoPost(labels: [try F.label("!warn")])))
     let moderation = item.moderation(policy: F.policy())
     #expect(moderation.concealsPlayback)
-    #expect(moderation.playback.blurs.map(\.label.val) == ["!warn"])
+    #expect(moderation.playback.blurs.compactMap { $0.labelCause?.label.val } == ["!warn"])
   }
 
   @Test("A content-level cover hides the caption with the player; a media-only cover leaves it")
@@ -83,7 +83,7 @@ struct ModerationMediaAndLinkTests {
     let post = try F.post(labels: [try F.label("!hide"), try F.label("porn")], embed: F.imageEmbed)
     let decision = F.policy(adult: false).decide(post: post)
     let merged = decision.ui(.contentView).merged(with: decision.ui(.contentMedia))
-    #expect(Set(merged.blurs.map(\.label.val)) == ["!hide", "porn"])
+    #expect(Set(merged.blurs.compactMap { $0.labelCause?.label.val }) == ["!hide", "porn"])
     #expect(merged.noOverride)
     let twice = merged.merged(with: merged)
     #expect(twice.blurs.count == merged.blurs.count)

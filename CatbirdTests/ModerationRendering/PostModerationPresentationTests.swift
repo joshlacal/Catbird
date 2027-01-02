@@ -51,7 +51,7 @@ struct PostModerationPresentationTests {
     let presentation = PostModerationPresentation.make(post: post, policy: F.policy(adult: false))
     #expect(presentation.isFilteredFromList)
     #expect(presentation.hidesRow)
-    #expect(presentation.hiddenRowCause?.label.val == "porn")
+    #expect(presentation.hiddenRowCause?.labelCause?.label.val == "porn")
     // The row may be shown (as upstream's PostHider does), but the media gate behind it has no Show.
     #expect(presentation.hiddenRowAllowsReveal)
     #expect(!presentation.concealsBody, "the text is not what adult-off hides")
@@ -148,7 +148,7 @@ struct PostModerationPresentationTests {
     let none = PostModerationPresentation.make(post: post, policy: F.customLabelerPolicy(blurs: "none", severity: "alert"))
     #expect(!none.concealsBody)
     #expect(!none.concealsMedia)
-    #expect(none.chips.map(\.label.val) == ["custom"])
+    #expect(none.chips.compactMap { $0.labelCause?.label.val } == ["custom"])
   }
 
   @Test("On the thread anchor a blurs:content alert label becomes a chip rather than a gate")
@@ -157,7 +157,7 @@ struct PostModerationPresentationTests {
     let presentation = PostModerationPresentation.make(
       post: post, policy: F.customLabelerPolicy(blurs: "content", severity: "alert"), surface: .contentView)
     #expect(!presentation.concealsBody)
-    #expect(presentation.chips.map(\.label.val) == ["custom"])
+    #expect(presentation.chips.compactMap { $0.labelCause?.label.val } == ["custom"])
   }
 
   @Test("An alert label set to Hide keeps its chip on the thread anchor, and loses it only to the hidden row")
@@ -168,7 +168,9 @@ struct PostModerationPresentationTests {
     let anchor = PostModerationPresentation.make(post: post, policy: hide, surface: .contentView)
     #expect(anchor.isFilteredFromList, "the hide setting still filters lists")
     #expect(!anchor.concealsBody)
-    #expect(anchor.chips.map(\.label.val) == ["custom"], "ThreadItemAnchor renders PostAlerts regardless of the list filter")
+    #expect(
+      anchor.chips.compactMap { $0.labelCause?.label.val } == ["custom"],
+      "ThreadItemAnchor renders PostAlerts regardless of the list filter")
 
     let row = PostModerationPresentation.make(post: post, policy: hide)
     #expect(row.hidesRow)
@@ -176,7 +178,7 @@ struct PostModerationPresentationTests {
 
     let ownProfile = PostModerationPresentation.make(post: post, policy: hide, listFilterExemptDID: F.authorDID)
     #expect(!ownProfile.hidesRow)
-    #expect(ownProfile.chips.map(\.label.val) == ["custom"])
+    #expect(ownProfile.chips.compactMap { $0.labelCause?.label.val } == ["custom"])
   }
 
   @Test("A label from an unsubscribed labeler has no effect")
@@ -274,7 +276,7 @@ struct PostModerationPresentationTests {
     let presentation = PostModerationPresentation.make(post: post, policy: warnEverything)
     #expect(presentation.concealsMedia)
     #expect(presentation.media.blurs.first?.source == .user)
-    #expect(presentation.media.blurs.first?.label.uri.uriString() == F.postURI)
+    #expect(presentation.media.blurs.first?.labelCause?.label.uri.uriString() == F.postURI)
   }
 
   @Test("A self-label already merged by the AppView is not counted twice")
@@ -312,7 +314,7 @@ struct PostModerationPresentationTests {
     let presentation = PostModerationPresentation.make(post: post, policy: F.policy(adult: false))
     #expect(presentation.isFilteredFromList)
     #expect(presentation.hidesRow)
-    #expect(presentation.hiddenRowCause?.label.val == "porn")
+    #expect(presentation.hiddenRowCause?.labelCause?.label.val == "porn")
     #expect(presentation.hiddenRowCause?.downgraded == false)
   }
 }

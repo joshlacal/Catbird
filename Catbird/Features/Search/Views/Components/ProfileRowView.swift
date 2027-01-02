@@ -33,7 +33,7 @@ struct ProfileRowView: View {
         self._path = path
         self.didString = profile.did.didString()
         self.avatarURL = profile.finalAvatarURL()
-        self.labels = (profile as? any ModerationAccountSubject)?.moderationLabels
+    self.labels = (profile as? any ModerationSubjectProfile)?.labels
 
         let display = profile.displayName ?? ""
         self.primaryName = display.isEmpty ? "@\(profile.handle)" : display

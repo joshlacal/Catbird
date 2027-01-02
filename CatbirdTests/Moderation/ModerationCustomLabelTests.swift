@@ -135,97 +135,101 @@ struct ModerationCustomLabelTests {
     switch scenario.target {
     case .post:
       let label = try ModerationFixtures.postLabel("custom", name: "bob", src: src)
-      decision = ModerationSubjects.decidePost(
+      decision = Moderation.moderatePost(
         try ModerationFixtures.post(author: try ModerationFixtures.profile("bob"), labels: [label]), options: options)
     case .profile:
       let label = try ModerationFixtures.profileLabel("custom", name: "bob", src: src)
-      decision = ModerationSubjects.decideProfileSubject(try ModerationFixtures.profile("bob", labels: [label]), options: options)
+      decision = Moderation.moderateProfile(try ModerationFixtures.profile("bob", labels: [label]), options: options)
     case .account:
       let label = try ModerationFixtures.accountLabel("custom", name: "bob", src: src)
-      decision = ModerationSubjects.decideProfileSubject(try ModerationFixtures.profile("bob", labels: [label]), options: options)
+      decision = Moderation.moderateProfile(try ModerationFixtures.profile("bob", labels: [label]), options: options)
     }
     expectModeration(decision, scenario.expected, scenario.testDescription)
   }
 
   @Test("adultOnly custom labels blur content in the thread view and lock while adult content is off")
   func adultOnlyContentLabel() throws {
-    let definition = try #require(
-      ModerationFixtures.customDefinition(blurs: "content", severity: "none", adultOnly: true))
+    let definition = ModerationFixtures.customDefinition(blurs: "content", severity: "none", adultOnly: true)
     #expect(definition.flags == [.noSelf, .adult])
-    #expect(definition.behaviors[.content]?[.contentView] == .blur)
+    #expect(definition.behaviors.content.contentView == .blur)
 
     let src = ModerationFixtures.customLabelerDID
+    let srcDID = try DID(didString: src)
     let label = try ModerationFixtures.postLabel("custom", name: "bob", src: src)
     let post = try ModerationFixtures.post(author: try ModerationFixtures.profile("bob"), labels: [label])
-    let labelers = [LabelerModerationPrefs(did: src, labels: ["custom": .warn])]
+    let labelers = [ModerationPrefsLabeler(did: srcDID, labels: ["custom": .warn])]
 
     // Adult content on: the user's "warn" applies and can be revealed.
-    let on = ModerationFixtures.options(adult: true, labelers: labelers, definitions: [src: [definition]])
-    let warned = ModerationSubjects.decidePost(post, options: on)
+    let adultOn = ModerationFixtures.options(adult: true, labelers: labelers, definitions: [srcDID: [definition]])
+    let warned = Moderation.moderatePost(post, options: adultOn)
     expectModeration(warned, [.contentList: blur, .contentView: blur], "adultOnly with adult on")
 
     // Adult content off: forced hide, and the blur has no reveal.
-    let off = ModerationFixtures.options(adult: false, labelers: labelers, definitions: [src: [definition]])
-    let hidden = ModerationSubjects.decidePost(post, options: off)
+    let off = ModerationFixtures.options(adult: false, labelers: labelers, definitions: [srcDID: [definition]])
+    let hidden = Moderation.moderatePost(post, options: off)
     expectModeration(
       hidden, [.contentList: [.filter, .blur, .noOverride], .contentView: [.blur, .noOverride]], "adultOnly with adult off")
   }
 
   @Test("defaultSetting applies when the user set nothing; only explicit hide or ignore override warn")
   func definitionDefaultSetting() throws {
-    func setting(_ raw: String?) throws -> LabelPreference {
-      try #require(ModerationFixtures.customDefinition(blurs: "content", severity: "alert", defaultSetting: raw)).defaultSetting
+    func setting(_ raw: String?) -> LabelPreference {
+      ModerationFixtures.customDefinition(blurs: "content", severity: "alert", defaultSetting: raw).defaultSetting
     }
-    #expect(try setting("hide") == .hide)
-    #expect(try setting("ignore") == .ignore)
-    #expect(try setting("warn") == .warn)
-    #expect(try setting(nil) == .warn)
-    #expect(try setting("show") == .warn)
-    #expect(try setting("anything") == .warn)
+    #expect(setting("hide") == .hide)
+    #expect(setting("ignore") == .ignore)
+    #expect(setting("warn") == .warn)
+    #expect(setting(nil) == .warn)
+    #expect(setting("show") == .warn)
+    #expect(setting("anything") == .warn)
 
     // With no stored preference the definition default decides.
     let src = ModerationFixtures.customLabelerDID
-    let definition = try #require(ModerationFixtures.customDefinition(blurs: "content", severity: "alert", defaultSetting: "hide"))
+    let srcDID = try DID(didString: src)
+    let definition = ModerationFixtures.customDefinition(blurs: "content", severity: "alert", defaultSetting: "hide")
     let options = ModerationFixtures.options(
-      labelers: [LabelerModerationPrefs(did: src)], definitions: [src: [definition]])
+      labelers: [ModerationPrefsLabeler(did: srcDID)], definitions: [srcDID: [definition]])
     let label = try ModerationFixtures.postLabel("custom", name: "bob", src: src)
     let post = try ModerationFixtures.post(author: try ModerationFixtures.profile("bob"), labels: [label])
-    #expect(ModerationSubjects.decidePost(post, options: options).ui(.contentList).filter)
+    #expect(Moderation.moderatePost(post, options: options).ui(.contentList).filter)
   }
 
   @Test("Custom labels can set the default setting (moderation.test.ts)", arguments: defaultSettingScenarios)
   func definitionDefaultSettingThroughUI(_ scenario: DefaultSettingScenario) throws {
     let src = ModerationFixtures.customLabelerDID
-    let definitions = try [("default-hide", "hide"), ("default-warn", "warn"), ("default-ignore", "ignore")].map {
-      try #require(
-        ModerationFixtures.customDefinition($0.0, blurs: "content", severity: "inform", defaultSetting: $0.1))
+    let srcDID = try DID(didString: src)
+    let definitions = [("default-hide", "hide"), ("default-warn", "warn"), ("default-ignore", "ignore")].map {
+      ModerationFixtures.customDefinition($0.0, blurs: "content", severity: "inform", defaultSetting: $0.1)
     }
     let options = ModerationFixtures.options(
-      adult: true, labelers: [LabelerModerationPrefs(did: src)], definitions: [src: definitions])
+      adult: true, labelers: [ModerationPrefsLabeler(did: srcDID)], definitions: [srcDID: definitions])
 
     let label = try ModerationFixtures.postLabel(scenario.value, name: "bob", src: src)
     let post = try ModerationFixtures.post(author: try ModerationFixtures.profile("bob"), labels: [label])
-    expectModeration(ModerationSubjects.decidePost(post, options: options), scenario.expected, scenario.value)
+    expectModeration(Moderation.moderatePost(post, options: options), scenario.expected, scenario.value)
   }
 
   @Test("Labels with an invalid value name are ignored, even if a definition for them was smuggled in")
   func invalidLabelValueNames() throws {
     let src = ModerationFixtures.customLabelerDID
-    func forged(_ identifier: String) -> ModerationLabelDefinition {
-      // `interpret` refuses these identifiers, so build what it would not.
-      ModerationLabelDefinition(
-        identifier: identifier, configurable: true, defaultSetting: .warn, flags: [.noSelf], blurs: .content,
-        severity: .inform, behaviors: [.content: [.contentList: .blur, .contentView: .inform]], definedBy: src,
-        locales: [])
+    let srcDID = try DID(didString: src)
+    func forged(_ identifier: String) -> InterpretedLabelValueDefinition {
+      // Bypass validated interpretation to build what it would not.
+      InterpretedLabelValueDefinition(
+        identifier: identifier, severity: "inform", blurs: "content", defaultSetting: .warn, adultOnly: false,
+        locales: [], definedBy: srcDID, configurable: true, flags: [.noSelf],
+        behaviors: .init(content: ModerationBehavior(contentList: .blur, contentView: .inform)))
     }
     let options = ModerationFixtures.options(
       adult: true,
-      labelers: [LabelerModerationPrefs(did: src, labels: ["BadLabel": .hide, "bad/label": .hide, "good-label": .hide])],
-      definitions: [src: [forged("BadLabel"), forged("bad/label"), forged("good-label")]])
+      labelers: [
+        ModerationPrefsLabeler(did: srcDID, labels: ["BadLabel": .hide, "bad/label": .hide, "good-label": .hide])
+      ],
+      definitions: [srcDID: [forged("BadLabel"), forged("bad/label"), forged("good-label")]])
 
     let invalid = try ["BadLabel", "bad/label"].map { try ModerationFixtures.postLabel($0, name: "bob", src: src) }
     let post = try ModerationFixtures.post(author: try ModerationFixtures.profile("bob"), labels: invalid)
-    let decision = ModerationSubjects.decidePost(post, options: options)
+    let decision = Moderation.moderatePost(post, options: options)
     #expect(decision.causes.isEmpty)
     expectModeration(decision, [:], "invalid label value names")
 
@@ -233,7 +237,7 @@ struct ModerationCustomLabelTests {
     let valid = try ModerationFixtures.postLabel("good-label", name: "bob", src: src)
     let validPost = try ModerationFixtures.post(author: try ModerationFixtures.profile("bob"), labels: [valid])
     expectModeration(
-      ModerationSubjects.decidePost(validPost, options: options), [.contentList: filterBlur, .contentView: inform],
+      Moderation.moderatePost(validPost, options: options), [.contentList: filterBlur, .contentView: inform],
       "valid label value name")
   }
 
@@ -242,21 +246,22 @@ struct ModerationCustomLabelTests {
     arguments: adultOnlyScenarios)
   func adultOnlyDefinitionWithoutBlur(_ scenario: AdultOnlyScenario) throws {
     let src = ModerationFixtures.customLabelerDID
-    let definition = try #require(
-      ModerationFixtures.customDefinition(blurs: scenario.blurs, severity: scenario.severity, adultOnly: true))
+    let srcDID = try DID(didString: src)
+    let definition = ModerationFixtures.customDefinition(
+      blurs: scenario.blurs, severity: scenario.severity, adultOnly: true)
     #expect(definition.flags.contains(.adult))
-    let labelers = [LabelerModerationPrefs(did: src, labels: ["custom": .warn])]
+    let labelers = [ModerationPrefsLabeler(did: srcDID, labels: ["custom": .warn])]
     let label = try ModerationFixtures.postLabel("custom", name: "bob", src: src)
     let post = try ModerationFixtures.post(author: try ModerationFixtures.profile("bob"), labels: [label])
 
-    let off = ModerationFixtures.options(adult: false, labelers: labelers, definitions: [src: [definition]])
-    let hidden = ModerationSubjects.decidePost(post, options: off)
-    #expect(hidden.causes.first?.setting == .hide, "adult content off forces hide")
-    #expect(hidden.causes.first?.noOverride == true)
+    let off = ModerationFixtures.options(adult: false, labelers: labelers, definitions: [srcDID: [definition]])
+    let hidden = Moderation.moderatePost(post, options: off)
+    #expect(hidden.causes.first?.labelCause?.setting == .hide, "adult content off forces hide")
+    #expect(hidden.causes.first?.labelCause?.noOverride == true)
     expectModeration(hidden, scenario.adultOff, "adult-only, adult content off, \(scenario.testDescription)")
 
     // With adult content on the user's warn applies and nothing is filtered.
-    let on = ModerationFixtures.options(adult: true, labelers: labelers, definitions: [src: [definition]])
-    #expect(!ModerationSubjects.decidePost(post, options: on).ui(.contentList).filter)
+    let adultOn = ModerationFixtures.options(adult: true, labelers: labelers, definitions: [srcDID: [definition]])
+    #expect(!Moderation.moderatePost(post, options: adultOn).ui(.contentList).filter)
   }
 }

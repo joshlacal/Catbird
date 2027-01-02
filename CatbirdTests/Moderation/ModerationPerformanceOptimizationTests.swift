@@ -270,7 +270,7 @@ struct ModerationPerformanceOptimizationTests {
     let post = try ModerationFixtures.post(author: author, labels: [label])
     let fp = ModerationDecisionCache.PostFingerprint(post: post)
 
-    let decision = ModerationDecision(did: "did:plc:test", isMe: false)
+    let decision = ModerationDecision(did: try DID(didString: "did:plc:test"), isMe: false)
 
     cache.setDecision(decision, uri: "uri1", cid: "cid1", generation: 1, fingerprint: fp)
     cache.setDecision(decision, uri: "uri2", cid: "cid2", generation: 1, fingerprint: fp)

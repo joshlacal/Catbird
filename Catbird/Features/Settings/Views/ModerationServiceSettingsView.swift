@@ -189,7 +189,7 @@ extension ModerationServiceSettingsView {
       appState.notificationManager.canEditNotificationPreferences
     else { return }
     if enabled {
-      let subscribed = (confirmedPrefs?.labelers.map(\.did) ?? []).filter {
+      let subscribed = (confirmedPrefs?.labelers.map { $0.did.didString() } ?? []).filter {
         $0 != ModerationPrefs.blueskyModerationDID
       }
       let canEnable = ModerationServicesHub.canEnableCatbirdAntiSpam(

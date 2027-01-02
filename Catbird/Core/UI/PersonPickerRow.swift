@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Someone to add, remove or follow, and the control that does it. Looks like the person rows in
 /// Search, and the picture follows the reader's moderation settings the same way.
-struct PersonPickerRow<Person: ProfileDisplayable & ModerationAccountSubject, Control: View>: View {
+struct PersonPickerRow<Person: ProfileDisplayable & ModerationSubjectProfile, Control: View>: View {
   let person: Person
   var about: String?
   var onOpen: (() -> Void)?
@@ -40,7 +40,7 @@ struct PersonPickerRow<Person: ProfileDisplayable & ModerationAccountSubject, Co
         handle: person.handle.description,
         size: AvatarSize.lg,
         did: person.did.didString(),
-        labels: person.moderationLabels
+        labels: person.labels
       )
       VStack(alignment: .leading, spacing: Space.hairline) {
         Text(verbatim: person.pickerName)

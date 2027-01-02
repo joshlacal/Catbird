@@ -142,8 +142,8 @@
       let performer = MLSMessageActionPerformer(
         edit: { _, _, _ in },
         unsend: { _, _ in },
-        listMessages: { _, beforeSeq, _ in
-          pageProvider.nextPage(beforeSeq: beforeSeq)
+        listMessages: { _, _, beforeSeq in
+          pageProvider.nextPage(beforeSeq: Int64(beforeSeq))
         }
       )
       let dataSource = MLSConversationDataSource(
