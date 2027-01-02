@@ -2697,7 +2697,7 @@ final class AppState {
       return nil
     }
 
-    let deviceId = resolvedMLSDeviceID()
+    let deviceId = resolvedMLSDeviceIDForCoordinatorOpen()
     guard deviceId != Self.unpersistedLockedDeviceID else { return nil }
     mlsServiceState.status = .initializing
     let targetUserDID = userDID
@@ -2761,9 +2761,9 @@ final class AppState {
         }
         // Apply any in-memory P2 QR rendezvous sibling leaf admission proof handed off during sign-in.
         if let handoff = PendingPartridgeHandoffStore.shared.take(forDID: targetUserDID) {
-          let proofJson = handoff.siblingLeafCertJson.trimmingCharacters(in: .whitespacesAndNewlines)
-          if !proofJson.isEmpty {
-            try? await coordinator.storeOwnAdmissionProof(proofJson: proofJson)
+          let applied = await self.applyStagedPartridgeAdmissionProof(handoff, using: coordinator)
+          if !applied {
+            self.logger.warning("MLS: Staged Partridge proof failed (\(coordinator.accountDidHash, privacy: .public))")
           }
         }
         // An open that was cancelled, or that a reset overtook, must not be installed:
