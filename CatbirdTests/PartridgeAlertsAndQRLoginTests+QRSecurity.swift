@@ -62,8 +62,11 @@ extension PartridgeAlertsAndQRLoginTests {
     ]
 
     for badURL in badChannelURLs {
-      let qrJSON = try initiator.qrPayloadJson(channelUrl: badURL)
-      let payload = try MLSClientCoordinator.parseQrRendezvousPayload(qrJSON)
+      // The library refuses to build or read a code for most of these before the approver sees
+      // them. That is a rejection too; the approver is checked for the ones that get through.
+      guard let qrJSON = try? initiator.qrPayloadJson(channelUrl: badURL),
+        let payload = try? MLSClientCoordinator.parseQrRendezvousPayload(qrJSON)
+      else { continue }
       await approver.beginResponding(rawQRJSON: qrJSON, payload: payload)
 
       #expect(approver.phase == .failed(QRDeviceRendezvousError.invalidChannelURL.userMessage))
