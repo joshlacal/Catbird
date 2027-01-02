@@ -153,7 +153,9 @@ extension WorkspaceStore {
         .filter { channelIDs.contains($0.conversationID) }
         .map { ($0.conversationID, $0.unreadCount) }
     )
-    return channelIDs
+    // Saved channels too, so that channels stay out of the direct message list before workspaces load.
+    guard let boundAccountDID else { return channelIDs }
+    return channelIDs.union(settings.knownWorkspaceChannels(for: boundAccountDID))
   }
 
   /// The unread count for direct messages alone. The app-wide total also counts channels, which
