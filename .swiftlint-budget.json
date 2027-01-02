@@ -117,9 +117,6 @@
       "cyclomatic_complexity": 1,
       "function_body_length": 1
     },
-    "Catbird/Core/Onboarding/WelcomeOnboardingView.swift": {
-      "type_body_length": 1
-    },
     "Catbird/Core/Preview/PreviewAuthManager.swift": {
       "identifier_name": 2
     },
@@ -218,8 +215,7 @@
       "type_body_length": 1
     },
     "Catbird/Core/State/OnboardingManager.swift": {
-      "force_try": 1,
-      "type_body_length": 1
+      "force_try": 1
     },
     "Catbird/Core/State/PreferencesManager.swift": {
       "cyclomatic_complexity": 3,
@@ -472,9 +468,6 @@
       "file_length": 1,
       "function_body_length": 1
     },
-    "Catbird/Features/Feed/Views/Components/LabelerView.swift": {
-      "identifier_name": 1
-    },
     "Catbird/Features/Feed/Views/Components/PostComposer/Components/ComposerAccessoryBar.swift": {
       "type_body_length": 1
     },
@@ -543,7 +536,7 @@
       "identifier_name": 4
     },
     "Catbird/Features/Feed/Views/FeedContent/FeedCollectionViewControllerIntegrated.swift": {
-      "cyclomatic_complexity": 2,
+      "cyclomatic_complexity": 1,
       "file_length": 1,
       "function_body_length": 2,
       "type_body_length": 1
@@ -632,7 +625,6 @@
       "type_body_length": 1
     },
     "Catbird/Features/Feed/Views/NativeRow/NativeFeedPostCell.swift": {
-      "cyclomatic_complexity": 1,
       "type_body_length": 1
     },
     "Catbird/Features/Feed/Views/NativeRow/NativeFeedRowCoordinator.swift": {
@@ -1423,9 +1415,6 @@
     "CatbirdTests/NativeFeedRow/NativeFeedRowPreparationTests.swift": {
       "type_body_length": 1
     },
-    "CatbirdTests/NativeFeedRow/NativeFeedRowSupportTests.swift": {
-      "type_body_length": 1
-    },
     "CatbirdTests/NativeFeedRow/NativeRowMediaZoomTransitionTests.swift": {
       "type_body_length": 1
     },
@@ -2045,10 +2034,6 @@
       "identifier_name": 2,
       "type_body_length": 2
     },
-    "Catbird/Core/Onboarding/OnboardingSpatialPrimerView.swift": {
-      "function_body_length": 1,
-      "opening_brace": 1
-    },
     "Catbird/Core/Onboarding/OnboardingSuggestedAccountsStep.swift": {
       "cyclomatic_complexity": 1,
       "file_length": 1,
@@ -2064,10 +2049,6 @@
       "cyclomatic_complexity": 1,
       "file_length": 1,
       "function_body_length": 2,
-      "type_body_length": 1
-    },
-    "Catbird/Core/Onboarding/WelcomeOnboardingView.swift": {
-      "file_length": 1,
       "type_body_length": 1
     },
     "Catbird/Core/Preview/OfflineFixtureURLProtocol.swift": {
@@ -2288,10 +2269,8 @@
       "type_body_length": 1
     },
     "Catbird/Core/State/OnboardingManager.swift": {
-      "file_length": 1,
       "force_try": 1,
-      "nesting": 4,
-      "type_body_length": 1
+      "nesting": 4
     },
     "Catbird/Core/State/PreferencesManager.swift": {
       "closure_parameter_position": 13,
@@ -2363,9 +2342,6 @@
       "unneeded_synthesized_initializer": 1
     },
     "Catbird/Core/UI/Debug/CatbirdDesignInspectorOverlay.swift": {
-      "file_length": 1
-    },
-    "Catbird/Core/UI/ErrorStateView.swift": {
       "file_length": 1
     },
     "Catbird/Core/UI/FAB.swift": {
@@ -2484,8 +2460,7 @@
       "vertical_whitespace": 2
     },
     "Catbird/Core/Utilities/UserFacingError.swift": {
-      "cyclomatic_complexity": 2,
-      "function_body_length": 1
+      "cyclomatic_complexity": 1
     },
     "Catbird/Features/Auth/Views/AccountSwitcherView.swift": {
       "file_length": 1,
@@ -2996,9 +2971,6 @@
     "Catbird/Features/Feed/Views/Components/ImagePreviewContextMenu.swift": {
       "legacy_swiftui_aspect_ratio": 2
     },
-    "Catbird/Features/Feed/Views/Components/LabelerView.swift": {
-      "identifier_name": 1
-    },
     "Catbird/Features/Feed/Views/Components/NewPostsIndicator.swift": {
       "implicit_optional_initialization": 1,
       "trailing_comma": 2
@@ -3459,9 +3431,7 @@
       "type_body_length": 1
     },
     "Catbird/Features/Feed/Views/NativeRow/NativeFeedPostCell.swift": {
-      "cyclomatic_complexity": 1,
       "file_length": 1,
-      "function_body_length": 1,
       "type_body_length": 1
     },
     "Catbird/Features/Feed/Views/NativeRow/NativeFeedRowActions.swift": {
@@ -3479,7 +3449,6 @@
     },
     "Catbird/Features/Feed/Views/NativeRow/NativeFeedRowSupport.swift": {
       "cyclomatic_complexity": 2,
-      "file_length": 1,
       "function_body_length": 1
     },
     "Catbird/Features/Feed/Views/NativeRow/NativeRowMediaZoomTransition.swift": {
@@ -3753,12 +3722,11 @@
       "type_body_length": 1
     },
     "Catbird/Features/MLSChat/Backup/BackupHubViewModel.swift": {
-      "cyclomatic_complexity": 6,
+      "cyclomatic_complexity": 5,
       "file_length": 1,
-      "function_body_length": 9,
+      "function_body_length": 8,
       "function_parameter_count": 1,
       "identifier_name": 1,
-      "statement_position": 2,
       "trailing_comma": 4,
       "type_body_length": 1
     },
@@ -4020,8 +3988,7 @@
       "inclusive_language": 4,
       "large_tuple": 5,
       "nesting": 6,
-      "type_body_length": 1,
-      "vertical_whitespace": 1
+      "type_body_length": 1
     },
     "Catbird/Features/Notifications/ViewModels/NotificationListVisibilityPolicy.swift": {
       "cyclomatic_complexity": 1
@@ -4185,9 +4152,6 @@
     "Catbird/Features/Search/Views/Components/EnhancedResultsSection.swift": {
       "identifier_name": 1,
       "vertical_whitespace": 1
-    },
-    "Catbird/Features/Search/Views/Components/ProfileImageView.swift": {
-      "legacy_swiftui_aspect_ratio": 1
     },
     "Catbird/Features/Search/Views/Components/ProfileRowView.swift": {
       "function_body_length": 1,
@@ -4597,8 +4561,7 @@
       "identifier_name": 1,
       "static_over_final_class": 4,
       "trailing_comma": 2,
-      "type_body_length": 1,
-      "vertical_whitespace": 1
+      "type_body_length": 1
     },
     "CatbirdTests/AccountLocalDataPurgerTests.swift": {
       "identifier_name": 2,
@@ -5503,16 +5466,13 @@
     "CatbirdTests/ModerationRendering/TrendingVideoModerationTests.swift": {
       "type_name": 1
     },
-    "CatbirdTests/ModerationSettings/ContentFilterPreviewTests.swift": {
-      "trailing_comma": 1
-    },
     "CatbirdTests/ModerationSettings/ContentFilterSettingsTests.swift": {
       "trailing_comma": 6
     },
     "CatbirdTests/ModerationSettings/LabelerLabelSettingsTests.swift": {
       "identifier_name": 1,
       "large_tuple": 1,
-      "trailing_comma": 3
+      "trailing_comma": 2
     },
     "CatbirdTests/ModerationSettings/ModerationSettingsCatalogTests.swift": {
       "trailing_comma": 1
@@ -5597,8 +5557,6 @@
       "vertical_whitespace": 1
     },
     "CatbirdTests/NativeFeedRow/NativeFeedRowSupportTests.swift": {
-      "file_length": 1,
-      "type_body_length": 1,
       "type_name": 1
     },
     "CatbirdTests/NativeFeedRow/NativeRowMediaZoomTransitionTests.swift": {

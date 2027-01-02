@@ -45,6 +45,14 @@ private var isConversationKindUIFixture: Bool {
   #endif
 }
 
+private var isWorkspacesUIFixture: Bool {
+  #if DEBUG
+    WorkspacesUIFixture.isRequested
+  #else
+    false
+  #endif
+}
+
 private var isMessageRequestsUIFixture: Bool {
   #if DEBUG
   ProcessInfo.processInfo.arguments.contains("--message-requests-ui-fixture")
@@ -152,7 +160,13 @@ private var isFixtureGallery: Bool {
 
 /// Any presentation fixture: skips account bootstrap, MLS lifecycle, and URL handling.
 private var isPresentationUIFixture: Bool {
-  isCatbirdKitGallery || isCatbirdWebTilesQA || isCatbirdCatalog || isMacOSShellQA || isFixtureGallery || isConversationKindUIFixture || isEncryptedRequestUIFixture || isMessageRequestsUIFixture || isVideoFeedUIFixture || isSocialActionsUIFixture || isSettingsUIFixture || isOnboardingIntelUIFixture || isSceneRuntimeUIFixture || isInlineReplyUIFixture || isMessagesViewportUIFixture || isSearchTabReselectionUIFixture || isMessagesNavigationUIFixture || isModerationUIFixture || isFeedPerformanceFixture
+  isCatbirdKitGallery || isCatbirdWebTilesQA || isCatbirdCatalog || isMacOSShellQA
+    || isFixtureGallery || isConversationKindUIFixture || isWorkspacesUIFixture
+    || isEncryptedRequestUIFixture || isMessageRequestsUIFixture || isVideoFeedUIFixture
+    || isSocialActionsUIFixture || isSettingsUIFixture || isOnboardingIntelUIFixture
+    || isSceneRuntimeUIFixture || isInlineReplyUIFixture || isMessagesViewportUIFixture
+    || isSearchTabReselectionUIFixture || isMessagesNavigationUIFixture
+    || isModerationUIFixture || isFeedPerformanceFixture
 }
 
 private var isOnboardingIntelUIFixture: Bool {
@@ -1327,6 +1341,8 @@ struct CatbirdApp: App {
             BirdSpinnerArtCapture(backdrop: backdrop)
           } else if ConversationKindUIFixture.isRequested {
             ConversationKindUIFixture()
+            } else if WorkspacesUIFixture.isRequested {
+              WorkspacesUIFixture()
           } else if isEncryptedRequestUIFixture {
             MLSEncryptedRequestUIFixture()
           } else if isMessageRequestsUIFixture {
@@ -2928,7 +2944,7 @@ private extension CatbirdApp {
     }
     do {
       let canonicalConversationID = try await resolveE2EConversationID(conversationId, coordinator: coordinator)
-      let sent = try await coordinator.sendMessage(conversationId: canonicalConversationID, text: text)
+        let sent = try await coordinator.sendChecked(conversationId: canonicalConversationID, text: text)
       await writeE2EResult(command: "send-message", success: true, data: [
         "messageId": sent.messageId,
         "conversationId": canonicalConversationID,
@@ -2953,7 +2969,7 @@ private extension CatbirdApp {
     do {
       let convoId = try await resolveE2EConversationID(id, coordinator: coordinator)
       let caption = params["caption"] ?? params["text"] ?? "E2E Space Blob Attachment"
-      let sent = try await coordinator.sendMessage(conversationId: convoId, text: caption)
+        let sent = try await coordinator.sendChecked(conversationId: convoId, text: caption)
       await writeE2EResult(command: "send-blob", success: true, data: [
         "messageId": sent.messageId,
         "conversationId": convoId,

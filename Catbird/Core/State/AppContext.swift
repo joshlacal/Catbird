@@ -64,18 +64,6 @@ struct AppContext: Sendable {
     )
   }
 
-  /// Create an empty context for when no user is authenticated
-  static var unauthenticated: AppContext {
-    return AppContext(
-      userDID: "",
-      isAuthenticated: false,
-      userHandle: nil,
-      notificationsEnabled: false,
-      notificationManager: nil,
-      graphManager: nil,
-      authManager: nil
-    )
-  }
 }
 
 // MARK: - Background Operation Helpers

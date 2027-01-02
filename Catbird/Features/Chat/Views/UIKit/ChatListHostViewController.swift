@@ -96,12 +96,13 @@
     let deviceApproval = DeviceApprovalModel()
     let hostLogger = Logger(subsystem: "blue.catbird", category: "ChatListHostVC")
 
-    var listHostingController: CatbirdHostingController<ChatConversationListView>?
+    var listHostingController: CatbirdHostingController<ChatWorkspacesShellView>?
     var fabHostView: CatbirdFABHostView?
     var searchController: UISearchController?
     var requestsToolbarHost: UIHostingController<CatbirdLeafRootView<MessageRequestsButton>>?
     var avatarToolbarHost: UIHostingController<CatbirdLeafRootView<SettingsAvatarToolbarButton>>?
     var requestsBarButtonItem: UIBarButtonItem?
+    var workspacesBarButtonItem: UIBarButtonItem?
     var newMessageBarButtonItem: UIBarButtonItem?
     var menuBarButtonItem: UIBarButtonItem?
     var avatarBarButtonItem: UIBarButtonItem?
@@ -119,6 +120,7 @@
     var chatManagerObserver: UIKitStateObserver<ChatManager>?
     var sessionObserver: UIKitStateObserver<ChatTabSessionController>?
     var shellEnvironmentObserver: UIKitStateObserver<CatbirdShellEnvironment>?
+    var workspaceStoreObserver: UIKitStateObserver<WorkspaceStore>?
     var mlsLeftToken: NSObjectProtocol?
     var mlsDeletedToken: NSObjectProtocol?
     private var traitRegistration: (any UITraitChangeRegistration)?
@@ -171,6 +173,7 @@
       self.chatManagerObserver?.stopObserving()
       self.sessionObserver?.stopObserving()
       self.shellEnvironmentObserver?.stopObserving()
+      self.workspaceStoreObserver?.stopObserving()
       if let mlsLeftToken = self.mlsLeftToken {
         NotificationCenter.default.removeObserver(mlsLeftToken)
       }
@@ -226,6 +229,7 @@
       self.consumeNavigationRequests()
       self.publishOpenConversation()
       self.updateFABVisibility()
+      self.syncWorkspacesContextOnAppear()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -251,12 +255,14 @@
     }
 
     func configureShellNavigationItem(_ navigationItem: UINavigationItem) {
+      let isViewingWorkspace = self.appState.workspaceStore.selection != .directMessages
       navigationItem.title = String(
         localized: "Messages",
         comment: "Navigation bar title for Messages tab."
       )
-      navigationItem.largeTitleDisplayMode = .always
-      navigationItem.searchController = self.searchController
+      navigationItem.largeTitleDisplayMode = isViewingWorkspace ? .never : .always
+      navigationItem.searchController =
+        self.appState.workspaceStore.selection == .directMessages ? self.searchController : nil
       navigationItem.hidesSearchBarWhenScrolling = true
       #if !targetEnvironment(macCatalyst)
         navigationItem.leftBarButtonItem = self.requestsBarButtonItem
@@ -295,5 +301,7 @@
   final class ChatListHostUIState {
     var isSplitActive = false
     var inboxPrompt: ChatInboxPrompt?
+    var showingWorkspaceCreateJoinSheet = false
+    var settingsWorkspace: WorkspaceSettingsTarget?
   }
 #endif

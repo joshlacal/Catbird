@@ -645,6 +645,27 @@ final class AppState {
   /// Unified Rust-backed MLS coordinator (`Spec §4`, `§6.3`, `I8`, `I9`, `I11`, `I15`)
   private(set) var mlsCoordinator: MLSClientCoordinator?
 
+  /// Backing storage for per-account Atmosphere Groups Workspaces & `#channels` store (zero network until opted in, `ctl #2`).
+  @ObservationIgnored
+  @MainActor private var workspaceStoreStorage: WorkspaceStore?
+
+  /// Per-account Atmosphere Groups Workspaces & `#channels` store (zero network until opted in, `ctl #2`).
+  @MainActor var workspaceStore: WorkspaceStore {
+    if let existing = workspaceStoreStorage { return existing }
+    let store = WorkspaceStore()
+    workspaceStoreStorage = store
+    return store
+  }
+
+  /// Personal `AppState` that owns MLS state when acting as `@group via @member` (`Spec §9.2`),
+  /// or `self` for normal personal sessions.
+  @MainActor var effectiveMLSAppState: AppState {
+    routedPersonalAppStateForGroupSession() ?? self
+  }
+
+  /// Optional test/session override for `Session.member` (`approvingMemberDID`) when acting as `@group via @member`.
+  var groupSessionApprovingMemberOverride: (did: String, handle: String?)?
+
   /// Account's Spaces eligibility (`I15` Spaces-required gate; Bluesky DMs remain active when unavailable)
   private(set) var spacesEligibility: SpacesEligibilityStatus?
 
@@ -2552,10 +2573,87 @@ final class AppState {
     spacesEligibility = status
   }
 
+  /// Active `AuthenticationManager.AccountInfo` for this `AppState`, if present in `AppStateManager`.
+  @MainActor
+  var activeAccountInfo: AuthenticationManager.AccountInfo? {
+    AppStateManager.shared.authentication.availableAccounts.first {
+      MLSProfileEnricher.canonicalDID($0.did) == MLSProfileEnricher.canonicalDID(userDID)
+    }
+  }
+
+  /// Approving member DID when this `AppState` is an `"Acting as @group via @member"` OAuth session.
+  @MainActor
+  var activeApprovingMemberDID: String? {
+    if let override = groupSessionApprovingMemberOverride?.did.trimmingCharacters(in: .whitespacesAndNewlines),
+      !override.isEmpty
+    {
+      return override
+    }
+    return activeAccountInfo?.approvingMemberDID
+  }
+
+  /// Resolves the `Spec §9.2` identity boundary for Chat & Workspaces.
+  @MainActor
+  func workspaceSessionIdentityResolution(
+    signedInAccountsOverride: [AuthenticationManager.AccountInfo]? = nil
+  ) -> WorkspaceSessionIdentityResolution {
+    let signedIn = signedInAccountsOverride ?? AppStateManager.shared.authentication.availableAccounts
+    let accountInfo = activeAccountInfo
+    let memberDID = activeApprovingMemberDID
+    let memberHandle = groupSessionApprovingMemberOverride?.handle ?? accountInfo?.approvingMemberHandle
+    return WorkspaceSessionIdentityResolver.resolve(
+      input: WorkspaceIdentityInput(
+        sessionDID: userDID,
+        sessionHandle: accountInfo?.cachedHandle ?? accountInfo?.handle ?? currentUserProfile?.handle.description,
+        sessionDisplayName: accountInfo?.cachedDisplayName ?? currentUserProfile?.displayName,
+        approvingMemberDID: memberDID,
+        approvingMemberHandle: memberHandle
+      ),
+      signedInAccounts: signedIn
+    )
+  }
+
+  /// Returns the signed-in personal `@member` `AppState` when acting as `@group via @member`.
+  @MainActor
+  func routedPersonalAppStateForGroupSession() -> AppState? {
+    guard case .routedToSignedInMember(_, _, _, let memberDid, _, _) = workspaceSessionIdentityResolution() else {
+      return nil
+    }
+    return AppStateManager.shared.getState(for: memberDid)
+  }
+
+  /// Opens or returns the `MLSClientCoordinator` authorized for the current session:
+  /// - Personal session → this account's coordinator.
+  /// - `"Acting as @group via @member"` with `@member` signed in → `@member`'s personal coordinator.
+  /// - `"Acting as @group via @member"` with `@member` NOT signed in → `nil` (Chat stays closed).
+  @MainActor
+  func resolvedMLSCoordinatorForCurrentSession() async -> MLSClientCoordinator? {
+    switch workspaceSessionIdentityResolution() {
+    case .personal:
+      return await getOrOpenMLSCoordinator()
+    case .routedToSignedInMember(_, _, _, let memberDid, _, _):
+      if let memberState = AppStateManager.shared.getState(for: memberDid) {
+        return await memberState.getOrOpenMLSCoordinator()
+      }
+      return nil
+    case .memberSignInRequired:
+      return nil
+    }
+  }
+
   /// Open or reuse the per-account `MLSClientCoordinator` (`Spec §4`, `§6.3`, `I8`, `I15`).
   @MainActor
   func getOrOpenMLSCoordinator() async -> MLSClientCoordinator? {
     guard isMLSRuntimeAllowed else {
+      return nil
+    }
+
+    // Hard guard (`Spec §9.2`, Review Focus #3): NEVER open or enroll an MLS coordinator for a group DID.
+    if activeApprovingMemberDID != nil {
+      logger.info("MLS: Refusing direct MLS coordinator open for group session; routing via approving member")
+      if let routedState = routedPersonalAppStateForGroupSession() {
+        return await routedState.getOrOpenMLSCoordinator()
+      }
       return nil
     }
 
@@ -2567,7 +2665,12 @@ final class AppState {
     if let activeUserDID = AppStateManager.shared.lifecycle.userDID,
       activeUserDID != userDID
     {
-      return nil
+      let activeApprovingMemberDID = AppStateManager.shared.lifecycle.appState?.activeApprovingMemberDID
+      let isActiveGroupRoutedMember =
+        activeApprovingMemberDID.map {
+          MLSProfileEnricher.canonicalDID($0) == MLSProfileEnricher.canonicalDID(userDID)
+        } ?? false
+      guard isActiveGroupRoutedMember else { return nil }
     }
 
     if isErasingLocalMLSStorage {
@@ -2594,7 +2697,7 @@ final class AppState {
       return nil
     }
 
-    let deviceId = resolvedMLSDeviceID()
+    let deviceId = resolvedMLSDeviceIDForCoordinatorOpen()
     guard deviceId != Self.unpersistedLockedDeviceID else { return nil }
     mlsServiceState.status = .initializing
     let targetUserDID = userDID
@@ -2658,9 +2761,9 @@ final class AppState {
         }
         // Apply any in-memory P2 QR rendezvous sibling leaf admission proof handed off during sign-in.
         if let handoff = PendingPartridgeHandoffStore.shared.take(forDID: targetUserDID) {
-          let proofJson = handoff.siblingLeafCertJson.trimmingCharacters(in: .whitespacesAndNewlines)
-          if !proofJson.isEmpty {
-            try? await coordinator.storeOwnAdmissionProof(proofJson: proofJson)
+          let applied = await self.applyStagedPartridgeAdmissionProof(handoff, using: coordinator)
+          if !applied {
+            self.logger.warning("MLS: Staged Partridge proof failed (\(coordinator.accountDidHash, privacy: .public))")
           }
         }
         // An open that was cancelled, or that a reset overtook, must not be installed:
@@ -5429,6 +5532,21 @@ final class AppState {
 
   @MainActor
   private func performInitializeMLS() async throws {
+    // Hard-block `enrollDevice` for `groupDid` (`Spec §9.2`, Review Focus #3).
+    do {
+      _ = try WorkspaceSessionIdentityResolver.assertCanEnrollDevice(
+        sessionDID: userDID,
+        approvingMemberDID: activeApprovingMemberDID
+      )
+    } catch {
+      logger.info("MLS: Blocked direct group-DID enrollment; checking approving member route")
+      if let memberState = routedPersonalAppStateForGroupSession() {
+        try await memberState.initializeMLS()
+        return
+      }
+      throw error
+    }
+
     guard let coordinator = await getOrOpenMLSCoordinator() else {
       logger.warning("MLS: Coordinator unavailable during initializeMLS")
       throw MLSInitializationError.noConversationManager

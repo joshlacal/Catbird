@@ -11,7 +11,7 @@ struct EncryptedChatBackupsTests {
 
   // MARK: - Helpers
 
-  private static func makeStatus(
+  static func makeStatus(
     backupEnabled: Bool = true,
     archiveEstablished: Bool = true,
     hasRecoveryCode: Bool = false,

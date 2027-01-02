@@ -222,116 +222,29 @@ extension OnboardingSpatialPrimerView {
       if let preview = Self.previewImage(from: preparedData) {
         avatarPreviewImage = preview
       }
-      guard let client = appState.atProtoClient, !appState.userDID.isEmpty else {
-        throw OnboardingAvatarUploadError.clientUnavailable
+      let targetDID = appState.userDID
+      guard let client = appState.atProtoClient, !targetDID.isEmpty else {
+        throw OnboardingProfileWriteError.clientUnavailable
       }
       let (uploadCode, blobOutput) = try await client.com.atproto.repo.uploadBlob(
         data: preparedData,
         mimeType: ProfileImagePreparation.jpegMIMEType,
         stripMetadata: true
       )
+      guard appState.userDID == targetDID else { return }
       guard uploadCode == 200, let blob = blobOutput?.blob else {
-        throw OnboardingAvatarUploadError.uploadFailed(uploadCode)
+        throw OnboardingProfileWriteError.uploadFailed(uploadCode)
       }
-      try await persistProfileAvatar(blob: blob, client: client, userDID: appState.userDID)
+      try await OnboardingProfileRecordWriter.writeProfile(
+        OnboardingProfileIdentityPatch(avatar: blob),
+        client: client,
+        userDID: targetDID
+      )
+      guard appState.userDID == targetDID else { return }
       await appState.refreshCurrentUserProfile()
     } catch {
       avatarPreviewImage = previousPreview
       avatarUploadFailure = OnboardingAvatarUploadFailure(error: error)
     }
   }
-
-  private func fetchExistingProfileRecord(
-    repoID: ATIdentifier,
-    client: ATProtoClient
-  ) async throws -> (Int, ComAtprotoRepoGetRecord.Output?) {
-    let getParams = ComAtprotoRepoGetRecord.Parameters(
-      repo: repoID,
-      collection: AppBskyActorProfile.typeNSID,
-      rkey: RecordKey.selfKey
-    )
-    do {
-      return try await client.com.atproto.repo.getRecord(input: getParams)
-    } catch let error as ATProtoError<ComAtprotoRepoGetRecord.Error>
-      where error.error == .recordNotFound || error.statusCode == 400
-    {
-      return (400, nil)
-    } catch let error as ComAtprotoRepoGetRecord.Error where error == .recordNotFound {
-      return (400, nil)
-    } catch let error as ATProtoXRPCError where error.error == "RecordNotFound" {
-      return (400, nil)
-    }
-  }
-
-  private func persistProfileAvatar(
-    blob: Blob,
-    client: ATProtoClient,
-    userDID: String
-  ) async throws {
-    let repoID = try ATIdentifier(string: userDID)
-    let (getCode, getOutput) = try await fetchExistingProfileRecord(repoID: repoID, client: client)
-
-    if getCode == 200, let existingRecord = getOutput {
-      guard let existing = existingRecord.value.decoded(AppBskyActorProfile.self) else {
-        throw OnboardingAvatarUploadError.profileDecodeFailed
-      }
-      let updated = AppBskyActorProfile(
-        displayName: existing.displayName,
-        description: existing.description,
-        pronouns: existing.pronouns,
-        website: existing.website,
-        avatar: blob,
-        banner: existing.banner,
-        labels: existing.labels,
-        joinedViaStarterPack: existing.joinedViaStarterPack,
-        pinnedPost: existing.pinnedPost,
-        links: existing.links,
-        createdAt: existing.createdAt,
-        extraFields: existing.extraFields
-      )
-      let putInput = ComAtprotoRepoPutRecord.Input(
-        repo: repoID,
-        collection: AppBskyActorProfile.typeNSID,
-        rkey: RecordKey.selfKey,
-        record: ATProtocolUnknown.record(updated),
-        swapRecord: existingRecord.cid.map { .value($0) }
-      )
-      let (putCode, _) = try await client.com.atproto.repo.putRecord(input: putInput)
-      guard putCode == 200 else {
-        throw OnboardingAvatarUploadError.profileWriteFailed(putCode)
-      }
-    } else if getCode == 400 {
-      let created = AppBskyActorProfile(
-        displayName: nil,
-        description: nil,
-        pronouns: nil,
-        website: nil,
-        avatar: blob,
-        banner: nil,
-        labels: nil,
-        joinedViaStarterPack: nil,
-        pinnedPost: nil,
-        createdAt: ATProtocolDate(date: Date())
-      )
-      let createInput = ComAtprotoRepoCreateRecord.Input(
-        repo: repoID,
-        collection: AppBskyActorProfile.typeNSID,
-        rkey: RecordKey.selfKey,
-        record: ATProtocolUnknown.record(created)
-      )
-      let (createCode, _) = try await client.com.atproto.repo.createRecord(input: createInput)
-      guard createCode == 200 else {
-        throw OnboardingAvatarUploadError.profileWriteFailed(createCode)
-      }
-    } else {
-      throw OnboardingAvatarUploadError.profileWriteFailed(getCode)
-    }
-  }
-}
-
-private enum OnboardingAvatarUploadError: Error {
-  case clientUnavailable
-  case uploadFailed(Int)
-  case profileDecodeFailed
-  case profileWriteFailed(Int)
 }

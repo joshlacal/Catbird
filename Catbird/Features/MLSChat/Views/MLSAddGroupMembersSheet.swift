@@ -143,6 +143,12 @@ extension MLSAddGroupMembersSheet {
     errorMessage = nil
     defer { isAdding = false }
 
+    if let refusal = await workspaceMembershipRefusal(for: candidateDIDs) {
+      errorMessage = refusal
+      return
+    }
+    guard !Task.isCancelled else { return }
+
     let split = await MLSGroupInviteEligibilityResolver.resolve(
       dids: candidateDIDs,
       viewerDID: appState.userDID,
@@ -170,6 +176,36 @@ extension MLSAddGroupMembersSheet {
     let outcome = await Self.executeSplitAdd(split, context: context, operations: operations)
     guard !Task.isCancelled else { return }
     applySplitAddOutcome(outcome)
+  }
+
+  /// A channel only takes people who are in its workspace. Anyone else would be removed again
+  /// the next time the channel is checked against the workspace, so say so before adding.
+  @MainActor
+  private func workspaceMembershipRefusal(for candidateDIDs: [String]) async -> String? {
+    guard let workspace = appState.workspaceStore.workspace(owningConversation: conversationId) else { return nil }
+    guard
+      let members = try? await WorkspaceOperations.liveListWorkspaceMembers(appState: appState, workspace: workspace)
+    else {
+      return String(
+        localized: "Couldn't check who is in \(workspace.displayName). Try again.",
+        comment: "Error when the workspace member list can't be loaded before adding to a channel."
+      )
+    }
+    let outsiders = Self.outsiders(candidateDIDs, workspaceMemberDIDs: members.map(\.did))
+    guard !outsiders.isEmpty else { return nil }
+    let names = outsiders.map { did in
+      selectedProfiles[did].map { "@\($0.handle)" } ?? did
+    }
+    return String(
+      localized:
+        "\(names.formatted(.list(type: .and))) must join \(workspace.displayName) before being added to its channels.",
+      comment: "Error when adding someone to a channel who is not in the workspace."
+    )
+  }
+
+  nonisolated static func outsiders(_ candidateDIDs: [String], workspaceMemberDIDs: [String]) -> [String] {
+    let inside = Set(workspaceMemberDIDs.map { MLSProfileEnricher.canonicalDID($0) })
+    return candidateDIDs.filter { !inside.contains(MLSProfileEnricher.canonicalDID($0)) }
   }
 
   @MainActor
