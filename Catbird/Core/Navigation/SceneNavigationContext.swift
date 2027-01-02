@@ -201,6 +201,15 @@ final class SceneNavigationContext {
     destination: CircleDestination = .public
   ) {
     guard !isInvalidated, let appState, appState.userDID == accountDID else { return }
+    if case .circle = destination, appState.isCatbirdAccountRestricted {
+      appState.toastManager.show(
+        ToastItem(
+          message: CircleError.accountRestricted.userFacingMessage(),
+          icon: "exclamationmark.octagon"
+        )
+      )
+      return
+    }
     pendingImportedComposerClaim = nil
     postComposerRequest = ScenePostComposerRequest(
       initialText: initialText,

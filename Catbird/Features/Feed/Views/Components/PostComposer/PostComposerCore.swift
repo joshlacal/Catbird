@@ -1089,21 +1089,32 @@ extension PostComposerViewModel {
             return false
         }()
 
-        if isEncryptedCircle, case let .circle(circle) = submission.destination {
-            guard postingQuoteReference() == nil else {
-                throw CircleError.invalidParameter("Quote posts are unavailable in encrypted Circles.")
-            }
-            // The sealed payload carries no embed: the user sees that the
-            // selected link card is left out before anything is posted.
-            if let notice = droppedLinkCardNotice, !hasShownDroppedLinkCardNotice {
-                hasShownDroppedLinkCardNotice = true
-                throw CircleError.invalidParameter(notice)
-            }
-            // D13 before any upload: no current key, nothing is uploaded. This
-            // check is authoritative on every submit; its result only ever
-            // marks the destination ready. A failure (possibly transient, e.g.
-            // offline) never disables Post: the next submit checks again.
-            try await (circleService ?? appState.circleService).requireEncryptedPostingKey(circle: circle)
+    if isEncryptedCircle, case .circle(let circle) = submission.destination {
+      if appState.isCatbirdAccountRestricted {
+        throw CircleError.accountRestricted
+      }
+      guard postingQuoteReference() == nil else {
+        throw CircleError.invalidParameter("Quote posts are unavailable in encrypted Circles.")
+      }
+      // The sealed payload carries no embed: the user sees that the
+      // selected link card is left out before anything is posted.
+      if let notice = droppedLinkCardNotice, !hasShownDroppedLinkCardNotice {
+        hasShownDroppedLinkCardNotice = true
+        throw CircleError.invalidParameter(notice)
+      }
+      // D13 before any upload: no current key, nothing is uploaded. This
+      // check is authoritative on every submit; its result only ever
+      // marks the destination ready. A failure (possibly transient, e.g.
+      // offline) never disables Post: the next submit checks again.
+      do {
+        try await (circleService ?? appState.circleService).requireEncryptedPostingKey(
+          circle: circle)
+      } catch {
+        if (error as? CircleError) == .accountRestricted {
+          appState.isCatbirdAccountRestricted = true
+        }
+        throw error
+      }
             encryptedPostingReadiness[circle.uri] = true
             if !mediaItems.isEmpty {
                 logger.debug("Encrypting \(self.mediaItems.count) images for an encrypted Circle")
@@ -1197,6 +1208,9 @@ extension PostComposerViewModel {
             )
 
         case let .circle(circle):
+      if appState.isCatbirdAccountRestricted {
+        throw CircleError.accountRestricted
+      }
             logger.info("Calling CircleService.publishPost to space: '\(circle.uri.uriString())'")
             let service = circleService ?? appState.circleService
             let replyRef = circleReplyRef()
@@ -1233,10 +1247,13 @@ extension PostComposerViewModel {
                         "spaceURI": circle.uri.uriString()
                     ]
                 )
-            } catch {
-                logger.error("Circle post creation failed: \(error.localizedDescription)")
-                throw error
-            }
+      } catch {
+        if (error as? CircleError) == .accountRestricted {
+          appState.isCatbirdAccountRestricted = true
+        }
+        logger.error("Circle post creation failed: \(error.localizedDescription)")
+        throw error
+      }
         }
         published = true
 

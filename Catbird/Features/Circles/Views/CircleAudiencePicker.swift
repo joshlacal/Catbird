@@ -1,6 +1,6 @@
-import SwiftUI
 import Petrel
 import PetrelCatbird
+import SwiftUI
 
 /// Whether a Circle row in the audience picker can be chosen (spec §9).
 enum CircleAudienceRowState: Equatable {
@@ -15,7 +15,8 @@ enum CircleAudienceRowState: Equatable {
     guard let message else { return circleName }
     return String(
       localized: "\(circleName) — \(message)",
-      comment: "Disabled Circle row in composer audience picker — %1$@ is the Circle name, %2$@ is the unavailability reason."
+      comment:
+        "Disabled Circle row in composer audience picker — %1$@ is the Circle name, %2$@ is the unavailability reason."
     )
   }
 
@@ -62,7 +63,7 @@ struct CircleAudiencePicker: View {
   /// so there is no client-side access filter. Per-Circle runtime state
   /// (expired / removed) is tracked by `CircleFeedModel`, not by filtering here.
   private var activeCircles: [CircleSummary] {
-    guard appState.circlesEnabled else { return [] }
+    guard appState.circlesEnabled, !appState.isCatbirdAccountRestricted else { return [] }
     return !circles.isEmpty ? circles : loadedCircles
   }
 
@@ -89,7 +90,8 @@ struct CircleAudiencePicker: View {
               Section {
                 // I10: iOS 27 menus drop a label's secondary text, so the
                 // reason rides in the row's single title.
-                Button {} label: {
+                Button {
+                } label: {
                   Label(state.disabledTitle(circleName: circle.name), systemImage: "lock.fill")
                 }
                 .disabled(true)
@@ -145,23 +147,32 @@ struct CircleAudiencePicker: View {
       .accessibilityIdentifier("composer.audiencePicker")
       .accessibilityLabel(accessibilityLabelText)
       .accessibilityHint(accessibilityHintText)
-      if !appState.circlesEnabled, selectedDestination != .public {
+      if appState.isCatbirdAccountRestricted, selectedDestination != .public {
+        Text(CircleError.accountRestricted.userFacingMessage())
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(theme.semantic(.warning))
+      } else if !appState.circlesEnabled, selectedDestination != .public {
         Text("Circles unavailable. Your post is still private.")
           .appFont(AppTextRole.caption)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(theme.text(.secondary))
       }
       Spacer()
     }
-    .task(id: "\(appState.userDID):\(appState.circlesEnabled)") {
+    .task(id: "\(appState.userDID):\(appState.circlesEnabled):\(appState.isCatbirdAccountRestricted)") {
       loadedCircles = []
-      if appState.circlesEnabled && circles.isEmpty {
+      if appState.circlesEnabled && !appState.isCatbirdAccountRestricted && circles.isEmpty {
         do {
           let page = try await appState.circleService.listCircles()
-          guard !Task.isCancelled, appState.circlesEnabled,
-                AppStateManager.shared.lifecycle.appState === appState else { return }
+          guard !Task.isCancelled, appState.circlesEnabled, !appState.isCatbirdAccountRestricted,
+            AppStateManager.shared.lifecycle.appState === appState
+          else { return }
           self.loadedCircles = page.circles
         } catch {
-          // Failure to list circles leaves empty list, public stays selected
+          if (error as? CircleError) == .accountRestricted,
+            AppStateManager.shared.lifecycle.appState === appState
+          {
+            appState.isCatbirdAccountRestricted = true
+          }
         }
       }
       var toEvaluate = activeCircles
@@ -174,26 +185,34 @@ struct CircleAudiencePicker: View {
 
   private var accessibilityLabelText: LocalizedStringResource {
     if needsChoice {
-      return LocalizedStringResource("Audience: not chosen", comment: "Accessibility label for post audience picker when no audience has been chosen yet.")
+      return LocalizedStringResource(
+        "Audience: not chosen",
+        comment: "Accessibility label for post audience picker when no audience has been chosen yet.")
     }
     switch selectedDestination {
     case .public:
-      return LocalizedStringResource("Audience: Public", comment: "Accessibility label for post audience picker when Public is selected.")
+      return LocalizedStringResource(
+        "Audience: Public", comment: "Accessibility label for post audience picker when Public is selected.")
     case .circle(let circle):
       return LocalizedStringResource(
         "Audience: Circle \(circle.name)",
-        comment: "Accessibility label for post audience picker when a private Circle is selected — %1$@ is the Circle name."
+        comment:
+          "Accessibility label for post audience picker when a private Circle is selected — %1$@ is the Circle name."
       )
     }
   }
 
   private var accessibilityHintText: LocalizedStringResource {
     if isReplyLocked {
-      return LocalizedStringResource("Audience is locked to this Circle for replies", comment: "Accessibility hint when replying inside a Circle locks the audience.")
+      return LocalizedStringResource(
+        "Audience is locked to this Circle for replies",
+        comment: "Accessibility hint when replying inside a Circle locks the audience.")
     } else if isSubmitting {
-      return LocalizedStringResource("Post is currently submitting", comment: "Accessibility hint on audience picker while the post is submitting.")
+      return LocalizedStringResource(
+        "Post is currently submitting", comment: "Accessibility hint on audience picker while the post is submitting.")
     } else {
-      return LocalizedStringResource("Double tap to change post audience", comment: "Accessibility hint on post audience picker.")
+      return LocalizedStringResource(
+        "Double tap to change post audience", comment: "Accessibility hint on post audience picker.")
     }
   }
 }

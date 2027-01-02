@@ -38,7 +38,10 @@ final class URLHandler {
     private var browserPresentationID = UUID()
     #endif
     
-    var navigateAction: ((NavigationDestination, Int?) -> Void)?
+  var navigateAction: ((NavigationDestination, Int?) -> Void)? {
+    didSet { usesDefaultNavigateAction = false }
+  }
+  private var usesDefaultNavigateAction = false
   var recordInspectorAction: ((ATProtoInspectorTarget) -> Void)?
   /// Replaces the OAuth callback hand-off to `AppState` (used by tests); `nil` processes it.
   var oauthCallbackAction: ((URL) -> Void)?
@@ -62,12 +65,12 @@ final class URLHandler {
         self.isInvalidated = false
         self.appState = appState
         self.navigationManager = navigationManager
-        let boundConfigurationID = self.configurationID
-        self.navigateAction = { [weak self, weak navigationManager] destination, tabIndex in
-            guard let self, !self.isInvalidated,
-                  self.configurationID == boundConfigurationID else { return }
-            navigationManager?.navigate(to: destination, in: tabIndex)
-        }
+    let boundConfigurationID = self.configurationID
+    self.navigateAction = { [weak self, weak navigationManager] destination, tabIndex in
+      guard let self, !self.isInvalidated, self.configurationID == boundConfigurationID else { return }
+      navigationManager?.navigate(to: destination, in: tabIndex)
+    }
+    self.usesDefaultNavigateAction = true
         self.useInAppBrowser = appState.appSettings.useInAppBrowser
         self.settingsObservation = URLHandlerSettingsObservation(
             NotificationCenter.default.addObserver(
@@ -138,53 +141,52 @@ final class URLHandler {
     @MainActor
     func outcome(for url: URL, tabIndex: Int? = nil) -> URLHandlingOutcome {
         guard !isInvalidated else { return .discarded }
-        let requestConfigurationID = configurationID
-        // Keep this request's tab stable across asynchronous resolution.
-        let effectiveTabIndex = tabIndex ?? navigationManager?.currentTabIndex
-        logger.info("📲 URLHandler processing URL for host \(url.host ?? "none", privacy: .private)")
+    let requestConfigurationID = configurationID
+    // Keep this request's tab or custom sidebar surface stable across asynchronous resolution.
+    let capturedCustomSurface = tabIndex == nil ? navigationManager?.activeCustomSurfaceID : nil
+    let effectiveTabIndex = tabIndex ?? navigationManager?.currentTabIndex
+    logger.info("📲 URLHandler processing URL for host \(url.host ?? "none", privacy: .private)")
 
-        // OAuth callbacks, external intents, and custom schemes are handled
-        // synchronously; entity/web URLs are dispatched asynchronously.
-        if isOAuthCallbackURL(url) {
-            logger.info("🔑 Identified as OAuth callback URL")
-            handleOAuthCallback(url)
-            return .handled
-        }
+    // OAuth callbacks, external intents, and custom schemes are handled
+    // synchronously; entity/web URLs are dispatched asynchronously.
+    if isOAuthCallbackURL(url) {
+      logger.info("🔑 Identified as OAuth callback URL")
+      handleOAuthCallback(url)
+      return .handled
+    }
 
-        if let intent = ExternalURLIntent.parse(from: url) {
-            logger.info("🎯 Identified external URL intent: \(intent.logKind, privacy: .public)")
-            externalIntentPresenter.handleIntent(intent, from: url, appState: appState)
-            return .handled
-        }
+    if let intent = ExternalURLIntent.parse(from: url) {
+      logger.info("🎯 Identified external URL intent: \(intent.logKind, privacy: .public)")
+      externalIntentPresenter.handleIntent(intent, from: url, appState: appState)
+      return .handled
+    }
 
-        let urlString = url.absoluteString
-        if urlString.starts(with: "mention://") {
-            return handleMention(urlString, tabIndex: effectiveTabIndex)
-        }
-        if urlString.starts(with: "tag://") {
-            return handleHashtag(urlString, tabIndex: effectiveTabIndex)
-        }
+    let urlString = url.absoluteString
+    if urlString.starts(with: "mention://") {
+      return handleMention(urlString, tabIndex: effectiveTabIndex, customSurfaceID: capturedCustomSurface)
+    }
+    if urlString.starts(with: "tag://") {
+      return handleHashtag(urlString, tabIndex: effectiveTabIndex, customSurfaceID: capturedCustomSurface)
+    }
 
     if ATProtoURIResolver.parse(urlString) != nil {
       Task {
         await routeATProtoIdentifier(
-          urlString,
-          tabIndex: effectiveTabIndex,
-          configurationID: requestConfigurationID
-        )
+          urlString, tabIndex: effectiveTabIndex, customSurfaceID: capturedCustomSurface,
+          configurationID: requestConfigurationID)
       }
       return .handled
     }
 
-        if isBlueskyOrBskyAppURL(url) {
-            Task {
-                let handled = await routeResolvedURL(url, tabIndex: effectiveTabIndex, configurationID: requestConfigurationID)
-                if !handled {
-                    logger.warning("❓ URL not recognized for host \(url.host ?? "none", privacy: .private)")
-                }
-            }
-            return .handled
-        }
+    if isBlueskyOrBskyAppURL(url) {
+      Task {
+        let did = await routeResolvedURL(
+          url, tabIndex: effectiveTabIndex, customSurfaceID: capturedCustomSurface,
+          configurationID: requestConfigurationID)
+        if !did { logger.warning("❓ URL not recognized for host \(url.host ?? "none", privacy: .private)") }
+      }
+      return .handled
+    }
 
         if URLSchemePolicy.isWeb(url) {
       return handleWebURLOutcome(url)
@@ -201,81 +203,91 @@ final class URLHandler {
     @MainActor
     func handleURL(_ url: URL, tabIndex: Int? = nil) async -> Bool {
         guard !isInvalidated else { return false }
-        let requestConfigurationID = configurationID
-        // Keep this request's tab stable across asynchronous resolution.
-        let effectiveTabIndex = tabIndex ?? navigationManager?.currentTabIndex
-        logger.info("📲 URLHandler handling URL for host \(url.host ?? "none", privacy: .private)")
+    let requestConfigurationID = configurationID
+    // Keep this request's tab or custom sidebar surface stable across asynchronous resolution.
+    let capturedCustomSurface = tabIndex == nil ? navigationManager?.activeCustomSurfaceID : nil
+    let effectiveTabIndex = tabIndex ?? navigationManager?.currentTabIndex
+    logger.info("📲 URLHandler handling URL for host \(url.host ?? "none", privacy: .private)")
 
-        if isOAuthCallbackURL(url) {
-            handleOAuthCallback(url)
-            return true
-        }
+    if isOAuthCallbackURL(url) {
+      handleOAuthCallback(url)
+      return true
+    }
 
-        if let intent = ExternalURLIntent.parse(from: url) {
-            externalIntentPresenter.handleIntent(intent, from: url, appState: appState)
-            return true
-        }
+    if let intent = ExternalURLIntent.parse(from: url) {
+      externalIntentPresenter.handleIntent(intent, from: url, appState: appState)
+      return true
+    }
 
-        let urlString = url.absoluteString
-        if urlString.starts(with: "mention://") {
-            _ = handleMention(urlString, tabIndex: effectiveTabIndex)
-            return true
-        }
-        if urlString.starts(with: "tag://") {
-            _ = handleHashtag(urlString, tabIndex: effectiveTabIndex)
-            return true
-        }
+    let urlString = url.absoluteString
+    if urlString.starts(with: "mention://") {
+      _ = handleMention(
+        urlString, tabIndex: effectiveTabIndex, customSurfaceID: capturedCustomSurface)
+      return true
+    }
+    if urlString.starts(with: "tag://") {
+      _ = handleHashtag(
+        urlString, tabIndex: effectiveTabIndex, customSurfaceID: capturedCustomSurface)
+      return true
+    }
 
     if ATProtoURIResolver.parse(urlString) != nil {
       return await routeATProtoIdentifier(
-        urlString,
-        tabIndex: effectiveTabIndex,
-        configurationID: requestConfigurationID
-      )
+        urlString, tabIndex: effectiveTabIndex, customSurfaceID: capturedCustomSurface,
+        configurationID: requestConfigurationID)
     }
 
-        return await routeResolvedURL(url, tabIndex: effectiveTabIndex, configurationID: requestConfigurationID)
+    return await routeResolvedURL(
+      url, tabIndex: effectiveTabIndex, customSurfaceID: capturedCustomSurface,
+      configurationID: requestConfigurationID)
+  }
+
+  @MainActor
+  private func deliverNavigation(
+    _ destination: NavigationDestination, tabIndex: Int?, customSurfaceID: AnyHashable?
+  ) {
+    if let customSurfaceID, usesDefaultNavigateAction {
+      navigationManager?.navigate(to: destination, inCustomSurface: customSurfaceID)
+    } else {
+      navigateAction?(destination, tabIndex)
     }
+  }
 
   @MainActor
   @discardableResult
   private func routeATProtoIdentifier(
-    _ rawIdentifier: String,
-    tabIndex: Int?,
+    _ rawIdentifier: String, tabIndex: Int?, customSurfaceID: AnyHashable? = nil,
     configurationID: UUID
   ) async -> Bool {
     guard !isInvalidated, self.configurationID == configurationID else { return false }
-    guard
-      let resolved = await ATProtoURIResolver.resolve(
-        rawIdentifier,
-        client: appState?.atProtoClient
-      )
-    else {
+    guard let resolved = await ATProtoURIResolver.resolve(rawIdentifier, client: appState?.atProtoClient) else {
       return false
     }
     guard !isInvalidated, self.configurationID == configurationID else { return false }
     switch resolved {
     case .navigation(let destination):
-      navigateAction?(destination, tabIndex)
+      deliverNavigation(destination, tabIndex: tabIndex, customSurfaceID: customSurfaceID)
     case .recordInspector(let target):
       recordInspectorAction?(target)
     }
     return true
   }
 
-    /// Routes a non-callback, non-intent URL to a navigation destination or the
-    /// in-app browser. Returns whether the URL was handled.
-    @MainActor
-    private func routeResolvedURL(_ url: URL, tabIndex: Int?, configurationID: UUID) async -> Bool {
-        guard !isInvalidated, self.configurationID == configurationID else { return false }
-        if isBlueskyOrBskyAppURL(url) {
-            let destination = await parseDestination(from: url)
-            guard !isInvalidated, self.configurationID == configurationID else { return false }
-            if let destination {
-                logger.info("🔗 Parsed URL to navigation destination: \(String(describing: destination))")
-                navigateAction?(destination, tabIndex)
-                return true
-            }
+  /// Routes a non-callback, non-intent URL to a navigation destination or the
+  /// in-app browser. Returns whether the URL was handled.
+  @MainActor
+  private func routeResolvedURL(
+    _ url: URL, tabIndex: Int?, customSurfaceID: AnyHashable? = nil, configurationID: UUID
+  ) async -> Bool {
+    guard !isInvalidated, self.configurationID == configurationID else { return false }
+    if isBlueskyOrBskyAppURL(url) {
+      let destination = await parseDestination(from: url)
+      guard !isInvalidated, self.configurationID == configurationID else { return false }
+      if let destination {
+        logger.info("🔗 Parsed URL to navigation destination: \(String(describing: destination))")
+        deliverNavigation(destination, tabIndex: tabIndex, customSurfaceID: customSurfaceID)
+        return true
+      }
             if selectTabForTabRootURL(url) {
                 return true
             }
@@ -687,19 +699,23 @@ final class URLHandler {
     
     // MARK: - URL Type Handlers
     
-    private func handleMention(_ urlString: String, tabIndex: Int?) -> URLHandlingOutcome {
-        let encodedDID = String(urlString.dropFirst("mention://".count))
-        let did = encodedDID.removingPercentEncoding ?? encodedDID
-        navigateAction?(.profile(did), tabIndex)
-        return .handled
-    }
-    
-    private func handleHashtag(_ urlString: String, tabIndex: Int?) -> URLHandlingOutcome {
-        let tag = String(urlString.dropFirst("tag://".count))
-        let decodedTag = tag.removingPercentEncoding ?? tag
-        navigateAction?(.hashtag(decodedTag), tabIndex)
-        return .handled
-    }
+  private func handleMention(
+    _ urlString: String, tabIndex: Int?, customSurfaceID: AnyHashable? = nil
+  ) -> URLHandlingOutcome {
+    let encodedDID = String(urlString.dropFirst("mention://".count))
+    let did = encodedDID.removingPercentEncoding ?? encodedDID
+    deliverNavigation(.profile(did), tabIndex: tabIndex, customSurfaceID: customSurfaceID)
+    return .handled
+  }
+
+  private func handleHashtag(
+    _ urlString: String, tabIndex: Int?, customSurfaceID: AnyHashable? = nil
+  ) -> URLHandlingOutcome {
+    let tag = String(urlString.dropFirst("tag://".count))
+    let decodedTag = tag.removingPercentEncoding ?? tag
+    deliverNavigation(.hashtag(decodedTag), tabIndex: tabIndex, customSurfaceID: customSurfaceID)
+    return .handled
+  }
     
     // MARK: - OAuth Handling
     

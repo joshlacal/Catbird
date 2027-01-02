@@ -83,33 +83,7 @@ import OSLog
       }
 
       let refreshWork = Task<Bool, Never> {
-        let activeState = await BackgroundTaskReadiness.restoredAppState()
-        if Task.isCancelled { return false }
-
-        guard let appState = activeState, appState.isAuthenticated else {
-          logger.info("Skipping chat refresh - user not authenticated")
-          return true
-        }
-
-        // After a cold launch, push registration can finish shortly after the account.
-        let pushReady = await BackgroundTaskReadiness.waitForPushRegistration(
-          on: appState.notificationManager,
-          timeout: .seconds(8)
-        )
-
-        // P186: In-memory chat conversations are discarded on background task completion;
-        // only persistable state (notifications/badges) is updated in background.
-        if Task.isCancelled { return false }
-        guard pushReady else {
-          logger.info("Skipping chat refresh - push notifications not ready")
-          return true
-        }
-
-        await appState.notificationManager.checkUnreadNotifications()
-
-        if Task.isCancelled { return false }
-        logger.info("Chat BGTask finished successfully")
-        return true
+        await performRefresh()
       }
 
       task.expirationHandler = {
@@ -123,6 +97,59 @@ import OSLog
         bgTask.end()
         task.setTaskCompleted(success: success)
       }
+    }
+
+    @MainActor
+    static func performRefresh(
+      from appStateManager: AppStateManager? = nil,
+      restoreTimeout: Duration = .seconds(15),
+      pushTimeout: Duration = .seconds(8),
+      checkUnreadNotifications: (@MainActor (NotificationManager) async -> Void)? = nil
+    ) async -> Bool {
+      let manager = appStateManager ?? .shared
+      let activeState = await BackgroundTaskReadiness.restoredAppState(
+        from: manager,
+        timeout: restoreTimeout
+      )
+      if Task.isCancelled { return false }
+
+      guard let appState = activeState else {
+        if manager.lifecycle == .launching {
+          logger.warning("Deferring chat refresh - cold launch restore still in progress")
+          return false
+        }
+        logger.info("Skipping chat refresh - user not authenticated")
+        return true
+      }
+
+      guard appState.isAuthenticated else {
+        logger.info("Skipping chat refresh - user not authenticated")
+        return true
+      }
+
+      // After a cold launch, push registration can finish shortly after the account.
+      let pushReady = await BackgroundTaskReadiness.waitForPushRegistration(
+        on: appState.notificationManager,
+        timeout: pushTimeout
+      )
+
+      // P186: In-memory chat conversations are discarded on background task completion;
+      // only persistable state (notifications/badges) is updated in background.
+      if Task.isCancelled { return false }
+      guard pushReady else {
+        logger.info("Skipping chat refresh - push notifications not ready")
+        return true
+      }
+
+      if let checkUnreadNotifications {
+        await checkUnreadNotifications(appState.notificationManager)
+      } else {
+        await appState.notificationManager.checkUnreadNotifications()
+      }
+
+      if Task.isCancelled { return false }
+      logger.info("Chat BGTask finished successfully")
+      return true
     }
   }
 #endif

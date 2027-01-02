@@ -82,10 +82,47 @@ import os
 
     @MainActor
     static func schedule() {
-      if shouldSchedule() {
-        submitRetryRequest()
+      schedule(outbox: .shared)
+    }
+
+    @MainActor
+    static func schedule(
+      outbox: ComposerOutbox,
+      lifecycleProvider: @MainActor @escaping () -> AppLifecycle = { AppStateManager.shared.lifecycle },
+      submitRequest: @MainActor @escaping () -> Void = { submitRetryRequest() },
+      cancelRequest: @MainActor @escaping () -> Void = { cancel() }
+    ) {
+      guard outbox.isLoaded else {
+        Task { @MainActor in
+          await outbox.ensureLoaded()
+          applyScheduleDecision(
+            lifecycle: lifecycleProvider(),
+            outbox: outbox,
+            submitRequest: submitRequest,
+            cancelRequest: cancelRequest
+          )
+        }
+        return
+      }
+      applyScheduleDecision(
+        lifecycle: lifecycleProvider(),
+        outbox: outbox,
+        submitRequest: submitRequest,
+        cancelRequest: cancelRequest
+      )
+    }
+
+    @MainActor
+    private static func applyScheduleDecision(
+      lifecycle: AppLifecycle,
+      outbox: ComposerOutbox,
+      submitRequest: @MainActor () -> Void,
+      cancelRequest: @MainActor () -> Void
+    ) {
+      if shouldSchedule(lifecycle: lifecycle, outbox: outbox) {
+        submitRequest()
       } else {
-        cancel()
+        cancelRequest()
         logger.debug("BGTask not scheduled: no retryable outbox items")
       }
     }

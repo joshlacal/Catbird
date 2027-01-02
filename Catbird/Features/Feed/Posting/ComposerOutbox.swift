@@ -312,7 +312,7 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
   @ObservationIgnored private let feedbackHandler: @MainActor () -> Void
 
   private(set) var items: [ComposerOutboxItem] = []
-  @ObservationIgnored private var isLoaded = false
+  @ObservationIgnored private(set) var isLoaded = false
   @ObservationIgnored private var hydrationTask: Task<Void, Never>?
   @ObservationIgnored private var persistTask: Task<Bool, Never>?
   @ObservationIgnored private var persistenceRevision: UInt64 = 0

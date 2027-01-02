@@ -200,10 +200,12 @@ struct CircleDetailView: View {
       message: "Posts shared to this Circle will show up here.",
       mood: .neutral
     ) {
-      Button("New Post in \(circle.name)") {
-        sceneContext.presentPostComposer(destination: .circle(circle))
+      if !appState.isCatbirdAccountRestricted {
+        Button("New Post in \(circle.name)") {
+          sceneContext.presentPostComposer(destination: .circle(circle))
+        }
+        .buttonStyle(.catbird(.primary, size: .md))
       }
-      .buttonStyle(.catbird(.primary, size: .md))
     }
   }
 

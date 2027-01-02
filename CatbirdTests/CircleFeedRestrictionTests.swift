@@ -1,3 +1,5 @@
+import Foundation
+import Petrel
 import Testing
 
 @testable import Catbird
@@ -70,6 +72,30 @@ struct CircleFeedRestrictionTests {
     try await model.load()
     #expect(model.error == nil)
     #expect(await transport.lastQueriedCursor == nil)
+  }
+
+  @Test("Encrypted posting key lookup preserves accountRestricted instead of masking as encryptionUnavailable")
+  func postingKeyErrorPreservesAccountRestricted() {
+    #expect(CircleService.postingKeyError(CircleError.accountRestricted) == .accountRestricted)
+  }
+
+  @Test("Restricted accounts cannot open New Circle Post via SceneNavigationContext while public compose still opens")
+  func presentPostComposerBlocksCircleDestinationWhenRestricted() async {
+    let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+    let appState = AppState(userDID: "did:plc:restrictedcircle", client: client)
+    defer { appState.cleanup() }
+    let context = SceneNavigationContext(appState: appState, sceneID: UUID())
+
+    appState.isCatbirdAccountRestricted = true
+    context.presentPostComposer(destination: .circle(CircleTestFixtures.family))
+    #expect(context.postComposerRequest == nil)
+    #expect(
+      appState.toastManager.currentToast?.message
+        == CircleError.accountRestricted.userFacingMessage()
+    )
+
+    context.presentPostComposer(destination: .public)
+    #expect(context.postComposerRequest?.destination == CircleDestination.public)
   }
 }
 

@@ -126,6 +126,9 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
   /// Coordinates registration attempts so only one runs at a time.
   @ObservationIgnored private let registrationCoordinator = RegistrationCoordinator()
 
+  /// Serializes encrypted-chat push key rotation and delivery-service binding.
+  @ObservationIgnored private let signedPushCoordinator = SignedPushRegistrationCoordinator()
+
   /// Whether push notifications are enabled by the user
   private(set) var notificationsEnabled = false
 
@@ -1756,6 +1759,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     priorConfirmedServerSnapshot = nil
     activePreferenceMutationTask = nil
     lastRegisteredDeviceToken = nil
+    signedPushCoordinator.reset()
 
     // Clear app badge via centralized coordinator
     if let appState {
@@ -2466,84 +2470,126 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     expectedAccount: String? = nil
   ) async -> Bool {
     #if os(iOS)
-    guard let appState, appState.isMLSRuntimeAllowed, let client, let token = deviceToken else { return false }
-    // Before the first unlock the device id can't be read; registering then would file the
-    // push key under a stand-in id.
-    guard AppState.isProtectedDataAvailable else { return false }
-    let account = appState.userDID
-    guard expectedAccount == nil || expectedAccount == account else { return false }
-    let desired = override ?? (notificationsEnabled && isMasterPushEnabled() && mlsChatNotificationsEnabled)
-
-    do {
-      guard try await client.getDid() == account else { return false }
-      guard appState.userDID == account else { return false }
-      let deviceId = appState.resolvedMLSDeviceID()
-      guard deviceId != AppState.unpersistedLockedDeviceID else { return false }
-      let tokenHex = hexString(from: token)
-
-        // The gateway sends only to the push service named here and does not try the other.
-        let pushService = APNsEnvironment.ofThisBuild
-
-        await configureNotificationServiceRouting(on: client)
-      let (regCode, regOutput) = try await client.blue.catbird.push.registerKey(
-        input: BlueCatbirdPushRegisterKey.Input(
-          deviceId: deviceId,
-          appId: pushAppID,
-            platform: pushService.pushGatewayPlatform,
-          nativeToken: tokenHex
-        )
+      let pushService = APNsEnvironment.ofThisBuild
+      let didUpdate = await signedPushCoordinator.synchronize(
+        resolveTarget: { [weak self] in
+          await self?.resolveSignedPushRegistrationTarget(
+            enabled: override,
+            expectedAccount: expectedAccount,
+            platform: pushService.pushGatewayPlatform
+          )
+        },
+        operations: makeSignedPushRegistrationOperations(pushService: pushService)
       )
-      guard (200..<300).contains(regCode), let regOutput else {
-        notificationLogger.warning("Push gateway registerKey returned HTTP \(regCode)")
-        return false
-      }
-
-      // Every registerKey call issues a fresh pushKey and retires the previous one. Enabling stores
-      // the key before the delivery service learns it. Disabling keeps local state until mls-ds
-      // confirms the signed disable, then removes the key; a failure remains retryable and never
-      // records a user opt-out.
-      if desired {
-        guard persistPushWakeKey(
-          regOutput.pushKey,
-          appId: regOutput.appId,
-          accountDID: account
-        ) else { return false }
-      }
-
-      guard let mlsClient = await appState.getMLSAPIClient(),
-            let coordinator = await appState.getOrOpenMLSCoordinator(),
-            appState.userDID == account else { return false }
-
-      let signed = try await coordinator.buildSignedPushGatewayRegistration(
-        gatewayUrl: regOutput.gatewayUrl.uriString(),
-        appId: regOutput.appId,
-        pushKey: regOutput.pushKey,
-        enabled: desired
-      )
-
-      _ = try await mlsClient.registerPushGateway(
-        rawJsonData: Data(signed.requestJson.utf8)
-      )
-      if !desired {
-        guard persistPushWakeKey(
-          nil,
-          appId: regOutput.appId,
-          accountDID: account
-        ) else { return false }
-      }
-        notificationLogger.info(
-          "Push gateway registration updated (enabled=\(desired), service=\(pushService.rawValue, privacy: .public))"
-        )
-      return true
-    } catch {
-      guard appState.userDID == account else { return false }
-      notificationLogger.warning("Push gateway registration deferred: \(error.localizedDescription)")
-      return false
-    }
+      return didUpdate
     #else
-    return true
+      return true
     #endif
   }
+
+  #if os(iOS)
+    @MainActor
+    private func resolveSignedPushRegistrationTarget(
+      enabled override: Bool?,
+      expectedAccount: String?,
+      platform: BlueCatbirdPushRegisterKey.InputPlatform
+    ) async -> SignedPushRegistrationCoordinator.Target? {
+      guard let appState, appState.isMLSRuntimeAllowed, let client, let token = deviceToken else {
+        return nil
+      }
+      // Before the first unlock the device id can't be read; registering then would file the
+      // push key under a stand-in id.
+      guard AppState.isProtectedDataAvailable else { return nil }
+      let account = appState.userDID
+      guard expectedAccount == nil || expectedAccount == account else { return nil }
+      let desired =
+        override ?? (notificationsEnabled && isMasterPushEnabled() && mlsChatNotificationsEnabled)
+
+      guard (try? await client.getDid()) == account, appState.userDID == account else {
+        return nil
+      }
+      let deviceID = appState.resolvedMLSDeviceID()
+      guard deviceID != AppState.unpersistedLockedDeviceID else { return nil }
+
+      return SignedPushRegistrationCoordinator.Target(
+        inputs: SignedPushRegistrationCoordinator.KeyInputs(
+          accountDID: account,
+          deviceID: deviceID,
+          appID: pushAppID,
+          platform: platform,
+          nativeTokenHex: hexString(from: token)
+        ),
+        enabled: desired
+      )
+    }
+
+    @MainActor
+    private func makeSignedPushRegistrationOperations(
+      pushService: APNsEnvironment
+    ) -> SignedPushRegistrationCoordinator.Operations {
+      SignedPushRegistrationCoordinator.Operations(
+        registerKeyOnGateway: { [weak self] inputs in
+          guard let self, let appState = self.appState, let client = self.client,
+            appState.userDID == inputs.accountDID
+          else {
+            return nil
+          }
+          await self.configureNotificationServiceRouting(on: client)
+          let (regCode, regOutput) = try await client.blue.catbird.push.registerKey(
+            input: BlueCatbirdPushRegisterKey.Input(
+              deviceId: inputs.deviceID,
+              appId: inputs.appID,
+              platform: inputs.platform,
+              nativeToken: inputs.nativeTokenHex
+            )
+          )
+          guard (200..<300).contains(regCode), let regOutput else {
+            self.notificationLogger.warning("Push gateway registerKey returned HTTP \(regCode)")
+            return nil
+          }
+          return SignedPushRegistrationCoordinator.KeyMaterial(
+            gatewayURL: regOutput.gatewayUrl.uriString(),
+            appID: regOutput.appId,
+            pushKey: regOutput.pushKey
+          )
+        },
+        persistWakeKey: { [weak self] pushKey, appID, accountDID in
+          self?.persistPushWakeKey(pushKey, appId: appID, accountDID: accountDID) ?? false
+        },
+        hasPersistedWakeKey: { material, accountDID in
+          let expected = PushWakeKeyRecord(
+            pushKey: material.pushKey,
+            appId: material.appID,
+            accountDid: accountDID
+          )
+          return KeychainPlatformKeyStore().pushWakeKey(forKid: expected.kid) == expected
+        },
+        registerOnDeliveryService: { [weak self] material, enabled, accountDID in
+          guard let self,
+            let appState = self.appState,
+            let mlsClient = await appState.getMLSAPIClient(),
+            let coordinator = await appState.getOrOpenMLSCoordinator(),
+            appState.userDID == accountDID
+          else {
+            return false
+          }
+          let signed = try await coordinator.buildSignedPushGatewayRegistration(
+            gatewayUrl: material.gatewayURL,
+            appId: material.appID,
+            pushKey: material.pushKey,
+            enabled: enabled
+          )
+          _ = try await mlsClient.registerPushGateway(
+            rawJsonData: Data(signed.requestJson.utf8)
+          )
+          self.notificationLogger.info(
+            "Push gateway registration updated (enabled=\(enabled), service=\(pushService.rawValue, privacy: .public))"
+          )
+          return true
+        }
+      )
+    }
+  #endif
 
   /// Stores (or, for nil, removes) the account's sealed-wake `pushKey` and its
   /// `kid -> account DID` index entry. Sign-out removes both through

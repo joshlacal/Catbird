@@ -186,6 +186,82 @@
         BGTaskSchedulerManager.shouldSchedule(activeAccountDID: "did:plc:alice", outbox: outbox))
     }
 
+    @Test("Scheduling before outbox disk hydration finishes waits instead of canceling queued posts")
+    func scheduleWaitsForUnhydratedOutboxOnColdLaunch() async throws {
+      let directory = try makeQueueDirectory()
+      defer { try? FileManager.default.removeItem(at: directory) }
+
+      let writer = makeOutbox(in: directory)
+      await enqueueAlicePost(in: writer)
+      #expect(await writer.flushPersistence())
+
+      let coldOutbox = makeOutbox(in: directory)
+      var submitCount = 0
+      var cancelCount = 0
+
+      BGTaskSchedulerManager.schedule(
+        outbox: coldOutbox,
+        lifecycleProvider: { .launching },
+        submitRequest: { submitCount += 1 },
+        cancelRequest: { cancelCount += 1 }
+      )
+
+      let settled = await BackgroundTaskReadiness.waitUntil(timeout: .seconds(5)) {
+        submitCount + cancelCount > 0
+      }
+
+      #expect(settled)
+      #expect(submitCount == 1)
+      #expect(cancelCount == 0)
+    }
+
+    @Test("Chat background refresh waits for cold-launch account restore and runs unread check")
+    func chatRefreshWaitsForColdLaunchRestore() async throws {
+      let manager = AppStateManager.isolatedForTesting()
+      let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+      let state = AppState(userDID: "did:plc:chatcold", client: client)
+      state.notificationManager.setPushReadinessForTesting(
+        status: .registered,
+        notificationsEnabled: true
+      )
+
+      let restore = Task { @MainActor in
+        try await Task.sleep(for: .milliseconds(150))
+        manager.setLifecycleForTesting(.authenticated(state))
+      }
+      defer { restore.cancel() }
+
+      var unreadChecks = 0
+      let succeeded = await ChatBackgroundRefreshManager.performRefresh(
+        from: manager,
+        restoreTimeout: .seconds(5),
+        pushTimeout: .seconds(2),
+        checkUnreadNotifications: { _ in unreadChecks += 1 }
+      )
+
+      #expect(succeeded)
+      #expect(unreadChecks == 1)
+    }
+
+    @Test("Chat and cache background refreshes report failure when cold-launch restore times out")
+    func backgroundRefreshesReportFailureOnLaunchRestoreTimeout() async {
+      let manager = AppStateManager.isolatedForTesting()
+
+      let chatSucceeded = await ChatBackgroundRefreshManager.performRefresh(
+        from: manager,
+        restoreTimeout: .milliseconds(150),
+        pushTimeout: .milliseconds(100)
+      )
+      let cacheSucceeded = await BackgroundCacheRefreshManager.performRefresh(
+        from: manager,
+        restoreTimeout: .milliseconds(150),
+        pushTimeout: .milliseconds(100)
+      )
+
+      #expect(!chatSucceeded)
+      #expect(!cacheSucceeded)
+    }
+
     private func makeQueueDirectory() throws -> URL {
       let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent("BackgroundTaskReadinessTests-\(UUID().uuidString)", isDirectory: true)

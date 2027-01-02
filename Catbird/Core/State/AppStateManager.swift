@@ -1100,6 +1100,7 @@ final class AppStateManager {
       endedState.cleanup()
     }
     accessOrder.removeAll { $0 == did }
+    await ChatPendingSendStore.shared.settleInterruptedSends(accountDID: did)
     await AccountLocalDataPurger.purge(accountDID: did, scope: .rebuildableCachesOnly)
     LabelerDefinitionsDiskCache.remove(accountDID: did)
     TrendingTopicsDiskCache.remove(accountDID: did)

@@ -490,11 +490,21 @@ class ShardTestsUnitTest(unittest.TestCase):
             ]
             spread = (max(durs) - min(durs)) / max(durs)
             self.assertLessEqual(spread, 0.15, f"Real repo duration spread exceeded 15%: {durs}")
+            profile_suites, _ = shard_tests.load_timing_profile(profile_path, "CatbirdTests")
+            discovered_or_excluded = set(manifest.get("excludedSuites", []))
+            for items in manifest["shards"].values():
+                discovered_or_excluded.update(items)
+            missing_profile_suites = sorted(set(profile_suites) - discovered_or_excluded)
+            self.assertEqual(
+                missing_profile_suites,
+                [],
+                f"ios-test-timings.json references unknown top-level suites: {missing_profile_suites}",
+            )
             slow_suites = [
                 "CatbirdTests/AccountDeletionCoordinatorTests",
                 "CatbirdTests/InactiveAccountRemovalTests",
                 "CatbirdTests/AccountDeletionPreflightExecutionTests",
-                "CatbirdTests/SensitiveClipboardAndInviteCacheTests",
+                "CatbirdTests/SensitiveClipboardTestSuite",
             ]
             slow_shards = {
                 shard_name
