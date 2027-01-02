@@ -95,13 +95,13 @@ SIM_UDID=<your simulator> ./scripts/ci/local_checks.sh        # or only: lint, d
 ```
 
 ### CI Guardrails (`.github/workflows/`)
-- **Design & Swift Hygiene**: `design-lint.yml` (`tools/design-lint` SwiftSyntax tests + `./scripts/design_lint.sh --check-ratchet` + `DESIGN_DEBT_APPROVED` PR gate), `swift-lint-format.yml` (`swift format lint --strict` + `.swiftlint-budget.json` zero-growth check), and `periphery-dead-code.yml` (`.periphery-baseline.json`).
-- **Platform & Visual Suites**: `ios-keychain-tests.yml` (signed simulator keychain, MLS FFI, and Circle suites), `macos-build.yml` (`MacOSTests` test plan), `catbird-macros-tests.yml`, `ios-visual-qa.yml` (`../scripts/visual-qa/screen-wall.sh`), and `entitlement-audit.yml` (`audit_entitlements.sh`).
+- **Design & Swift Hygiene**: `swift-lint-format.yml` (consolidated single-runner check gated by `run-ci` on PRs and running on `merge_group`/`main`/`staging`: `swift format lint --strict` + `.swiftlint-budget.json` zero-growth check + `tools/design-lint` SwiftSyntax tests + `./scripts/design_lint.sh --check-ratchet` + `DESIGN_DEBT_APPROVED` PR gate) and `periphery-dead-code.yml` (automatic lightweight Ubuntu `--diff-budgets` gate on PRs changing `.periphery*`, full single-arch `arm64` scan on `main`/`staging`/`merge_group`/weekly).
+- **Platform & Visual Suites**: `ios-keychain-tests.yml` (gated by `run-ci` on PRs and running on `merge_group`/`main`/`staging`: signed simulator keychain, MLS FFI, and Circle suites across 3 unit shards + PR UI smoke tests), `macos-build.yml` (`MacOSTests` test plan), `catbird-macros-tests.yml`, `ios-visual-qa.yml` (`../scripts/visual-qa/screen-wall.sh`), and `entitlement-audit.yml` (`audit_entitlements.sh`).
 - **Linux Supply-Chain & Secret Checks**: `dependency-guardrails.yml` (rejects unallowlisted mutable branch pins via `check_branch_pins.py` and validates `OpenSourceLicenseCatalog.swift` against `Package.resolved`), `dependency-security.yml` (`osv-scanner` SARIF scan across `Package.resolved` lockfiles), `secret-scan.yml` (`gitleaks` commit scan), `workflow-lint.yml` (`actionlint` + 40-char Action SHA pin and permission checks), and `sibling-drift-check.yml`.
 
 ## Design System Contract (Mandatory for All UI Work)
 
-Every SwiftUI, UIKit, and Widget change MUST adhere to Catbird's design system (`Catbird/Core/UI/Kit/`) and pass `./scripts/design_lint.sh` (enforced in CI via `.github/workflows/design-lint.yml`):
+Every SwiftUI, UIKit, and Widget change MUST adhere to Catbird's design system (`Catbird/Core/UI/Kit/`) and pass `./scripts/design_lint.sh` (enforced in CI via `.github/workflows/swift-lint-format.yml`):
 
 - **Tokens (`Core/UI/Kit/CatbirdTokens.swift`)**:
   - **Spacing**: Strict 4pt grid via `Space.*` (`hairline` 2, `xs` 4, `sm` 8, `md` 12, `lg` 16, `xl` 20, `xxl` 24, `x3l` 32, `x4l` 40, `x5l` 48, `x6l` 64, `screenMargin` 16). Never write raw numeric `.padding(N)`, `VStack/HStack(spacing: N)`, `EdgeInsets`, or off-4pt-grid literals.

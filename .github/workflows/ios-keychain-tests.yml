@@ -1,7 +1,17 @@
 name: iOS Keychain Tests
+run-name: >-
+  ${{
+    github.event_name == 'pull_request' &&
+    (github.event.label.name != 'run-ci' || !contains(github.event.pull_request.labels.*.name, 'run-ci')) &&
+    'Ignored label (no Mac checks)' ||
+    (github.event_name == 'pull_request' && format('{0} for PR #{1}', github.workflow, github.event.pull_request.number)) ||
+    format('{0} on {1}', github.workflow, github.ref_name)
+  }}
 
 on:
+  # Reapply run-ci after refreshing a protected PR. Other labels cannot request a Mac.
   pull_request:
+    types: [labeled]
     paths:
       - "Catbird/**"
       - "CatbirdFeedWidget/**"
@@ -44,12 +54,23 @@ on:
       - "ci_scripts/macros.json"
       - "scripts/verify_ios_ci_dependencies.py"
       - "scripts/ci/**"
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 concurrency:
-  group: ios-keychain-tests-${{ github.event.pull_request.number || github.ref }}
+  # Concurrency is evaluated before job conditions. Keep ignored events out of the PR queue.
+  group: >-
+    ios-keychain-tests-${{
+      github.event_name == 'pull_request' &&
+      (github.event.label.name != 'run-ci' || !contains(github.event.pull_request.labels.*.name, 'run-ci')) &&
+      format('ignored-{0}', github.run_id) ||
+      github.event.pull_request.number || github.ref
+    }}
   cancel-in-progress: >-
     ${{
+      github.event_name == 'pull_request' && github.event.label.name == 'run-ci' &&
+      contains(github.event.pull_request.labels.*.name, 'run-ci') &&
       github.ref != 'refs/heads/main' &&
       github.ref != 'refs/heads/staging'
     }}
@@ -60,6 +81,15 @@ env:
 
 jobs:
   build-for-testing:
+    name: >-
+      build-for-testing${{
+        github.event_name == 'pull_request' &&
+        (github.event.label.name != 'run-ci' || !contains(github.event.pull_request.labels.*.name, 'run-ci')) &&
+        ' (ignored label)' || ''
+      }}
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.label.name == 'run-ci' && contains(github.event.pull_request.labels.*.name, 'run-ci'))
     # Standard GitHub-hosted arm64 image, not a paid larger or self-hosted runner.
     # https://docs.github.com/en/actions/reference/runners/github-hosted-runners
     # https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md
@@ -239,7 +269,7 @@ jobs:
             --timing-profile .github/ci/ios-test-timings.json \
             --dedicated-shard "critical:${critical_csv}" \
             --suite-override "MediaAndImagePerformanceTests=CatbirdTests/MediaAndImagePerformanceTests/hlsFeedPreviewWaitsForBuffer()" \
-            --general-shards 4 \
+            --general-shards 2 \
             --general-prefix unit \
             --min-suites 350 \
             --output "$VALIDATION_DIR/shards.json"
@@ -287,7 +317,15 @@ jobs:
           if-no-files-found: error
 
   test-shards:
-    name: iOS Unit Tests (${{ matrix.shard }})
+    name: >-
+      iOS Unit Tests (${{ matrix.shard }})${{
+        github.event_name == 'pull_request' &&
+        (github.event.label.name != 'run-ci' || !contains(github.event.pull_request.labels.*.name, 'run-ci')) &&
+        ' (ignored label)' || ''
+      }}
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.label.name == 'run-ci' && contains(github.event.pull_request.labels.*.name, 'run-ci'))
     needs: build-for-testing
     runs-on: xcode-27
     # Above the sum of the step limits below (setup, tests, UI smoke tests,
@@ -296,9 +334,9 @@ jobs:
     timeout-minutes: 115
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 2
       matrix:
-        shard: [critical, unit-1, unit-2, unit-3, unit-4]
+        shard: [critical, unit-1, unit-2]
     defaults:
       run:
         shell: bash
@@ -674,7 +712,15 @@ jobs:
           if-no-files-found: warn
 
   pr-ui-smoke-tests:
-    name: iOS PR UI Smoke Tests
+    name: >-
+      iOS PR UI Smoke Tests${{
+        github.event_name == 'pull_request' &&
+        (github.event.label.name != 'run-ci' || !contains(github.event.pull_request.labels.*.name, 'run-ci')) &&
+        ' (ignored label)' || ''
+      }}
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.label.name == 'run-ci' && contains(github.event.pull_request.labels.*.name, 'run-ci'))
     needs: build-for-testing
     runs-on: xcode-27
     # Isolated from the critical unit shard so a UI simulator stall cannot
@@ -858,9 +904,14 @@ jobs:
           if-no-files-found: warn
 
   coverage-and-summary:
-    name: Merge Coverage & PR Summary
+    name: >-
+      Merge Coverage & PR Summary${{
+        github.event_name == 'pull_request' &&
+        (github.event.label.name != 'run-ci' || !contains(github.event.pull_request.labels.*.name, 'run-ci')) &&
+        ' (ignored label)' || ''
+      }}
+    if: always() && !cancelled() && (github.event_name != 'pull_request' || (github.event.label.name == 'run-ci' && contains(github.event.pull_request.labels.*.name, 'run-ci')))
     needs: [build-for-testing, test-shards, pr-ui-smoke-tests]
-    if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
