@@ -791,6 +791,33 @@ class WorkflowValidationTests(unittest.TestCase):
     ]
     self.assertEqual(len(ios_ipa_uploads), 1, msg="archive-ios must upload encrypted IPA artifact")
 
+    # archive-ios and upload-testflight must bind IPA_ENCRYPTION_SECRET to the dedicated
+    # secrets.IPA_ENCRYPTION_SECRET (never reusing APP_STORE_CONNECT_API_PRIVATE_KEY_BASE64)
+    # and fail fast when the secret is missing.
+    for job_name, expected_cmd in (
+        ("archive-ios", "verify_release_gate.py encrypt-artifact"),
+        ("upload-testflight", "verify_release_gate.py decrypt-artifact"),
+    ):
+      ipa_enc_steps = [
+          s for s in jobs[job_name]["steps"] if expected_cmd in s.get("run", "")
+      ]
+      self.assertEqual(len(ipa_enc_steps), 1, msg=f"{job_name} must have one {expected_cmd} step")
+      step_env = ipa_enc_steps[0].get("env", {})
+      self.assertEqual(
+          step_env.get("IPA_ENCRYPTION_SECRET"),
+          "${{ secrets.IPA_ENCRYPTION_SECRET }}",
+          msg=f"{job_name} must use dedicated secrets.IPA_ENCRYPTION_SECRET",
+      )
+      self.assertNotIn(
+          "APP_STORE_CONNECT_API_PRIVATE_KEY_BASE64",
+          str(step_env.get("IPA_ENCRYPTION_SECRET", "")),
+      )
+      self.assertIn(
+          ': "${IPA_ENCRYPTION_SECRET:?IPA_ENCRYPTION_SECRET secret is required}"',
+          ipa_enc_steps[0].get("run", ""),
+          msg=f"{job_name} must fail fast when IPA_ENCRYPTION_SECRET is unset",
+      )
+
     # archive-ios and archive-macos must use setup-xcode-workspace with cache_derived_data: "false"
     for archive_job in ("archive-ios", "archive-macos"):
       setup_steps = [

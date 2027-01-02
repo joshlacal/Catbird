@@ -408,10 +408,11 @@ jobs:
         env:
           ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
-          IPA_ENCRYPTION_SECRET: ${{ secrets.APP_STORE_CONNECT_API_PRIVATE_KEY_BASE64 }}
+          IPA_ENCRYPTION_SECRET: ${{ secrets.IPA_ENCRYPTION_SECRET }}
         run: |
           set -euo pipefail
           umask 077
+          : "${IPA_ENCRYPTION_SECRET:?IPA_ENCRYPTION_SECRET secret is required}"
           asc_key_path="$RUNNER_TEMP/private_keys/AuthKey_${ASC_KEY_ID}.p8"
           archive_path="$RUNNER_TEMP/Catbird-iOS.xcarchive"
           export_dir="$RUNNER_TEMP/export-ios"
@@ -927,10 +928,11 @@ jobs:
         env:
           ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
-          IPA_ENCRYPTION_SECRET: ${{ secrets.APP_STORE_CONNECT_API_PRIVATE_KEY_BASE64 }}
+          IPA_ENCRYPTION_SECRET: ${{ secrets.IPA_ENCRYPTION_SECRET }}
         run: |
           set -euo pipefail
           umask 077
+          : "${IPA_ENCRYPTION_SECRET:?IPA_ENCRYPTION_SECRET secret is required}"
           ipa_dir="$RUNNER_TEMP/ios-ipa"
           ipa_name="Catbird-${RELEASE_TAG}-iOS.ipa"
           encrypted_path="${ipa_dir}/${ipa_name}.enc"

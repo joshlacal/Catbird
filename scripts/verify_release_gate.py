@@ -93,9 +93,8 @@ TEST_TARGET_PRODUCT_TYPES = frozenset(
 )
 EXCLUDED_TEST_TARGET_NAMES = frozenset({"CatbirdTests", "CatbirdUITests"})
 
-ARTIFACT_ENC_MAGIC = b"CATBIRD_ENC_V1\x00\x00"
+ARTIFACT_ENC_MAGIC = b"CATBIRD_ENC_V2\x00\x00"
 ARTIFACT_ENC_SALT_LEN = 32
-ARTIFACT_ENC_IV_LEN = 16
 ARTIFACT_ENC_MAC_LEN = 32
 ARTIFACT_ENC_PBKDF2_ITERATIONS = 600_000
 ARTIFACT_ENC_CHUNK_SIZE = 1024 * 1024
@@ -862,7 +861,6 @@ def encrypt_artifact(
     fail(f"Artifact input file not found: {input_path}")
 
   salt = os.urandom(ARTIFACT_ENC_SALT_LEN)
-  iv = os.urandom(ARTIFACT_ENC_IV_LEN)
   enc_key, mac_key = _derive_artifact_keys(secret, salt, context)
   output_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -876,15 +874,19 @@ def encrypt_artifact(
             "enc",
             "-aes-256-cbc",
             "-e",
+            "-pbkdf2",
+            "-iter",
+            "1",
+            "-md",
+            "sha256",
+            "-pass",
+            "stdin",
             "-in",
             str(input_path),
             "-out",
             str(tmp_ct),
-            "-K",
-            enc_key.hex(),
-            "-iv",
-            iv.hex(),
         ],
+        input=f"{enc_key.hex()}\n",
         text=True,
         capture_output=True,
     )
@@ -896,7 +898,6 @@ def encrypt_artifact(
     mac.update(context.encode("utf-8"))
     mac.update(b"\x00")
     mac.update(salt)
-    mac.update(iv)
     with tmp_ct.open("rb") as ct_handle:
       while True:
         chunk = ct_handle.read(ARTIFACT_ENC_CHUNK_SIZE)
@@ -908,7 +909,6 @@ def encrypt_artifact(
     with output_path.open("wb") as out_handle:
       out_handle.write(ARTIFACT_ENC_MAGIC)
       out_handle.write(salt)
-      out_handle.write(iv)
       out_handle.write(tag)
       with tmp_ct.open("rb") as ct_handle:
         while True:
@@ -931,12 +931,7 @@ def decrypt_artifact(
   if not input_path.is_file():
     fail(f"Encrypted artifact not found: {input_path}")
 
-  header_len = (
-      len(ARTIFACT_ENC_MAGIC)
-      + ARTIFACT_ENC_SALT_LEN
-      + ARTIFACT_ENC_IV_LEN
-      + ARTIFACT_ENC_MAC_LEN
-  )
+  header_len = len(ARTIFACT_ENC_MAGIC) + ARTIFACT_ENC_SALT_LEN + ARTIFACT_ENC_MAC_LEN
   output_path.parent.mkdir(parents=True, exist_ok=True)
 
   tmp_ct_fd, tmp_ct_name = tempfile.mkstemp(prefix=".catbird-ct-", dir=str(output_path.parent))
@@ -953,8 +948,6 @@ def decrypt_artifact(
       offset = len(ARTIFACT_ENC_MAGIC)
       salt = header[offset : offset + ARTIFACT_ENC_SALT_LEN]
       offset += ARTIFACT_ENC_SALT_LEN
-      iv = header[offset : offset + ARTIFACT_ENC_IV_LEN]
-      offset += ARTIFACT_ENC_IV_LEN
       expected_tag = header[offset : offset + ARTIFACT_ENC_MAC_LEN]
 
       enc_key, mac_key = _derive_artifact_keys(secret, salt, context)
@@ -963,7 +956,6 @@ def decrypt_artifact(
       mac.update(context.encode("utf-8"))
       mac.update(b"\x00")
       mac.update(salt)
-      mac.update(iv)
       with tmp_ct.open("wb") as ct_handle:
         while True:
           chunk = in_handle.read(ARTIFACT_ENC_CHUNK_SIZE)
@@ -984,15 +976,19 @@ def decrypt_artifact(
             "enc",
             "-aes-256-cbc",
             "-d",
+            "-pbkdf2",
+            "-iter",
+            "1",
+            "-md",
+            "sha256",
+            "-pass",
+            "stdin",
             "-in",
             str(tmp_ct),
             "-out",
             str(output_path),
-            "-K",
-            enc_key.hex(),
-            "-iv",
-            iv.hex(),
         ],
+        input=f"{enc_key.hex()}\n",
         text=True,
         capture_output=True,
     )
