@@ -9,9 +9,10 @@ import Foundation
 /// device becomes active in one of two ways:
 /// - an approved sibling approves it in Settings > Devices, or
 /// - it proves the account's backup. A restore with the passkey or recovery code approves it
-///   at once. Starting fresh approves it once its pending notice is `selfApprovalHold` old,
-///   unless an approved sibling removes it first. The account's other devices get an alert
-///   when it enrolls so they can.
+///   at once. Starting fresh is refused until the device has waited out its hold:
+///   `activeSiblingSelfApprovalHold` while another device on the account is active, otherwise
+///   `selfApprovalHold`. The account's other devices get an alert when it enrolls, so they can
+///   remove it in that time.
 ///
 /// The evaluation is pure so that every screen (chat list, sign-out, Devices, backup restore)
 /// tells the same story from the same rows.
@@ -32,13 +33,18 @@ enum DeviceApprovalState: Equatable, Sendable {
   /// This device was removed from the account.
   case revoked
 
-  /// The server's deny window: how long after enrolling a device that started fresh waits
-  /// before it approves itself. `CHAT_PENDING_DEVICE_HOLD_HOURS` can lengthen it on a server
-  /// but never shorten it below this.
+  /// The server's shortest deny window: how long a new device waits before it can start fresh
+  /// when no other device on the account is active. `CHAT_PENDING_DEVICE_HOLD_HOURS` can
+  /// lengthen it on a server but never shorten it below this.
   static let selfApprovalHold: TimeInterval = 3600
 
+  /// The deny window while another device on the account is active, meaning approved and not
+  /// dormant. `CHAT_PENDING_DEVICE_ACTIVE_SIBLING_HOLD_HOURS` can lengthen it on a server but
+  /// never shorten it below this.
+  static let activeSiblingSelfApprovalHold: TimeInterval = 24 * 3600
+
   /// How recently an approved sibling must have been used for the card to suggest it as the
-  /// approver. The server records use by day, and it no longer delays self-approval.
+  /// approver. The server records use by day. The hold follows a sibling's status instead.
   static let recentApproverWindow: TimeInterval = 72 * 3600
 
   /// True while this device cannot read or send encrypted chat yet.
@@ -95,7 +101,9 @@ enum DeviceApprovalState: Equatable, Sendable {
       break
     }
 
-    let selfApprovesAt = (current.createdAt ?? now).addingTimeInterval(selfApprovalHold)
+    let hold =
+      approved.contains { $0.status == .active } ? activeSiblingSelfApprovalHold : selfApprovalHold
+    let selfApprovesAt = (current.createdAt ?? now).addingTimeInterval(hold)
     guard !approved.isEmpty else {
       return .noApprover(holdEndsAt: selfApprovesAt)
     }

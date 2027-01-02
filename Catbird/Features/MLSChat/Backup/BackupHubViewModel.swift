@@ -1823,7 +1823,7 @@ final class BackupHubViewModel {
 
   /// The chat library reports every refusal (HTTP 401/403 from the chat server or the PDS Space)
   /// as "store refused access" and drops the server's reason. On a device that is still waiting
-  /// for approval the usual cause is the one-hour deny window, so say when setup can finish.
+  /// for approval the usual cause is the server's waiting period, so say when setup can finish.
   nonisolated static func backupRefusalMessage(
     for error: Error,
     approvalState: DeviceApprovalState?,
@@ -1846,20 +1846,28 @@ final class BackupHubViewModel {
     }
     if case .askApprover(let approvers, let date) = approvalState, date > Date() {
       let name = approvers.first?.displayName ?? String(localized: "another device")
-      let formatted = date.formatted(date: .omitted, time: .shortened)
+      let formatted = formattedHoldEnd(date)
       return String(
-        localized: "This device is still waiting to be approved. Approve it from \(name), or finish setting up your backup after \(formatted)."
+        localized:
+          "This device is still waiting to be approved. Approve it from \(name), or finish setting up your backup \(formatted)."
       )
     }
     if let date = approvalState?.selfApprovalDate, date > Date() {
-      let formatted = date.formatted(date: .omitted, time: .shortened)
+      let formatted = formattedHoldEnd(date)
       return String(
-        localized: "This device is still in its one-hour waiting period. You can finish setting up your backup after \(formatted), or approve this device from another one now."
+        localized:
+          "This device is still in its waiting period. You can finish setting up your backup \(formatted), or approve this device from another one now."
       )
     }
     return String(
-      localized: "This device is still waiting to be approved. Approve it from another device, or try again once its one-hour waiting period has passed."
+      localized:
+        "This device is still waiting to be approved. Approve it from another device, or try again once its waiting period has passed."
     )
+  }
+
+  /// When a hold ends, with its day, since the hold can run into tomorrow.
+  nonisolated private static func formattedHoldEnd(_ date: Date) -> String {
+    DeviceApprovalCopy.formatted(date, now: Date(), locale: .current, timeZone: .current)
   }
 
   /// The message to show for a failed backup step: clean, human-readable copy without raw
@@ -1885,37 +1893,19 @@ final class BackupHubViewModel {
         localized: "Another device on your account was active recently. Approve this device from it, or try starting fresh again in a little while."
       )
     }
-    if raw.contains("hold") || raw.contains("notice") || raw.contains("deny window") {
-      if let date = approvalState?.selfApprovalDate, date > Date() {
-        let formatted = date.formatted(date: .abbreviated, time: .shortened)
-        return String(
-          localized: "This device is still in its one-hour waiting period. You can approve it from another device now, or it finishes on its own after \(formatted)."
-        )
-      }
-      return String(
-        localized: "This device is still in its one-hour waiting period. Approve it from another device, or wait for the hour to pass."
-      )
-    }
-    if approvalState?.isPending == true,
-       raw.contains("notauthorized") || raw.contains("not authorized") || raw.contains("401")
-       || raw.contains("forbidden") || raw.contains("refused access")
-    {
-      if case .askApprover(let approvers, let date) = approvalState {
-        let name = approvers.first?.displayName ?? String(localized: "another device")
-        let formatted = date.formatted(date: .abbreviated, time: .shortened)
-        return String(
-          localized: "Starting fresh isn’t available yet. Approve this device from \(name), or try again after \(formatted)."
-        )
-      }
-      if let date = approvalState?.selfApprovalDate, date > Date() {
-        let formatted = date.formatted(date: .abbreviated, time: .shortened)
-        return String(
-          localized: "Starting fresh isn’t available until this device’s one-hour waiting period finishes (around \(formatted))."
-        )
-      }
-      return String(
-        localized: "Starting fresh isn’t available for this device yet. Try again once its one-hour waiting period has finished."
-      )
+    let isHoldRefusal =
+      raw.contains("hold") || raw.contains("notice") || raw.contains("deny window")
+    let isPendingRefusal =
+      approvalState?.isPending == true
+      && (raw.contains("notauthorized") || raw.contains("not authorized") || raw.contains("401")
+        || raw.contains("forbidden") || raw.contains("refused access"))
+    if isHoldRefusal || isPendingRefusal {
+      // The purge runs first, so a refused purge is the one failure that proves the old backup
+      // is untouched.
+      let untouched =
+        raw.contains("purgemailbox refused")
+        ? String(localized: "Nothing was deleted.") + " " : ""
+      return untouched + startFreshWaitMessage(approvalState: approvalState)
     }
     let internalTerms = [
       "labyrinth",
@@ -1937,9 +1927,30 @@ final class BackupHubViewModel {
     return fallback
   }
 
+  /// When a pending device can start fresh, and who can approve it sooner.
+  nonisolated private static func startFreshWaitMessage(approvalState: DeviceApprovalState?) -> String {
+    guard let date = approvalState?.selfApprovalDate, date > Date() else {
+      return String(
+        localized:
+          "This device is still in its waiting period. Approve it from another device, or try starting fresh again later. The wait is at least 24 hours when another of your devices is active, and at least an hour otherwise."
+      )
+    }
+    let formatted = formattedHoldEnd(date)
+    if case .askApprover(let approvers, _) = approvalState {
+      let name = approvers.first?.displayName ?? String(localized: "another device")
+      return String(
+        localized:
+          "This device is still in its waiting period. Approve it from \(name), or start fresh again \(formatted)."
+      )
+    }
+    return String(
+      localized: "This device is still in its waiting period. You can start fresh again \(formatted)."
+    )
+  }
+
   /// Destructively clears the account's old encrypted backup chain and starts a fresh empty backup
-  /// on this device, keeping this device's identity intact so a pending device can self-promote
-  /// once the one-hour deny window passes.
+  /// on this device, keeping this device's identity intact. On a pending device the server refuses
+  /// this, and deletes nothing, until the device's waiting period has passed.
   func startFreshBackup(
     appState: AppState?,
     accountDid overrideAccountDid: String? = nil,

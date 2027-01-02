@@ -9,6 +9,7 @@ import Testing
 struct DeviceApprovalStateTests {
   private let now = Date(timeIntervalSince1970: 1_795_000_000)
   private let hold = DeviceApprovalState.selfApprovalHold
+  private let activeSiblingHold = DeviceApprovalState.activeSiblingSelfApprovalHold
   private let me = "11111111-1111-4111-8111-111111111111"
   private let mac = "22222222-2222-4222-8222-222222222222"
   private let ipad = "33333333-3333-4333-8333-333333333333"
@@ -90,8 +91,8 @@ struct DeviceApprovalStateTests {
         ],
         now: now
       ))
-    // One hour after this device enrolled, 15 minutes ago.
-    let expected = hoursAgo(0.25).addingTimeInterval(hold)
+    // A day after this device enrolled, 15 minutes ago, because the Mac is still active.
+    let expected = hoursAgo(0.25).addingTimeInterval(activeSiblingHold)
     guard case .askApprover(let approvers, let selfApprovesAt) = state else {
       Issue.record("Expected askApprover, got \(state)")
       return
@@ -109,13 +110,35 @@ struct DeviceApprovalStateTests {
     #expect(copy.tone == .blocking)
   }
 
-  @Test("A sibling in use no longer delays self-approval past the one-hour window")
-  func siblingActivityDoesNotExtendHold() throws {
+  @Test(
+    "An active sibling makes the wait a day, however long ago it was used",
+    arguments: [0, 24, 24 * 30]
+  )
+  func activeSiblingExtendsHold(siblingHoursAgo: Double) throws {
     let state = try #require(
       DeviceApprovalState.evaluate(
         currentDeviceId: me,
         rows: [
-          OwnDeviceApprovalRow(deviceId: mac, status: .active, createdAt: hoursAgo(900), lastActiveAt: now),
+          OwnDeviceApprovalRow(
+            deviceId: mac, status: .active, createdAt: hoursAgo(900), lastActiveAt: hoursAgo(siblingHoursAgo)),
+          OwnDeviceApprovalRow(deviceId: me, status: .pendingApproval, createdAt: hoursAgo(0.5))
+        ],
+        now: now
+      ))
+    #expect(activeSiblingHold == 24 * 3600)
+    #expect(state.selfApprovalDate == hoursAgo(0.5).addingTimeInterval(activeSiblingHold))
+  }
+
+  @Test(
+    "A sibling that can't approve leaves the wait at an hour",
+    arguments: [OwnDeviceApprovalRow.Status.dormant, .pendingApproval]
+  )
+  func inactiveSiblingKeepsShortHold(siblingStatus: OwnDeviceApprovalRow.Status) throws {
+    let state = try #require(
+      DeviceApprovalState.evaluate(
+        currentDeviceId: me,
+        rows: [
+          OwnDeviceApprovalRow(deviceId: mac, status: siblingStatus, createdAt: hoursAgo(900), lastActiveAt: now),
           OwnDeviceApprovalRow(deviceId: me, status: .pendingApproval, createdAt: hoursAgo(0.5))
         ],
         now: now

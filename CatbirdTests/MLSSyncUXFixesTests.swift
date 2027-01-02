@@ -73,6 +73,16 @@ struct MLSSyncUXFixesTests {
     }
   }
 
+  @Test("A rejected recovery code names both causes, a typo and a replaced backup")
+  func rejectedRecoveryCodeFormatting() {
+    let error = MlsError.InvalidInput(message: "Invalid input: labyrinth: recovery code is invalid")
+    let formatted = BackupDiagnosticErrorFormatter.format(error: error)
+    #expect(formatted.summary.contains("typos"))
+    #expect(formatted.summary.contains("fresh backup after saving this code"))
+    #expect(!formatted.summary.lowercased().contains("labyrinth"))
+    #expect(formatted.technicalDetail?.contains("recovery code is invalid") == true)
+  }
+
   @Test("Missing #atproto_kem maps to friendly unavailable summary for both OperationNotSupported and legacy Internal errors")
   func missingAtprotoKemFormatting() {
     let newRustErr = MlsError.OperationNotSupported(
