@@ -3,8 +3,6 @@ import SwiftUI
 /// Anchors edit controls to the artwork rather than the tile's text or width.
 /// Semantic trailing alignment mirrors the corner in right-to-left layouts.
 struct FeedRemovalBadgeOverlay: ViewModifier {
-  @Environment(\.catbirdTheme) private var theme
-
   let isEditing: Bool
   let iconSize: CGFloat
   let iconTopInset: CGFloat
@@ -20,10 +18,10 @@ struct FeedRemovalBadgeOverlay: ViewModifier {
             Button(action: action) {
               // design-lint:ignore:next bespoke_button_chrome -- reason: SpringBoard jiggle-mode corner minus glyph backing circle (DECISIONS.md)
               Image(systemName: "minus.circle.fill")
-                .catbirdSymbol(.row, weight: .semibold)
-                .foregroundStyle(theme.semantic(.danger))
-                .background(theme.onDanger, in: Circle())
-                .frame(width: ControlHeight.minHitTarget, height: ControlHeight.minHitTarget)
+                .font(.system(size: 20))
+                .foregroundStyle(.red)
+                .background(.white, in: Circle())
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -33,9 +31,9 @@ struct FeedRemovalBadgeOverlay: ViewModifier {
             .alignmentGuide(.trailing) { $0[HorizontalAlignment.center] }
           }
           .padding(.top, iconTopInset)
-          .catbirdTransition(.scale.combined(with: .opacity))
+          .transition(.scale.combined(with: .opacity))
       }
     }
-    .catbirdAnimation(Motion.instant, value: isEditing)
+    .animation(.easeInOut(duration: 0.2), value: isEditing)
   }
 }

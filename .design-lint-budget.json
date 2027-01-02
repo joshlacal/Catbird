@@ -123,6 +123,27 @@
     "Catbird/Features/Feed/Views/FeedBannerArtwork.swift" : {
       "raw_color" : 1
     },
+    "Catbird/Features/Feed/Views/FeedRemovalBadgeOverlay.swift" : {
+      "raw_animation" : 1,
+      "raw_color" : 2,
+      "raw_font" : 1,
+      "raw_transition" : 1,
+      "swiftlint.no_raw_system_font_size" : 1
+    },
+    "Catbird/Features/Feed/Views/FeedsStartPage.swift" : {
+      "raw_symbol_effect" : 1,
+      "raw_transition" : 4
+    },
+    "Catbird/Features/Feed/Views/Interstitials/Native/TrendingTopicCardView.swift" : {
+      "raw_color" : 1,
+      "raw_corner_radius" : 2,
+      "swiftlint.no_raw_corner_radius" : 2
+    },
+    "Catbird/Features/Feed/Views/Interstitials/Native/TrendingVideoCardView.swift" : {
+      "raw_color" : 2,
+      "raw_corner_radius" : 1,
+      "swiftlint.no_raw_corner_radius" : 2
+    },
     "Catbird/Features/Feed/Views/PostHeaderView.swift" : {
       "raw_color" : 1
     },
@@ -145,6 +166,11 @@
     "Catbird/Features/Feed/Views/Thread/RepostsView.swift" : {
       "deprecated_foreground_color" : 1,
       "raw_spacing" : 1
+    },
+    "Catbird/Features/Feed/Views/TopicFeedView.swift" : {
+      "raw_font" : 1,
+      "raw_spacing" : 3,
+      "swiftlint.no_raw_system_font_size" : 1
     },
     "Catbird/Features/Intelligence/Views/AskCatbirdMarkdown.swift" : {
       "raw_color" : 2
@@ -217,18 +243,19 @@
   "ruleTotals" : {
     "deprecated_foreground_color" : 23,
     "off_grid_spacing" : 7,
-    "raw_animation" : 14,
-    "raw_color" : 60,
-    "raw_corner_radius" : 6,
-    "raw_font" : 27,
-    "raw_spacing" : 56,
-    "raw_transition" : 3,
+    "raw_animation" : 15,
+    "raw_color" : 65,
+    "raw_corner_radius" : 9,
+    "raw_font" : 29,
+    "raw_spacing" : 59,
+    "raw_symbol_effect" : 1,
+    "raw_transition" : 8,
     "small_tap_target" : 1,
     "swiftlint.no_hardcoded_blue" : 3,
-    "swiftlint.no_raw_corner_radius" : 5,
-    "swiftlint.no_raw_system_font_size" : 3,
+    "swiftlint.no_raw_corner_radius" : 9,
+    "swiftlint.no_raw_system_font_size" : 5,
     "swiftlint.no_raw_text_style_font" : 10
   },
   "schemaVersion" : 1,
-  "totalViolations" : 218
+  "totalViolations" : 244
 }

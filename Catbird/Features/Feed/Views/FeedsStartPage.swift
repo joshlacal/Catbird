@@ -1570,7 +1570,7 @@ struct FeedsStartPage: View {
                 hitTarget44(
                   Image(systemName: layoutMode.toggleSymbol)
                     .appFont(size: 16)
-              .catbirdSymbolReplace()
+                    .contentTransition(.symbolEffect(.replace))
                     .foregroundStyle(Color.accentColor)
                 )
                 .modifier(LaunchpadGlassCircle(isEnabled: inSideDrawer))
@@ -1979,7 +1979,7 @@ struct FeedsDefaultAndCirclesRow<DefaultFeedContent: View>: View {
       if displayMode == .editModeRestorePill {
         FeedsCirclesRestorePill(action: onRestoreCircles)
           .reportFeedsDrawerFrame("restoreCircles")
-          .catbirdTransition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topLeading)))
+          .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topLeading)))
       }
     }
     .padding(.vertical, Space.sm)
@@ -2016,7 +2016,7 @@ struct FeedsDefaultAndCirclesRow<DefaultFeedContent: View>: View {
           onHide: onHideCircles
         )
         .reportFeedsDrawerFrame("circles")
-        .catbirdTransition(.opacity.combined(with: .scale(scale: 0.92)))
+        .transition(.opacity.combined(with: .scale(scale: 0.92)))
       }
     }
     .fixedSize(horizontal: false, vertical: true)
@@ -2083,7 +2083,7 @@ struct FeedsCirclesEntryButton: View {
             y: Space.sm
           )
         }
-        .catbirdTransition(.scale.combined(with: .opacity))
+        .transition(.scale.combined(with: .opacity))
       }
     }
   }
@@ -2128,7 +2128,7 @@ struct FeedsCirclesEntryButton: View {
 
       if isEditingFeeds {
         hideCirclesBadgeButton
-          .catbirdTransition(.scale.combined(with: .opacity))
+          .transition(.scale.combined(with: .opacity))
       }
     }
     .padding(.trailing, isEditingFeeds ? Space.xs : 0)

@@ -30,7 +30,8 @@ final class TrendingVideoCardView: TrendingCardControl {
   override init(frame: CGRect) {
     super.init(frame: frame)
     thumbnailContainer.clipsToBounds = true
-      thumbnailContainer.applyCatbirdCornerRadius(TrendingInterstitialMetrics.videoRadius)
+    thumbnailContainer.layer.cornerRadius = TrendingInterstitialMetrics.videoCornerRadius
+    thumbnailContainer.layer.cornerCurve = .continuous
     thumbnailContainer.backgroundColor = TrendingInterstitialColors.placeholderFill
     thumbnailView.contentMode = .scaleAspectFill
     thumbnailView.clipsToBounds = true
@@ -45,9 +46,10 @@ final class TrendingVideoCardView: TrendingCardControl {
     coverView.accessibilityIdentifier = "moderation.trendingVideoCover"
     coverView.addSubview(coverIconView)
     coverView.addSubview(coverLabel)
-      playBadge.backgroundColor = TrendingInterstitialColors.playBadgeScrim
+    playBadge.backgroundColor = UIColor.black.withAlphaComponent(0.65)
+    playBadge.layer.cornerRadius = TrendingInterstitialMetrics.playBadgeSide / 2
     playIconView.contentMode = .center
-      playIconView.tintColor = TrendingInterstitialColors.playBadgeInk
+    playIconView.tintColor = .white
     playIconView.image = TrendingSymbolCache.symbol("play.fill", textStyle: .caption1, weight: .semibold)
     playBadge.addSubview(playIconView)
     for view in [thumbnailView, fallbackIconView, coverView, playBadge] {
@@ -91,9 +93,15 @@ final class TrendingVideoCardView: TrendingCardControl {
     displayScale: CGFloat,
     allowsImageLoading: Bool = true
   ) {
-      let signature = AppliedSignature(
-        postURI: card.uri, authorName: card.authorName, thumbnail: card.thumbnail,
-        layout: layout, size: size, typographyKey: t.generationKey, isRightToLeft: rtl)
+    let signature = AppliedSignature(
+      postURI: card.uri,
+      authorName: card.authorName,
+      thumbnail: card.thumbnail,
+      layout: layout,
+      size: size,
+      typographyKey: t.generationKey,
+      isRightToLeft: rtl
+    )
     if appliedSignature == signature {
       updateImageLoading(card, layout: layout, policy: policy, displayScale: displayScale, allowsImageLoading: allowsImageLoading)
       return
@@ -108,78 +116,57 @@ final class TrendingVideoCardView: TrendingCardControl {
       view.frame = (view as? UILabel).map { TrendingInterstitialText.labelFrame(frame, for: $0.attributedText) } ?? frame
     }
 
-      // Thumbnail
-      let thumb = layout.thumbnailFrame
-      place(thumbnailContainer, thumb, in: size.width)
-      applyThumbnail(
-        card.thumbnail,
-        in: CGRect(origin: .zero, size: thumb.size),
-        typography: t,
-        displayScale: displayScale,
-        allowsImageLoading: allowsImageLoading
-      )
-      let badge = TrendingInterstitialMetrics.playBadgeSide
-      let inset = TrendingInterstitialMetrics.playBadgeInset
-      place(playBadge, CGRect(x: inset, y: thumb.height - inset - badge, width: badge, height: badge), in: thumb.width)
-      playBadge.applyCatbirdCapsuleRadius()
-      playIconView.frame = playBadge.bounds
-
-      // Author
-      place(avatarView, layout.avatarFrame, in: size.width)
-      avatarView.apply(
-        source: AsyncProfileImage.source(
-          url: card.post.author.finalAvatarURL(), sizeInPoints: layout.avatarFrame.width, displayScale: displayScale,
-          did: card.post.author.did.didString(), labels: card.post.author.labels, policy: policy),
-        allowsImageLoading: allowsImageLoading)
-      let name = TrendingInterstitialText.attributed(
-        card.authorName, font: t.videoAuthor, lineSpacing: t.videoAuthorLineSpacing,
-        lineHeightFactor: t.lineHeightFactor, kerning: t.kerning, alignment: rtl ? .right : .left)
-      authorLabel.attributedText = name
-      let nameHeight = TrendingInterstitialText.height(
-        name, width: layout.authorFrame.width, maximumLines: 2, scale: t.displayScale)
-      place(
-        authorLabel,
-        CGRect(
-          origin: layout.authorFrame.origin,
-          size: CGSize(width: layout.authorFrame.width, height: min(nameHeight, layout.authorFrame.height))),
-        in: size.width)
-    }
-
-    private func applyThumbnail(
-      _ thumbnail: TrendingInterstitialModel.VideoCard.Thumbnail,
-      in bounds: CGRect,
-      typography: TrendingInterstitialTypography,
-      displayScale: CGFloat,
-      allowsImageLoading: Bool
-    ) {
-      thumbnailView.frame = bounds
-      fallbackIconView.frame = bounds
-      coverView.frame = bounds
-      switch thumbnail {
-      case .covered(let title):
-        thumbnailSlot.setRequest(nil)
-        thumbnailView.isHidden = true
-        fallbackIconView.isHidden = true
-        coverView.isHidden = false
-        playBadge.isHidden = true
-        layoutCover(title: title, in: bounds, typography: typography)
-      case .image(let url):
-        coverView.isHidden = true
-        playBadge.isHidden = false
-        thumbnailView.isHidden = false
-        let request = TrendingTopicImageRequests.request(
-          url, size: bounds.size, displayScale: displayScale, priority: .normal)
-        thumbnailSlot.setRequest(request, allowsImageLoading: allowsImageLoading) { [weak self] phase in
-          self?.fallbackIconView.isHidden = phase != .failed
-        }
-      case .none:
-        thumbnailSlot.setRequest(nil)
-        thumbnailView.isHidden = true
-        coverView.isHidden = true
-        fallbackIconView.isHidden = false
-        playBadge.isHidden = false
+    // Thumbnail
+    let thumb = layout.thumbnailFrame
+    place(thumbnailContainer, thumb, in: size.width)
+    let bounds = CGRect(origin: .zero, size: thumb.size)
+    thumbnailView.frame = bounds
+    fallbackIconView.frame = bounds
+    coverView.frame = bounds
+    switch card.thumbnail {
+    case .covered(let title):
+      thumbnailSlot.setRequest(nil)
+      thumbnailView.isHidden = true
+      fallbackIconView.isHidden = true
+      coverView.isHidden = false
+      playBadge.isHidden = true
+      layoutCover(title: title, in: bounds, typography: t)
+    case .image(let url):
+      coverView.isHidden = true
+      playBadge.isHidden = false
+      thumbnailView.isHidden = false
+      let request = TrendingTopicImageRequests.request(url, size: thumb.size, displayScale: displayScale, priority: .normal)
+      thumbnailSlot.setRequest(request, allowsImageLoading: allowsImageLoading) { [weak self] phase in
+        self?.fallbackIconView.isHidden = phase != .failed
       }
+    case .none:
+      thumbnailSlot.setRequest(nil)
+      thumbnailView.isHidden = true
+      coverView.isHidden = true
+      fallbackIconView.isHidden = false
+      playBadge.isHidden = false
     }
+    let badge = TrendingInterstitialMetrics.playBadgeSide
+    let inset = TrendingInterstitialMetrics.playBadgeInset
+    place(playBadge, CGRect(x: inset, y: thumb.height - inset - badge, width: badge, height: badge), in: thumb.width)
+    playIconView.frame = playBadge.bounds
+
+    // Author
+    place(avatarView, layout.avatarFrame, in: size.width)
+    avatarView.apply(
+      source: AsyncProfileImage.source(
+        url: card.post.author.finalAvatarURL(), sizeInPoints: layout.avatarFrame.width, displayScale: displayScale,
+        did: card.post.author.did.didString(), labels: card.post.author.labels, policy: policy),
+      allowsImageLoading: allowsImageLoading)
+    let name = TrendingInterstitialText.attributed(
+      card.authorName, font: t.videoAuthor, lineSpacing: t.videoAuthorLineSpacing,
+      lineHeightFactor: t.lineHeightFactor, kerning: t.kerning, alignment: rtl ? .right : .left)
+    authorLabel.attributedText = name
+    let nameHeight = TrendingInterstitialText.height(
+      name, width: layout.authorFrame.width, maximumLines: 2, scale: t.displayScale)
+    place(authorLabel, CGRect(origin: layout.authorFrame.origin,
+      size: CGSize(width: layout.authorFrame.width, height: min(nameHeight, layout.authorFrame.height))), in: size.width)
+  }
 
   private func layoutCover(title: String, in bounds: CGRect, typography t: TrendingInterstitialTypography) {
     let text = TrendingInterstitialText.attributed(
@@ -230,7 +217,6 @@ final class TrendingVideoCardView: TrendingCardControl {
     thumbnailSlot.cancel()
     avatarView.prepareForRecycle()
     appliedAllowsImageLoading = nil
-      resetHighlightAppearance()
   }
 }
 
@@ -247,7 +233,7 @@ final class TrendingAvatarView: UIView {
   override init(frame: CGRect) {
     super.init(frame: frame)
     clipsToBounds = true
-      backgroundColor = TrendingInterstitialColors.avatarPlaceholderFill
+    backgroundColor = UIColor.systemGray.withAlphaComponent(0.2)
     imageView.contentMode = .scaleAspectFill
     placeholderView.contentMode = .scaleAspectFill
     placeholderView.image = TrendingSymbolCache.symbol("person.crop.circle.fill")
@@ -270,7 +256,7 @@ final class TrendingAvatarView: UIView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
-      applyCatbirdCapsuleRadius()
+    layer.cornerRadius = bounds.width / 2
     imageView.frame = bounds
     placeholderView.frame = bounds.insetBy(dx: bounds.width * 0.08, dy: bounds.width * 0.08)
     concealedView.frame = bounds.insetBy(dx: bounds.width * 0.25, dy: bounds.width * 0.25)

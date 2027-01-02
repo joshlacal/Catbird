@@ -1,5 +1,4 @@
 #if os(iOS)
-  import SwiftUI
 import UIKit
 
 // MARK: - Colors
@@ -11,12 +10,6 @@ enum TrendingInterstitialColors {
   static let cardFill = secondary(opacity: 0.08)
   /// `Color.secondary.opacity(0.12)`: loading and fallback video thumbnails.
   static let placeholderFill = secondary(opacity: 0.12)
-    /// Semantic scrim behind the video play badge.
-    static let playBadgeScrim = UIColor(CatbirdScrim.statusBackdrop)
-    /// High-contrast glyph ink inside the video play badge.
-    static let playBadgeInk = UIColor(CatbirdScrim.inkPrimary)
-    /// Semantic neutral placeholder fill behind loading creator avatars.
-    static let avatarPlaceholderFill = UIColor.secondarySystemFill
 
   private static func secondary(opacity: CGFloat) -> UIColor {
     UIColor { traits in
@@ -24,24 +17,6 @@ enum TrendingInterstitialColors {
       return base.withAlphaComponent(base.cgColor.alpha * opacity)
     }
   }
-
-    /// Hairline card border color providing crisp surface separation, especially on True Black OLED.
-    static func cardBorder(isTrueBlackDarkMode: Bool) -> UIColor {
-      UIColor { traits in
-        let scheme: ColorScheme = traits.userInterfaceStyle == .dark ? .dark : .light
-        let darkMode: ThemeManager.DarkThemeMode = isTrueBlackDarkMode ? .black : .dim
-        let theme = CatbirdThemeColors.resolve(colorScheme: scheme, darkThemeMode: darkMode)
-        return UIColor(theme.border(.subtle)).resolvedColor(with: traits)
-      }
-    }
-
-    /// Theme-aware drop shadow color for fanned media stills; clear in True Black OLED mode.
-    static func fanShadowColor(for traits: UITraitCollection, isTrueBlackDarkMode: Bool) -> UIColor {
-      let scheme: ColorScheme = traits.userInterfaceStyle == .dark ? .dark : .light
-      let darkMode: ThemeManager.DarkThemeMode = isTrueBlackDarkMode ? .black : .dim
-      let theme = CatbirdThemeColors.resolve(colorScheme: scheme, darkThemeMode: darkMode)
-      return UIColor(theme.shadowColor()).resolvedColor(with: traits)
-    }
 
   /// `Color.dynamicBackground(themeManager, currentScheme:)`: the True Black or Dim canvas
   /// (`Brand.color.trueBlack.background` / `Brand.color.dim.background`) in dark mode per the
