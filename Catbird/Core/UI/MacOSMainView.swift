@@ -77,9 +77,7 @@
           updateInspectorContextOffer(for: selectedItem)
         }
         .onChange(of: selectedItem) { _, newValue in
-          if let tabIndex = newValue?.tabIndex {
-            sceneContext.navigationManager.updateCurrentTab(tabIndex)
-          }
+          syncActiveNavigationTarget(for: newValue)
           updateInspectorContextOffer(for: newValue)
         }
         .onChange(of: sceneContext.navigationManager.pendingNewConversationRecipient) { _, recipient in
@@ -295,14 +293,29 @@
         guard let item = SidebarItem(tabIndex: tabIndex) else { return }
         selectedItem = item
       }
+      sceneContext.navigationManager.customSurfaceNavigate = { surfaceID, destination in
+        guard let item = surfaceID as? SidebarItem, item.tabIndex == nil else { return false }
+        var path = navigationPaths[item] ?? CatbirdNavigationPath()
+        path.append(destination)
+        navigationPaths[item] = path
+        return true
+      }
       sceneContext.navigationManager.settingsPresenter = { route in
         MacOSSettingsRouteCoordinator.shared.request(route)
         openWindow(id: "settings")
       }
-      if let tabIndex = selectedItem?.tabIndex {
-        sceneContext.navigationManager.updateCurrentTab(tabIndex)
-      }
+      syncActiveNavigationTarget(for: selectedItem)
       registerSpatialHandlers()
+    }
+
+    private func syncActiveNavigationTarget(for item: SidebarItem?) {
+      if let tabIndex = item?.tabIndex {
+        sceneContext.navigationManager.updateCurrentTab(tabIndex)
+      } else if let item {
+        sceneContext.navigationManager.setActiveCustomSurface(item)
+      } else {
+        sceneContext.navigationManager.setActiveCustomSurface(nil)
+      }
     }
 
     private var openFeedFilters: (() -> Void)? {

@@ -114,11 +114,19 @@ import SwiftData
     @MainActor
     static func performRefresh(
       from appStateManager: AppStateManager? = nil,
+      restoreTimeout: Duration = .seconds(15),
       pushTimeout: Duration = .seconds(8),
       checkUnreadNotifications: (@MainActor (NotificationManager) async -> Void)? = nil
     ) async -> Bool {
-      guard let context = await prepareRefreshContext(from: appStateManager, pushTimeout: pushTimeout) else {
-        return !Task.isCancelled
+      let manager = appStateManager ?? .shared
+      guard
+        let context = await prepareRefreshContext(
+          from: manager,
+          restoreTimeout: restoreTimeout,
+          pushTimeout: pushTimeout
+        )
+      else {
+        return !Task.isCancelled && manager.lifecycle != .launching
       }
 
       // 1. Prefetch new notifications and cache posts
@@ -146,13 +154,26 @@ import SwiftData
 
     @MainActor
     private static func prepareRefreshContext(
-      from appStateManager: AppStateManager?,
+      from appStateManager: AppStateManager,
+      restoreTimeout: Duration,
       pushTimeout: Duration
     ) async -> AppContext? {
-      let restoredState = await BackgroundTaskReadiness.restoredAppState(from: appStateManager)
+      let restoredState = await BackgroundTaskReadiness.restoredAppState(
+        from: appStateManager,
+        timeout: restoreTimeout
+      )
       if Task.isCancelled { return nil }
 
-      guard let restoredState, restoredState.isAuthenticated, !restoredState.userDID.isEmpty else {
+      guard let restoredState else {
+        if appStateManager.lifecycle == .launching {
+          logger.warning("Deferring cache refresh - cold launch restore still in progress")
+        } else {
+          logger.info("Skipping cache refresh - user not authenticated")
+        }
+        return nil
+      }
+
+      guard restoredState.isAuthenticated, !restoredState.userDID.isEmpty else {
         logger.info("Skipping cache refresh - user not authenticated")
         return nil
       }

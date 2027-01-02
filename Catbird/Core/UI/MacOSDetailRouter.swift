@@ -1,33 +1,33 @@
 #if os(macOS)
-import OSLog
-import Petrel
-import SwiftUI
+  import OSLog
+  import Petrel
+  import SwiftUI
 
-/// Routes the detail pane content based on the selected sidebar item.
-/// Each sidebar item gets its own NavigationStack with a preserved NavigationPath,
-/// bridged to `AppNavigationManager` for deep links and menu-bar Back (`⌘[`) support.
-struct MacOSDetailRouter: View {
-  @Environment(AppState.self) private var appState
-  @Environment(SceneNavigationContext.self) private var sceneContext
-  @Environment(\.catbirdTheme) private var theme
+  /// Routes the detail pane content based on the selected sidebar item.
+  /// Each sidebar item gets its own NavigationStack with a preserved NavigationPath,
+  /// bridged to `AppNavigationManager` for deep links and menu-bar Back (`⌘[`) support.
+  struct MacOSDetailRouter: View {
+    @Environment(AppState.self) private var appState
+    @Environment(SceneNavigationContext.self) private var sceneContext
+    @Environment(\.catbirdTheme) private var theme
 
-  @Binding var selection: SidebarItem?
+    @Binding var selection: SidebarItem?
 
-  /// Per-item navigation paths for custom feeds and Bookmarks, preserved across sidebar switches.
+    /// Per-item navigation paths for custom feeds and Bookmarks, preserved across sidebar switches.
     @Binding var navigationPaths: [SidebarItem: CatbirdNavigationPath]
 
-  /// Feed display names resolved by the sidebar so window/nav titles never show raw AT URIs.
-  var resolvedFeedTitles: [String: String] = [:]
+    /// Feed display names resolved by the sidebar so window/nav titles never show raw AT URIs.
+    var resolvedFeedTitles: [String: String] = [:]
 
-  /// Opens the New Conversation sheet from Chat empty/header actions.
-  var onNewConversation: () -> Void = {}
+    /// Opens the New Conversation sheet from Chat empty/header actions.
+    var onNewConversation: () -> Void = {}
 
     /// Moves the currently pushed primary detail route into the pinned column when replacing.
     var onReplacePinnedFromPrimary: (() -> Void)?
 
-  private let logger = Logger(subsystem: "blue.catbird", category: "MacOSDetailRouter")
+    private let logger = Logger(subsystem: "blue.catbird", category: "MacOSDetailRouter")
 
-  var body: some View {
+    var body: some View {
       HStack(spacing: 0) {
         primaryContent
           .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -90,16 +90,7 @@ struct MacOSDetailRouter: View {
     private func restoreCollapsedPinnedRoute(_ route: CatbirdRoute) {
       sceneContext.pinnedDetailState.unpin()
       guard let item = selection else { return }
-      let targetTab: Int? =
-        switch item {
-        case .feed(.timeline): 0
-        case .search: 1
-        case .notifications: 2
-        case .profile: 3
-        case .chat: 4
-        case .bookmarks, .feed: nil
-        }
-      if let targetTab {
+      if let targetTab = item.tabIndex {
         var updated = sceneContext.navigationManager.routes(in: targetTab)
         updated.append(route)
         sceneContext.navigationManager.setRoutes(updated, for: targetTab)
@@ -121,118 +112,129 @@ struct MacOSDetailRouter: View {
 
     @ViewBuilder
     private var primaryContent: some View {
-    Group {
-      switch selection {
-      case .feed(let fetchType):
-        feedDetail(fetchType: fetchType)
+      Group {
+        switch selection {
+        case .feed(let fetchType):
+          feedDetail(fetchType: fetchType)
 
-      case .search:
-        searchDetail
+        case .search:
+          searchDetail
 
-      case .notifications:
-        notificationsDetail
+        case .notifications:
+          notificationsDetail
 
-      case .profile:
-        profileDetail
+        case .profile:
+          profileDetail
 
-      case .bookmarks:
-        bookmarksDetail
+        case .bookmarks:
+          bookmarksDetail
 
-      case .chat:
-        chatDetail
+        case .chat:
+          chatDetail
 
-      case nil:
-        CatbirdEmptyState(
-          "Nothing Open Yet",
-          message: "Choose a feed, conversation, or section from the sidebar to open it here."
-        )
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(theme.surface(.canvas))
+        case nil:
+          CatbirdEmptyState(
+            "Nothing Open Yet",
+            message: "Choose a feed, conversation, or section from the sidebar to open it here."
+          )
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .background(theme.surface(.canvas))
+        }
       }
     }
-  }
 
-  // MARK: - Feed Detail
+    // MARK: - Feed Detail
 
-  @ViewBuilder
-  private func feedDetail(fetchType: FetchType) -> some View {
-    let sidebarItem = SidebarItem.feed(fetchType)
+    struct FeedStackIdentity: Hashable {
+      let accountDID: String
+      let item: SidebarItem
+    }
+
+    static func feedStackIdentity(accountDID: String, fetchType: FetchType) -> FeedStackIdentity {
+      FeedStackIdentity(accountDID: accountDID, item: .feed(fetchType))
+    }
+
+    @ViewBuilder
+    private func feedDetail(fetchType: FetchType) -> some View {
+      let sidebarItem = SidebarItem.feed(fetchType)
       let pathBinding: Binding<CatbirdNavigationPath> = {
-      if case .timeline = fetchType {
-        return sceneContext.navigationManager.pathBinding(for: 0)
+        if let tabIndex = sidebarItem.tabIndex {
+          return sceneContext.navigationManager.pathBinding(for: tabIndex)
+        }
+        return localPathBinding(for: sidebarItem)
+      }()
+
+      NavigationStack(path: pathBinding) {
+        FeedView(
+          fetch: fetchType,
+          path: pathBinding
+        )
+        .navigationTitle(feedName(for: fetchType))
+        .modifier(CatbirdRouteDestinationModifier(appState: appState, path: pathBinding))
       }
-      return localPathBinding(for: sidebarItem)
-    }()
-
-    NavigationStack(path: pathBinding) {
-      FeedView(
-        fetch: fetchType,
-        path: pathBinding
-      )
-      .navigationTitle(feedName(for: fetchType))
-        .modifier(CatbirdRouteDestinationModifier(appState: appState, path: pathBinding))
+      .id(Self.feedStackIdentity(accountDID: appState.userDID, fetchType: fetchType))
     }
-  }
 
-  private func feedName(for fetchType: FetchType) -> String {
-    let cached: String? = switch fetchType {
-    case .feed(let uri), .list(let uri): resolvedFeedTitles[uri.uriString()]
-    default: nil
+    private func feedName(for fetchType: FetchType) -> String {
+      let cached: String? =
+        switch fetchType {
+        case .feed(let uri), .list(let uri): resolvedFeedTitles[uri.uriString()]
+        default: nil
+        }
+      return SidebarItem.resolvedFeedTitle(for: fetchType, cachedTitle: cached)
     }
-    return SidebarItem.resolvedFeedTitle(for: fetchType, cachedTitle: cached)
-  }
 
-  // MARK: - Search Detail
+    // MARK: - Search Detail
 
-  private var searchDetail: some View {
-    RefinedSearchView(appState: appState)
-  }
-
-  // MARK: - Notifications Detail
-
-  private var notificationsDetail: some View {
-    NotificationsView(appState: appState)
-  }
-
-  // MARK: - Profile Detail
-
-  private var profileDetail: some View {
-    let pathBinding = sceneContext.navigationManager.pathBinding(for: 3)
-    return NavigationStack(path: pathBinding) {
-      UnifiedProfileView(
-        appState: appState,
-        path: pathBinding
-      )
-      .id(appState.userDID)
-        .modifier(CatbirdRouteDestinationModifier(appState: appState, path: pathBinding))
+    private var searchDetail: some View {
+      RefinedSearchView(appState: appState)
     }
-  }
 
-  // MARK: - Bookmarks Detail
+    // MARK: - Notifications Detail
 
-  private var bookmarksDetail: some View {
-    let pathBinding = localPathBinding(for: .bookmarks)
-    return NavigationStack(path: pathBinding) {
-      BookmarksView(path: pathBinding)
+    private var notificationsDetail: some View {
+      NotificationsView(appState: appState)
+    }
+
+    // MARK: - Profile Detail
+
+    private var profileDetail: some View {
+      let pathBinding = sceneContext.navigationManager.pathBinding(for: 3)
+      return NavigationStack(path: pathBinding) {
+        UnifiedProfileView(
+          appState: appState,
+          path: pathBinding
+        )
         .id(appState.userDID)
-          .modifier(CatbirdRouteDestinationModifier(appState: appState, path: pathBinding))
+        .modifier(CatbirdRouteDestinationModifier(appState: appState, path: pathBinding))
+      }
     }
-  }
 
-  // MARK: - Chat Detail
+    // MARK: - Bookmarks Detail
 
-  private var chatDetail: some View {
-    MacOSChatContentView(onExternalNewConversation: onNewConversation)
-      .id(appState.userDID)
-  }
+    private var bookmarksDetail: some View {
+      let pathBinding = localPathBinding(for: .bookmarks)
+      return NavigationStack(path: pathBinding) {
+        BookmarksView(path: pathBinding)
+          .id(appState.userDID)
+          .modifier(CatbirdRouteDestinationModifier(appState: appState, path: pathBinding))
+      }
+    }
 
-  // MARK: - Path & Tab Selection Management
+    // MARK: - Chat Detail
+
+    private var chatDetail: some View {
+      MacOSChatContentView(onExternalNewConversation: onNewConversation)
+        .id(appState.userDID)
+    }
+
+    // MARK: - Path & Tab Selection Management
 
     private func localPathBinding(for item: SidebarItem) -> Binding<CatbirdNavigationPath> {
-    Binding(
+      Binding(
         get: { navigationPaths[item] ?? CatbirdNavigationPath() },
-      set: { navigationPaths[item] = $0 }
-    )
+        set: { navigationPaths[item] = $0 }
+      )
+    }
   }
-}
 #endif

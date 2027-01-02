@@ -995,7 +995,7 @@ actor CircleService {
   static func postingKeyError(_ error: any Error) -> CircleError {
     if let memberListError = memberListError(from: error) { return memberListError }
     if let known = error as? CircleError,
-      [.ownerMismatch, .memberListNeedsConfirmation, .keyChangeUnrecorded].contains(known)
+      [.ownerMismatch, .memberListNeedsConfirmation, .keyChangeUnrecorded, .accountRestricted].contains(known)
     {
       return known
     }

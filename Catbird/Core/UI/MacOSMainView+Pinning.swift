@@ -10,14 +10,7 @@
 
   extension MacOSMainView {
     func sharedTabIndexForPath(of item: SidebarItem) -> Int? {
-      switch item {
-      case .feed(.timeline): return 0
-      case .search: return 1
-      case .notifications: return 2
-      case .profile: return 3
-      case .chat: return 4
-      case .bookmarks, .feed: return nil
-      }
+      item.tabIndex
     }
 
     func popToRoot(for item: SidebarItem) {

@@ -256,10 +256,12 @@ struct CirclesFeedView: View {
             "No Circles Yet",
             message: "Create a private Circle for close friends, family, or small groups."
           ) {
-            Button("Create a Circle") {
-              showingCreateCircleSheet = true
+            if !appState.isCatbirdAccountRestricted {
+              Button("Create a Circle") {
+                showingCreateCircleSheet = true
+              }
+              .buttonStyle(.catbird(.primary, size: .md))
             }
-            .buttonStyle(.catbird(.primary, size: .md))
           }
         } else {
           if !ownedCircles.isEmpty {
@@ -396,6 +398,9 @@ struct CirclesFeedView: View {
       await resolveOwnerHandles(for: circles, expectedDID: currentDID)
     } catch {
       guard appState.userDID == currentDID else { return }
+      if (error as? CircleError) == .accountRestricted {
+        appState.isCatbirdAccountRestricted = true
+      }
       Logger(subsystem: "blue.catbird", category: "CirclesFeed")
         .error("Failed to list Circles: \(error.localizedDescription, privacy: .public)")
       circlesErrorMessage =
@@ -432,11 +437,13 @@ struct CirclesFeedView: View {
       await loadCircles()
     }
   }
+}
 
-  // MARK: - Empty State
+// MARK: - Empty State
 
+extension CirclesFeedView {
   @ViewBuilder
-  private func emptyStateView(actions: CircleFeedActions) -> some View {
+  fileprivate func emptyStateView(actions: CircleFeedActions) -> some View {
     CatbirdEmptyState(
       "Nothing Shared Yet",
       message: circles.isEmpty
@@ -444,14 +451,16 @@ struct CirclesFeedView: View {
         : "Posts shared to your private Circles will show up here.",
       mood: .neutral
     ) {
-      if circles.isEmpty {
-        Button("Create a Circle") {
-          showingCreateCircleSheet = true
-        }
-        .buttonStyle(.catbird(.primary, size: .md))
-      } else {
-        CircleComposeControl(circles: circles) { circles.newPostTitle }
+      if !appState.isCatbirdAccountRestricted {
+        if circles.isEmpty {
+          Button("Create a Circle") {
+            showingCreateCircleSheet = true
+          }
           .buttonStyle(.catbird(.primary, size: .md))
+        } else {
+          CircleComposeControl(circles: circles) { circles.newPostTitle }
+            .buttonStyle(.catbird(.primary, size: .md))
+        }
       }
       Button("Refresh") {
         Task {

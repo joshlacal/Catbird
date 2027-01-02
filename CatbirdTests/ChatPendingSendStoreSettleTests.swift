@@ -102,4 +102,33 @@ extension ChatPendingSendStorePersistenceTests {
     #expect(
       keychain.rawKey(service: ChatPendingSendStore.keychainService, account: accountDID) == nil)
   }
+
+  @Test("Retiring a session-ended account settles in-flight sends while explicit removal erases them")
+  func retireSessionEndedAccountPreservesSettledSendsUntilExplicitRemoval() async throws {
+    let accountDID = "did:plc:sessionended\(UUID().uuidString.lowercased().prefix(8))"
+    let key = ChatPendingSendKey(accountDID: accountDID, conversationID: "convo-session-ended")
+    defer {
+      Task { @MainActor in
+        await ChatPendingSendStore.shared.removeAllAndWait(accountDID: accountDID)
+      }
+    }
+
+    var inFlight = makeBlueskySend(id: "b-inflight", text: "Queued before session expiry")
+    inFlight.state = .sending
+    ChatPendingSendStore.shared.replaceBlueskyPendingSends([inFlight], for: key)
+    await ChatPendingSendStore.shared.flush(accountDID: accountDID)
+
+    let manager = AppStateManager.isolatedForTesting()
+    await manager.retireSessionEndedAccountForTesting(accountDID)
+
+    let preserved = ChatPendingSendStore.shared.blueskyPendingSends(for: key)
+    #expect(preserved.map(\.id) == ["b-inflight"])
+    #expect(
+      preserved.first?.state
+        == .failed(ChatPendingSendStore.coldLaunchNotDeliveredReason)
+    )
+
+    try await manager.removeAccount(accountDID)
+    #expect(ChatPendingSendStore.shared.blueskyPendingSends(for: key).isEmpty)
+  }
 }
