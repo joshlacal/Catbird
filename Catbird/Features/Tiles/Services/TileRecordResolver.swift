@@ -189,11 +189,11 @@ struct DefaultTileAuthorModerationChecker: TileAuthorModerationChecking {
     }
     let moderationUI = moderationPolicy.decide(profile: profile).ui(.contentList)
     if moderationUI.filter || (moderationUI.blur && moderationUI.noOverride) {
-      let label = (moderationUI.filters.first ?? moderationUI.blurs.first)?.label.val
+      let label = (moderationUI.filters.first ?? moderationUI.blurs.first)?.labelCause?.label.val
       return .blocked(reason: label.map { "Tile hidden by moderation label (\($0))" } ?? "Tile hidden by moderation settings")
     }
     if moderationUI.blur {
-      let label = moderationUI.blurs.first?.label.val
+      let label = moderationUI.blurs.first?.labelCause?.label.val
       return .warn(reason: label.map { "Content warning from moderation label (\($0))" } ?? "Tile author has a content warning")
     }
     return .allow

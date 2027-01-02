@@ -23,7 +23,6 @@
         source: .labeler(label.src),
         priority: 7)
     }
-    }
 
     private func waitForChips(
       in view: UIView,
@@ -73,13 +72,13 @@
       let chips = try zip(causes, expectedIdentifiers).map { cause, identifier in
         let chip = try #require(
           chipsByIdentifier[identifier],
-          "VoiceOver must reach the \(cause.label.val) post label chip"
+          "VoiceOver must reach the \(cause.labelCause?.label.val ?? "") post label chip"
         )
         let title = ModerationPresentation.title(for: cause)
         #expect(chip.label == "Post label: \(title)")
         #expect(
           chip.traits.contains(.button),
-          "VoiceOver must announce the \(cause.label.val) chip as a button"
+          "VoiceOver must announce the \(cause.labelCause?.label.val ?? "") chip as a button"
         )
         return chip
       }

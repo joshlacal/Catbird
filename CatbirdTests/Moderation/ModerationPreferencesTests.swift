@@ -300,7 +300,7 @@ struct ModerationPreferencesTests {
     // Global porn is warn; a scoped nsfw=hide must not turn that labeler's porn into hide.
     let notHidden = policy([try pref("porn", "warn"), try pref("nsfw", "hide", labeler: Self.labeler)], defining: nil)
     let porn = try decision(notHidden, value: "porn")
-    #expect(porn.causes.first?.setting == .warn)
+    #expect(porn.causes.first?.labelCause?.setting == .warn)
     #expect(!porn.ui(.contentList).filter)
 
     // A scoped nsfw=ignore must not make that labeler's porn labels disappear.

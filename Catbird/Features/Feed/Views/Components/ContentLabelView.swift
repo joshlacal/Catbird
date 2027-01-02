@@ -78,14 +78,14 @@ struct ContentLabelView: View {
   }
 
   private func chipTone(for cause: ModerationCause) -> CatbirdTone {
-    if cause.labelCause?.labelDef.severity == .alert {
+    if cause.labelCause?.labelDef.severity == "alert" {
       return .warning
     }
     return .neutral
   }
 
   private func chipSystemImage(for cause: ModerationCause, index: Int) -> String? {
-    if cause.labelCause?.labelDef.severity == .alert {
+    if cause.labelCause?.labelDef.severity == "alert" {
       return "exclamationmark.triangle.fill"
     }
     return index == 0 ? "tag" : nil
@@ -302,7 +302,7 @@ private struct ModerationCauseDetailRow: View {
           comment: "Accessibility label for inline Show/Warn/Hide label visibility picker"
         )
       )
-      .accessibilityIdentifier("postLabel.visibility.\(cause.definition.identifier)")
+      .accessibilityIdentifier("postLabel.visibility.\(cause.labelCause?.labelDef.identifier ?? "")")
 
       if !isConfigurable {
         Label("Locked by moderation policy", systemImage: "lock.fill")

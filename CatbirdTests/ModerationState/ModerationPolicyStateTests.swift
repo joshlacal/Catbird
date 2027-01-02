@@ -20,11 +20,12 @@ struct ModerationPolicyStateTests {
 
   /// Identifiers of the custom definitions the policy holds for one labeler.
   private func definitionIDs(_ state: AppState, labeler: String) -> [String] {
-    state.moderationPolicy.labelDefinitions[labeler]?.map(\.identifier) ?? []
+    guard let did = try? DID(didString: labeler) else { return [] }
+    return state.moderationPolicy.labelDefinitions[did]?.map(\.identifier) ?? []
   }
 
   private func subscribedLabelerDIDs(_ state: AppState) -> [String] {
-    state.moderationPolicy.prefs.labelers.map(\.did)
+    state.moderationPolicy.prefs.labelers.map { $0.did.didString() }
   }
 
   private func blurs(_ state: AppState, _ post: AppBskyFeedDefs.PostView) -> Bool {

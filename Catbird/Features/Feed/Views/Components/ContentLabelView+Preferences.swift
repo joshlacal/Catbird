@@ -2,11 +2,6 @@ import Foundation
 import Petrel
 
 extension ModerationCause {
-  var labelCause: LabelCause? {
-    if case .label(let info) = kind { return info }
-    return nil
-  }
-
   var isConfigurableLabelCause: Bool {
     guard let info = labelCause else { return false }
     return !info.noOverride && info.labelDef.configurable

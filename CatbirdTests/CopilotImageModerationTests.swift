@@ -169,7 +169,7 @@ struct CopilotImageModerationTests {
     let shouldAllow = subject != .recordSelfLabel
     #expect(snapshot.allows(revealSession.reveal(for: snapshot)) == shouldAllow)
     if subject == .ownPost {
-      #expect(snapshot.presentation.media.blurs.contains { $0.noOverride })
+      #expect(snapshot.presentation.media.blurs.contains { $0.labelCause?.noOverride == true })
       #expect(!snapshot.presentation.media.noOverride, "Use the UI exception, never the raw cause lock")
     }
     if subject == .quotedLock {

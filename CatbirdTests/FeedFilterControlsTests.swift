@@ -63,35 +63,40 @@ struct ModerationCausePreferenceActionsTests {
   private func makeCause(
     identifier: String,
     source: ModerationCauseSource,
-    definition: ModerationLabelDefinition? = nil,
+    definition: InterpretedLabelValueDefinition? = nil,
     setting: LabelPreference = .warn
   ) throws -> ModerationCause {
     let resolvedDefinition = try #require(
-      definition ?? ModerationLabelDefinition.builtin(forLabelValue: identifier)
+      definition ?? KnownLabels.definitions[identifier]
     )
-    let srcDID: String
+    let srcDID: DID
     switch source {
     case .user:
-      srcDID = authorDID
+      srcDID = try DID(didString: authorDID)
     case .labeler(let did):
       srcDID = did
+    case .list:
+      srcDID = try DID(didString: authorDID)
     }
     let label = ComAtprotoLabelDefs.Label(
-      src: try DID(didString: srcDID),
+      src: srcDID,
       uri: URI(uriString: "at://\(authorDID)/app.bsky.feed.post/1"),
       val: identifier,
       cts: ATProtocolDate(date: Date())
     )
     return ModerationCause(
-      label: label,
-      labelerDID: srcDID,
-      definition: resolvedDefinition,
-      target: .content,
-      setting: setting,
-      behavior: resolvedDefinition.behaviors[.content] ?? .noop,
-      noOverride: false,
-      priority: 5,
-      source: source
+      kind: .label(
+        .init(
+          label: label,
+          labelDef: resolvedDefinition,
+          target: .content,
+          setting: setting,
+          behavior: resolvedDefinition.behaviors[.content],
+          noOverride: false
+        )
+      ),
+      source: source,
+      priority: 5
     )
   }
 
@@ -104,7 +109,7 @@ struct ModerationCausePreferenceActionsTests {
     let policy = makePolicy(stored: existing)
     let cause = try makeCause(
       identifier: "graphic-media",
-      source: .labeler(did: ModerationPrefs.blueskyModerationDID)
+      source: .labeler(try DID(didString: ModerationPrefs.blueskyModerationDID))
     )
 
     let writes = ModerationCausePreferenceActions.writes(
@@ -136,7 +141,7 @@ struct ModerationCausePreferenceActionsTests {
     let policy = makePolicy(stored: existing, labelers: [labelerDID])
     let cause = try makeCause(
       identifier: "nudity",
-      source: .labeler(did: labelerDID),
+      source: .labeler(serviceDID),
       setting: .warn
     )
 
@@ -164,7 +169,7 @@ struct ModerationCausePreferenceActionsTests {
       contentLabelPrefs: merged,
       labelerDIDs: [labelerDID]
     )
-    let labelerPrefs = try #require(updatedPrefs.labelers.first { $0.did == labelerDID })
+    let labelerPrefs = try #require(updatedPrefs.labelers.first { $0.did == serviceDID })
     #expect(labelerPrefs.labels["nudity"] == .hide)
     #expect(updatedPrefs.labels["nudity"] == .ignore)
   }
@@ -177,7 +182,7 @@ struct ModerationCausePreferenceActionsTests {
     let policy = makePolicy(stored: existing, labelers: [labelerDID])
     let cause = try makeCause(
       identifier: "nudity",
-      source: .labeler(did: labelerDID),
+      source: .labeler(try DID(didString: labelerDID)),
       setting: .warn
     )
 
@@ -200,21 +205,23 @@ struct ModerationCausePreferenceActionsTests {
 
   @Test("Labeler-defined custom labels continue saving to that labeler")
   func customLabelSavesToDefiningLabeler() throws {
-    let customDefinition = ModerationLabelDefinition(
+    let serviceDID = try DID(didString: labelerDID)
+    let customDefinition = InterpretedLabelValueDefinition(
       identifier: "spoiler",
-      configurable: true,
+      severity: "alert",
+      blurs: "content",
       defaultSetting: .warn,
+      adultOnly: false,
+      locales: [],
+      definedBy: serviceDID,
+      configurable: true,
       flags: [],
-      blurs: .content,
-      severity: .alert,
-      behaviors: [.content: [.contentView: .blur]],
-      definedBy: labelerDID,
-      locales: []
+      behaviors: .init(content: .init(contentView: .blur))
     )
     let policy = makePolicy(stored: [], labelers: [labelerDID])
     let cause = try makeCause(
       identifier: "spoiler",
-      source: .labeler(did: labelerDID),
+      source: .labeler(serviceDID),
       definition: customDefinition,
       setting: .warn
     )
