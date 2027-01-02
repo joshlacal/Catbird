@@ -372,7 +372,9 @@ enum CatbirdSwiftDataStore {
       url: storeURL,
       cloudKitDatabase: .none
     )
-    return try ModelContainer(for: schema, configurations: [configuration])
+    let container = try ModelContainer(for: schema, configurations: [configuration])
+    protectStoreFiles(at: storeURL)
+    return container
   }
 
   static func makeContainer(configuration: ModelConfiguration) throws -> ModelContainer {
@@ -383,6 +385,7 @@ enum CatbirdSwiftDataStore {
   static func makeContainer(locations: RecoveryLocations = .live) throws -> ModelContainer {
     if let storeDir = locations.storeDirectory {
       try? FileManager.default.createDirectory(at: storeDir, withIntermediateDirectories: true)
+      protectDirectoryTree(storeDir)
     }
 
     let config: ModelConfiguration
@@ -398,7 +401,11 @@ enum CatbirdSwiftDataStore {
       logger.warning("⚠️ App group unavailable, using default store location")
     }
 
-    return try makeContainer(configuration: config)
+    let container = try makeContainer(configuration: config)
+    if let storeDir = locations.storeDirectory {
+      protectDirectoryTree(storeDir)
+    }
+    return container
   }
 
   static func makeInMemoryContainer() throws -> ModelContainer {
@@ -487,6 +494,8 @@ enum CatbirdSwiftDataStore {
         try metadataData.write(to: quarantineDir.appendingPathComponent("metadata.json"))
       }
 
+      protectDirectory(quarantineRoot)
+      protectDirectoryTree(quarantineDir)
       logger.info("✅ Database quarantined to: \(quarantineDir.path)")
     } catch {
       logger.error("❌ Quarantine failed: \(error.localizedDescription) - falling back to delete")
@@ -596,6 +605,7 @@ enum CatbirdSwiftDataStore {
       }
     }
 
+    protectDirectoryTree(newDir)
     try? fm.removeItem(at: oldDir)
     locations.defaults.set(true, forKey: migrationKey)
     logger.info("✅ SwiftData migrated from App Group to private container")
@@ -1047,6 +1057,8 @@ struct CatbirdApp: App {
     SensitiveTempFileStore.purgeAllInBackground()
     // One-time cleanup of legacy unscoped chat-avatars files and pre-migration ungrouped Siri donations.
     ChatAvatarPrivacyMigration.runInBackground()
+    // One-time retroactive backup exclusion and file protection for SwiftData, quarantine, and CAR backups.
+    LocalStoreFileProtectionMigration.runInBackground()
     // One-time removal of the legacy unscoped Smart Reply global key without migrating consent.
     LegacySmartReplyPreferenceMigration.runIfNeeded()
     // One-time removal of legacy unscoped composer language, recent languages, and repo search keys.
