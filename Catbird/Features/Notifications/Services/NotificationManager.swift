@@ -2481,15 +2481,15 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       guard deviceId != AppState.unpersistedLockedDeviceID else { return false }
       let tokenHex = hexString(from: token)
 
-        // The gateway sends only to the push service named here and does not try the other.
-        let pushService = APNsEnvironment.ofThisBuild
+      // The gateway sends only to the push service named here and does not try the other.
+      let pushService = APNsEnvironment.ofThisBuild
 
-        await configureNotificationServiceRouting(on: client)
+      await configureNotificationServiceRouting(on: client)
       let (regCode, regOutput) = try await client.blue.catbird.push.registerKey(
         input: BlueCatbirdPushRegisterKey.Input(
           deviceId: deviceId,
           appId: pushAppID,
-            platform: pushService.pushGatewayPlatform,
+          platform: pushService.pushGatewayPlatform,
           nativeToken: tokenHex
         )
       )
