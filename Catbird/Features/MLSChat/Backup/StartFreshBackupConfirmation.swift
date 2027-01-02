@@ -38,21 +38,25 @@ struct StartFreshBackupPrompt: Equatable, Sendable {
       if case .askApprover(let approvers, _) = approvalState {
         let deviceName = approvers.first?.displayName ?? String(localized: "another device")
         return String(
-          localized: "A new device waits before it can delete your old backup, so your other devices have time to remove it if it isn’t yours. Your old backup stays as it is until then. To skip the wait, approve this device from \(deviceName)."
+          localized:
+            "A new device waits before it can delete your old backup, so your other devices have time to remove it if it isn’t yours. Your old backup stays as it is until then. To skip the wait, approve this device from \(deviceName)."
         )
       }
       return String(
-        localized: "A new device waits before it can delete your old backup, so your other devices have time to remove it if it isn’t yours. Your old backup stays as it is until then."
+        localized:
+          "A new device waits before it can delete your old backup, so your other devices have time to remove it if it isn’t yours. Your old backup stays as it is until then."
       )
     }
     if isPendingDeviceApproval {
       if approvalState?.isPending == true {
         return String(
-          localized: "This permanently deletes your old encrypted chat backup, previous recovery codes and passkeys, and backed-up chat history so this device can begin a new backup and join your encrypted chats. You’ll need to add a new passkey or recovery code afterward. This can’t be undone."
+          localized:
+            "This permanently deletes your old encrypted chat backup, previous recovery codes and passkeys, and backed-up chat history so this device can begin a new backup and join your encrypted chats. You’ll need to add a new passkey or recovery code afterward. This can’t be undone."
         )
       }
       return String(
-        localized: "This permanently deletes your old encrypted chat backup, previous recovery codes and passkeys, and backed-up chat history so this device can begin a new backup. You’ll need to add a new passkey or recovery code afterward. This can’t be undone."
+        localized:
+          "This permanently deletes your old encrypted chat backup, previous recovery codes and passkeys, and backed-up chat history so this device can begin a new backup. You’ll need to add a new passkey or recovery code afterward. This can’t be undone."
       )
     }
     return String(
@@ -69,11 +73,13 @@ struct StartFreshBackupPrompt: Equatable, Sendable {
   static func waitingNote(for approvalState: DeviceApprovalState?, now: Date = Date()) -> String {
     if let end = waitEnd(for: approvalState, now: now) {
       return String(
-        localized: "For your account’s safety, this device can start fresh \(formatted(end, now: now)). Your other devices are alerted so they can remove it before then."
+        localized:
+          "For your account’s safety, this device can start fresh \(formatted(end, now: now)). Your other devices are alerted so they can remove it before then."
       )
     }
     return String(
-      localized: "For your account’s safety, a new device waits before it can start fresh: at least 24 hours when another of your devices is active, and at least an hour otherwise. Your other devices are alerted so they can remove it."
+      localized:
+        "For your account’s safety, a new device waits before it can start fresh: at least 24 hours when another of your devices is active, and at least an hour otherwise. Your other devices are alerted so they can remove it."
     )
   }
 

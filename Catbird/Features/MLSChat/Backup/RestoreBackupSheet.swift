@@ -300,9 +300,9 @@ struct RestoreBackupSheet: View {
 
         if viewModel.isPendingDeviceApproval {
           Text(StartFreshBackupPrompt.waitingNote(for: viewModel.approvalState))
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(catbirdTheme.text(.tertiary))
-          .fixedSize(horizontal: false, vertical: true)
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(catbirdTheme.text(.tertiary))
+            .fixedSize(horizontal: false, vertical: true)
         }
 
         Button {

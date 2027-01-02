@@ -1848,17 +1848,20 @@ final class BackupHubViewModel {
       let name = approvers.first?.displayName ?? String(localized: "another device")
       let formatted = formattedHoldEnd(date)
       return String(
-        localized: "This device is still waiting to be approved. Approve it from \(name), or finish setting up your backup \(formatted)."
+        localized:
+          "This device is still waiting to be approved. Approve it from \(name), or finish setting up your backup \(formatted)."
       )
     }
     if let date = approvalState?.selfApprovalDate, date > Date() {
       let formatted = formattedHoldEnd(date)
       return String(
-        localized: "This device is still in its waiting period. You can finish setting up your backup \(formatted), or approve this device from another one now."
+        localized:
+          "This device is still in its waiting period. You can finish setting up your backup \(formatted), or approve this device from another one now."
       )
     }
     return String(
-      localized: "This device is still waiting to be approved. Approve it from another device, or try again once its waiting period has passed."
+      localized:
+        "This device is still waiting to be approved. Approve it from another device, or try again once its waiting period has passed."
     )
   }
 
@@ -1928,14 +1931,16 @@ final class BackupHubViewModel {
   nonisolated private static func startFreshWaitMessage(approvalState: DeviceApprovalState?) -> String {
     guard let date = approvalState?.selfApprovalDate, date > Date() else {
       return String(
-        localized: "This device is still in its waiting period. Approve it from another device, or try starting fresh again later. The wait is at least 24 hours when another of your devices is active, and at least an hour otherwise."
+        localized:
+          "This device is still in its waiting period. Approve it from another device, or try starting fresh again later. The wait is at least 24 hours when another of your devices is active, and at least an hour otherwise."
       )
     }
     let formatted = formattedHoldEnd(date)
     if case .askApprover(let approvers, _) = approvalState {
       let name = approvers.first?.displayName ?? String(localized: "another device")
       return String(
-        localized: "This device is still in its waiting period. Approve it from \(name), or start fresh again \(formatted)."
+        localized:
+          "This device is still in its waiting period. Approve it from \(name), or start fresh again \(formatted)."
       )
     }
     return String(

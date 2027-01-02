@@ -172,7 +172,8 @@ enum BackupDiagnosticErrorFormatter {
       return String(
         localized:
           "That recovery code doesn’t open your current backup. Check it for typos. If you started a fresh backup after saving this code, it belongs to the old backup and won’t work anymore.",
-        comment: "The entered recovery code matches no recovery method in the current backup. A typo and a code from a deleted backup look the same."
+        comment:
+          "The entered recovery code matches no recovery method in the current backup. A typo and a code from a deleted backup look the same."
       )
     }
     if lower.contains("already has history") || lower.contains("restore it with a passkey") {
