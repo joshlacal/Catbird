@@ -45,6 +45,83 @@ extension NotificationService {
     )
   }
 
+  /// Handles control transitions, suppressed channel notification modes (`mentions`/`muted` under `7A`),
+  /// and content-free large-channel wakes (`> 100` leaves with `ciphertext` omitted) before
+  /// ordinary decrypted communication formatting runs.
+  static func preDecryptChannelOrControlNotification(
+    base: UNMutableNotificationContent,
+    preview: NotificationPreview,
+    wake: PushWakePayload,
+    hasFilteringEntitlement: Bool
+  ) -> UNNotificationContent? {
+    if isControlOnlyWake(wake) {
+      return controlTransitionNotification(
+        wake: wake,
+        groupTitle: preview.fallbackGeneric ? nil : preview.groupTitle,
+        hasFilteringEntitlement: hasFilteringEntitlement
+      )
+    }
+    if !preview.isDisplayable {
+      return quietedForSuppressedChannelWake(
+        wake: wake,
+        preview: preview,
+        hasFilteringEntitlement: hasFilteringEntitlement
+      )
+    }
+    if MLSPushExtensionProcessor.isContentFreeChannelFallback(preview, wake: wake) {
+      return contentFreeChannelNotification(base: base, preview: preview, wake: wake)
+    }
+    return nil
+  }
+
+  /// Content-free wake notification for large channels (`> 100` active leaves) where
+  /// `ciphertext` was omitted (`I12` / `7A`) so the NSE skipped inline decryption and entry fetch.
+  static func contentFreeChannelNotification(
+    base: UNMutableNotificationContent,
+    preview: NotificationPreview,
+    wake: PushWakePayload
+  ) -> UNNotificationContent {
+    base.title = nonEmpty(preview.groupTitle) ?? "Catbird"
+    base.subtitle = ""
+    base.body = MLSPushExtensionProcessor.contentFreeChannelFallbackBody
+    base.threadIdentifier = mlsThreadIdentifier(for: wake, conversationId: wake.conversationId)
+    base.categoryIdentifier = "MLS_MESSAGE"
+    base.sound = PushNotificationSound.message.notificationSound
+    var info = base.userInfo
+    info["type"] = "mls_message"
+    info["protocol_version"] = "2"
+    info["convo_id"] = wake.conversationId
+    info["recipient_account"] = wake.recipientAccountHash
+    info["content_free_wake"] = true
+    base.userInfo = info
+    return base
+  }
+
+  /// A channel wake suppressed locally by per-channel notification mode (`mentions` / `muted`
+  /// under `7A`) or a non-displayable engine frame. Delivered silently when the managed filtering
+  /// entitlement is absent, or dropped outright when provisioned.
+  static func quietedForSuppressedChannelWake(
+    wake: PushWakePayload,
+    preview: NotificationPreview,
+    hasFilteringEntitlement: Bool
+  ) -> UNNotificationContent {
+    guard !hasFilteringEntitlement else { return UNNotificationContent() }
+    return quietedNotification(
+      wake: wake,
+      groupTitle: preview.groupTitle,
+      conversationId: preview.conversationId.isEmpty ? wake.conversationId : preview.conversationId,
+      messageId: nil,
+      copy: QuietCopy(
+        body: String(
+          localized: "Channel activity",
+          comment: "Passive notification body when a channel push wake is suppressed by notification mode."
+        ),
+        threadIdentifier: "catbird-channel-wake-suppressed",
+        reasonKey: "suppressedForChannelNotificationMode"
+      )
+    )
+  }
+
   /// The wake for a group change with no message in it: a commit that adds or removes a member
   /// or device, a leaf recovery, a rename. The members' phones still wake to apply it, but
   /// nobody is told a message arrived. Without the managed filtering entitlement the extension

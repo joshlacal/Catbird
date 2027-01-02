@@ -51,6 +51,11 @@ final class ExperimentalSettings {
   /// Storage key for AppView draft sync opt-in
   private static let draftSyncEnabledKey = "blue.catbird.draftSync.enabled"
 
+  /// Per-account Atmosphere Groups / Workspaces opt-in prefix (`ctl #2`).
+  /// Defaults to `false` so fresh Bluesky sign-ins keep the rail hidden and make zero workspace calls.
+  static let workspacesOptInKeyPrefix = "blue.catbird.workspaces.optedIn."
+  private static let workspaceChannelsKeyPrefix = "workspaces.knownChannels."
+
   init(
     appGroupDefaults: UserDefaults,
     standardDefaults: UserDefaults,
@@ -151,6 +156,46 @@ final class ExperimentalSettings {
     return appGroupDefaults.object(forKey: MLSAccountPreferenceKeys.enrolledAt(accountHash: hash)) != nil
   }
 
+  /// Whether the account has explicitly opted into Workspaces (`ctl #2`). Defaults to `false`.
+  func hasOptedIntoWorkspaces(for accountDID: String) -> Bool {
+    guard let hash = accountHash(for: accountDID) else { return false }
+    return standardDefaults.bool(forKey: Self.workspacesOptInKeyPrefix + hash)
+  }
+
+  /// Records whether the account has opted into Workspaces.
+  func setOptedIntoWorkspaces(_ optedIn: Bool, for accountDID: String) {
+    guard let hash = accountHash(for: accountDID) else { return }
+    if optedIn {
+      standardDefaults.set(true, forKey: Self.workspacesOptInKeyPrefix + hash)
+    } else {
+      standardDefaults.removeObject(forKey: Self.workspacesOptInKeyPrefix + hash)
+    }
+    logger.info("Workspaces opt-in set to \(optedIn) for account: \(accountDID.prefix(20))...")
+  }
+
+  /// Adds to the account's list of chats that are workspace channels, so that a message sent
+  /// before workspaces load is still checked. An empty list records that workspaces have loaded.
+  func rememberWorkspaceChannels(_ conversationIDs: [String], for accountDID: String) {
+    guard let hash = accountHash(for: accountDID) else { return }
+    let key = Self.workspaceChannelsKeyPrefix + hash
+    let stored = standardDefaults.stringArray(forKey: key)
+    let known = Set(stored ?? [])
+    let updated = known.union(conversationIDs)
+    if stored == nil || updated != known { standardDefaults.set(updated.sorted(), forKey: key) }
+  }
+
+  /// Whether workspaces have ever loaded for this account on this device.
+  func hasLoadedWorkspaceChannels(for accountDID: String) -> Bool {
+    guard let hash = accountHash(for: accountDID) else { return false }
+    return standardDefaults.object(forKey: Self.workspaceChannelsKeyPrefix + hash) != nil
+  }
+
+  func isKnownWorkspaceChannel(_ conversationID: String, for accountDID: String) -> Bool {
+    guard let hash = accountHash(for: accountDID) else { return false }
+    let known = standardDefaults.stringArray(forKey: Self.workspaceChannelsKeyPrefix + hash) ?? []
+    return known.contains(conversationID)
+  }
+
   /// Removes every encrypted chat preference for the account.
   func resetMLSSettings(for accountDID: String) {
     standardDefaults.removeObject(forKey: Self.legacyMLSOptInKeyPrefix + accountDID)
@@ -159,6 +204,8 @@ final class ExperimentalSettings {
       appGroupDefaults.removeObject(forKey: MLSAccountPreferenceKeys.userDisabled(accountHash: hash))
       appGroupDefaults.removeObject(forKey: MLSAccountPreferenceKeys.introAcknowledged(accountHash: hash))
       appGroupDefaults.removeObject(forKey: MLSAccountPreferenceKeys.enrolledAt(accountHash: hash))
+      standardDefaults.removeObject(forKey: Self.workspacesOptInKeyPrefix + hash)
+      standardDefaults.removeObject(forKey: Self.workspaceChannelsKeyPrefix + hash)
     }
     logger.info("Encrypted chat settings reset for account: \(accountDID.prefix(20))...")
   }

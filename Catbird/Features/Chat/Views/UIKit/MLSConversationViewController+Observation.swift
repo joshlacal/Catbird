@@ -27,7 +27,9 @@
             observed.joinRequests,
             observed.unexpectedOwnLeafDeviceIDs,
             observed.peerKeyChangeDIDs,
-            observed.hasLocalConversationRow
+            observed.hasLocalConversationRow,
+            observed.workspaceChannelContext,
+            observed.isReconcilingWorkspaceDrift
           )
         },
         onChange: { [weak self] _ in
@@ -38,28 +40,30 @@
       self.appStateObserver = UIKitStateObserver(
         observing: self.appState,
         tracking: { state in
+          let effective = state.effectiveMLSAppState
           _ = (
-            state.spacesEligibility,
-            state.mlsSyncIncompleteConversationIDs,
-            state.mlsCoordinator?.lastChangeEvent,
-            state.mlsCoordinator?.securityEventRevision
+            effective.spacesEligibility,
+            effective.mlsSyncIncompleteConversationIDs,
+            effective.mlsCoordinator?.lastChangeEvent,
+            effective.mlsCoordinator?.securityEventRevision
           )
         },
         onChange: { [weak self] state in
           guard let self else { return }
-          self.observeCoordinatorIfNeeded(state.mlsCoordinator)
+          let effective = state.effectiveMLSAppState
+          self.observeCoordinatorIfNeeded(effective.mlsCoordinator)
           self.controller.handleCoordinatorChangeEvent(
-            state.mlsCoordinator?.lastChangeEvent,
+            effective.mlsCoordinator?.lastChangeEvent,
             appState: state
           )
           self.controller.syncSecurityAlerts(
-            from: state.mlsCoordinator,
-            currentUserDID: state.userDID
+            from: effective.mlsCoordinator,
+            currentUserDID: effective.userDID
           )
           self.reconcileContentPresentation()
         }
       )
-      self.observeCoordinatorIfNeeded(self.appState.mlsCoordinator)
+      self.observeCoordinatorIfNeeded(self.appState.effectiveMLSAppState.mlsCoordinator)
     }
 
     private func startObservingVoiceAndShares() {
@@ -175,7 +179,7 @@
           self.controller.handleCoordinatorChangeEvent(observed.lastChangeEvent, appState: self.appState)
           self.controller.syncSecurityAlerts(
             from: observed,
-            currentUserDID: self.appState.userDID
+            currentUserDID: self.appState.effectiveMLSAppState.userDID
           )
         }
       )
@@ -224,7 +228,9 @@
     func refreshAllUIState() {
       self.configureShellNavigationItem(self.shellNavigationItem)
       guard let dataSource = self.controller.dataSource else { return }
-      let syncIncomplete = self.appState.mlsSyncIncompleteConversationIDs.contains(self.conversationId)
+      let syncIncomplete = self.appState.effectiveMLSAppState.mlsSyncIncompleteConversationIDs.contains(
+        self.conversationId
+      )
       let nextOverlay = self.controller.transcriptOverlayState(
         for: dataSource,
         syncIncomplete: syncIncomplete

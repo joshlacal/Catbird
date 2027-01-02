@@ -1,6 +1,86 @@
 import CatbirdMLSCore
 import SwiftUI
 
+struct MLSWorkspaceChannelBannersView: View {
+  @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var theme
+  let controller: MLSConversationDetailController
+
+  var body: some View {
+    if let progress = self.controller.workspaceChannelContext?.verificationProgress,
+      progress.pendingLeaves > 0 || progress.failedLeaves > 0 || !progress.quarantinedLeafIdentities.isEmpty
+    {
+      let presentation = WorkspaceChannelVerificationPresentation(progress: progress)
+      HStack(spacing: Space.sm) {
+        WorkspaceChannelVerificationBadge(progress: progress)
+        Text(verbatim: presentation.detailMessage)
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(self.theme.text(.secondary))
+          .lineLimit(2)
+        Spacer(minLength: 0)
+      }
+      .padding(.horizontal, Space.md)
+      .padding(.vertical, Space.xs)
+      .catbirdCard(.panel, radius: .md)
+      .accessibilityIdentifier("mls-workspace-d1-verification-status")
+    }
+    if let scrollbackPresentation = self.controller.workspaceChannelContext?.scrollbackState?.presentation
+      ?? self.controller.dataSource?.channelScrollbackState.presentation,
+      scrollbackPresentation.needsAttention
+    {
+      HStack(spacing: Space.sm) {
+        WorkspaceChannelScrollbackSourceBadge(presentation: scrollbackPresentation)
+        Text(verbatim: scrollbackPresentation.detailMessage)
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(self.theme.text(.secondary))
+          .lineLimit(2)
+        Spacer(minLength: 0)
+      }
+      .padding(.horizontal, Space.md)
+      .padding(.vertical, Space.xs)
+      .catbirdCard(.panel, radius: .md)
+      .accessibilityIdentifier("mls-workspace-scrollback-source-status")
+    }
+    ForEach(self.controller.workspaceStatusBanners) { banner in
+      switch banner {
+      case .hostUnreachable, .od1cStaleAllowOutage, .od1cRateLimited, .channelUnlinked,
+        .unverifiedWorkspaceBinding:
+        CatbirdNotice(
+          tone: banner.tone,
+          title: Text(verbatim: banner.title),
+          message: Text(verbatim: banner.message)
+        )
+        .accessibilityIdentifier("mls-workspace-banner-\(banner.id)")
+      case .rosterDrift(let summary):
+        if summary.canReconcile {
+          CatbirdNotice(
+            tone: banner.tone,
+            title: Text(verbatim: banner.title),
+            message: Text(verbatim: banner.message),
+            actionTitle: Text(
+              self.controller.isReconcilingWorkspaceDrift ? "Reconciling…" : "Reconcile",
+              comment: "1-tap action to reconcile drifted workspace channel membership."
+            ),
+            action: {
+              Task { @MainActor in
+                await self.controller.reconcileWorkspaceDrift(appState: self.appState)
+              }
+            }
+          )
+          .accessibilityIdentifier("mls-workspace-banner-roster-drift")
+        } else {
+          CatbirdNotice(
+            tone: banner.tone,
+            title: Text(verbatim: banner.title),
+            message: Text(verbatim: banner.message)
+          )
+          .accessibilityIdentifier("mls-workspace-banner-roster-drift")
+        }
+      }
+    }
+  }
+}
+
 struct MLSPrimaryStatusBannersView: View {
   let controller: MLSConversationDetailController
   let dataSource: MLSConversationDataSource
@@ -31,9 +111,11 @@ struct MLSPrimaryStatusBannersView: View {
     if self.dataSource.isRemovedFromGroup {
       CatbirdNotice(
         tone: .warning,
-        title: "You Were Removed From This Group",
-        message:
-          "You can still read your saved messages here, but you can no longer send messages or receive new ones."
+        title: Text(
+          verbatim: MLSRemovedFromConversationCopy.bannerTitle(
+            isChannel: self.controller.workspaceChannelContext != nil)),
+        message: Text(
+          "You can still read your saved messages here, but you can no longer send messages or receive new ones.")
       )
       .accessibilityIdentifier("mls-removed-from-group-banner")
     } else if let blockedNotice {

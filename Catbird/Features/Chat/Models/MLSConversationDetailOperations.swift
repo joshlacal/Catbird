@@ -41,50 +41,51 @@ struct MLSConversationDetailOperations: Sendable {
   var purgeImageCache: @MainActor @Sendable (String) async -> Void
 
   static let live = MLSConversationDetailOperations(
-    hasCoordinator: { $0.mlsCoordinator != nil },
+    hasCoordinator: { $0.effectiveMLSAppState.mlsCoordinator != nil },
     historyBackupEnabled: { appState, convoId in
-      guard let coordinator = appState.mlsCoordinator else {
+      guard let coordinator = appState.effectiveMLSAppState.mlsCoordinator else {
         throw MlsError.ContextNotInitialized(message: "")
       }
       return try await coordinator.historyBackupEnabled(conversationId: convoId)
     },
     setHistoryBackupEnabled: { appState, convoId, enabled in
-      guard let coordinator = appState.mlsCoordinator else {
+      guard let coordinator = appState.effectiveMLSAppState.mlsCoordinator else {
         throw MlsError.ContextNotInitialized(message: "")
       }
       try await coordinator.setHistoryBackupEnabled(conversationId: convoId, enabled: enabled)
     },
     pendingGroupCreationStatus: { appState, convoId in
-      guard let coordinator = appState.mlsCoordinator else {
+      guard let coordinator = appState.effectiveMLSAppState.mlsCoordinator else {
         throw MlsError.ContextNotInitialized(message: "")
       }
       return try await coordinator.pendingGroupCreationStatus(conversationId: convoId)
     },
     retryPendingGroupCreation: { appState, convoId in
-      guard let coordinator = appState.mlsCoordinator else {
+      guard let coordinator = appState.effectiveMLSAppState.mlsCoordinator else {
         throw MlsError.ContextNotInitialized(message: "")
       }
       _ = try await coordinator.retryPendingGroupCreation(conversationId: convoId)
     },
     cancelPendingGroupCreation: { appState, convoId in
-      guard let coordinator = appState.mlsCoordinator else {
+      guard let coordinator = appState.effectiveMLSAppState.mlsCoordinator else {
         throw MlsError.ContextNotInitialized(message: "")
       }
       _ = try await coordinator.cancelPendingGroupCreation(conversationId: convoId)
     },
     reenrollUnregisteredDevice: { appState in
-      guard let coordinator = appState.mlsCoordinator else { return }
-      _ = await appState.attemptUnregisteredMLSDeviceReenrollment(using: coordinator, force: true)
+      let target = appState.effectiveMLSAppState
+      guard let coordinator = target.mlsCoordinator else { return }
+      _ = await target.attemptUnregisteredMLSDeviceReenrollment(using: coordinator, force: true)
     },
     getGroupMetadata: { appState, convoId in
-      guard let coordinator = appState.mlsCoordinator else {
+      guard let coordinator = appState.effectiveMLSAppState.mlsCoordinator else {
         throw MlsError.ContextNotInitialized(message: "")
       }
       let meta = try await coordinator.getGroupMetadata(conversationId: convoId)
       return MLSGroupMetadataSnapshot(title: meta?.title, description: meta?.description)
     },
     updateGroupMetadata: { appState, convoId, title, description in
-      guard let coordinator = appState.mlsCoordinator else {
+      guard let coordinator = appState.effectiveMLSAppState.mlsCoordinator else {
         throw MlsError.ContextNotInitialized(message: "")
       }
       let updated = try await coordinator.updateGroupMetadata(
@@ -95,7 +96,7 @@ struct MLSConversationDetailOperations: Sendable {
       return MLSGroupMetadataSnapshot(title: updated.title, description: updated.description)
     },
     listConversations: { appState in
-      guard let coordinator = appState.mlsCoordinator else {
+      guard let coordinator = appState.effectiveMLSAppState.mlsCoordinator else {
         throw MlsError.ContextNotInitialized(message: "")
       }
       let rows = try await coordinator.listConversations(limit: 200)
@@ -108,32 +109,32 @@ struct MLSConversationDetailOperations: Sendable {
       }
     },
     listMembers: { appState, convoId in
-      guard let coordinator = appState.mlsCoordinator else {
+      guard let coordinator = appState.effectiveMLSAppState.mlsCoordinator else {
         throw MlsError.ContextNotInitialized(message: "")
       }
       return try await coordinator.listMembers(conversationId: convoId)
     },
     listInviteLinks: { appState, convoId in
-      guard let coordinator = appState.mlsCoordinator else {
+      guard let coordinator = appState.effectiveMLSAppState.mlsCoordinator else {
         throw MlsError.ContextNotInitialized(message: "")
       }
       return try await coordinator.listInviteLinks(conversationId: convoId, includeRevoked: false)
     },
     listJoinRequests: { appState, convoId in
-      guard let coordinator = appState.mlsCoordinator else {
+      guard let coordinator = appState.effectiveMLSAppState.mlsCoordinator else {
         throw MlsError.ContextNotInitialized(message: "")
       }
       return try await coordinator.listJoinRequests(conversationId: convoId)
     },
     leaveConversation: { appState, convoId in
-      guard let coordinator = appState.mlsCoordinator else {
+      guard let coordinator = appState.effectiveMLSAppState.mlsCoordinator else {
         throw MlsError.ContextNotInitialized(message: "")
       }
       _ = try await coordinator.leaveConversation(conversationId: convoId)
       return coordinator.accountDid
     },
     removeGroupMember: { appState, convoId, targetDID in
-      guard let coordinator = appState.mlsCoordinator else {
+      guard let coordinator = appState.effectiveMLSAppState.mlsCoordinator else {
         throw MlsError.ContextNotInitialized(message: "")
       }
       try await coordinator.removeGroupMember(
@@ -143,7 +144,7 @@ struct MLSConversationDetailOperations: Sendable {
       )
     },
     reloadMLSConversations: { appState in
-      await appState.loadMLSConversations()
+      await appState.effectiveMLSAppState.loadMLSConversations()
     },
     purgeImageCache: { accountDid in
       await MLSImageCache.shared.purge(for: accountDid)

@@ -1125,6 +1125,14 @@ final class GraphManager {
     }
   }
 
+  /// The full blocked list, or nil when it has not loaded for this account. An empty set means
+  /// the account blocks nobody; `blockCache` alone cannot tell that apart from a failed load.
+  @MainActor
+  func loadedBlockList() async -> Set<String>? {
+    if lastBlocksUpdate != nil { return blockCache }
+    return try? await refreshBlockCache()
+  }
+
   /// Refreshes the cached list of blocked users with TTL guarding and in-flight coalescing.
   /// - Parameter force: When `true`, bypasses the TTL guard and fetches fresh data from the server.
   /// - Returns: The list of blocked profile DIDs

@@ -8,7 +8,36 @@
     func startObserving() {
       self.startObservingNavigationAndChat()
       self.startObservingSessionAndEnvironment()
+      self.startObservingWorkspaceStore()
       self.startObservingMLSNotifications()
+    }
+
+    func syncWorkspacesContextOnAppear() {
+      let resolution = self.appState.workspaceSessionIdentityResolution()
+      self.appState.workspaceStore.syncAccountContext(
+        accountDID: self.appState.userDID,
+        resolution: resolution
+      )
+      self.configureShellNavigationItem(self.shellNavigationItem)
+      self.updateFABVisibility()
+      Task { @MainActor [weak self] in
+        guard let self else { return }
+        _ = await self.appState.workspaceStore.refreshIfPermitted(appState: self.appState)
+      }
+    }
+
+    private func startObservingWorkspaceStore() {
+      self.workspaceStoreObserver = UIKitStateObserver(
+        observing: self.appState.workspaceStore,
+        tracking: { store in
+          _ = (store.shouldShowRail, store.selection, store.sessionResolution, store.workspaces.count)
+        },
+        onChange: { [weak self] _ in
+          guard let self else { return }
+          self.configureShellNavigationItem(self.shellNavigationItem)
+          self.updateFABVisibility()
+        }
+      )
     }
 
     private func startObservingNavigationAndChat() {
@@ -152,8 +181,12 @@
     }
 
     func updateFABVisibility() {
+      let isViewingDirectMessages = self.appState.workspaceStore.selection == .directMessages
+      let allowsRuntime = self.appState.workspaceStore.sessionResolution.allowsMLSRuntime
       let shouldShow =
         !self.uiState.isSplitActive
+        && isViewingDirectMessages
+        && allowsRuntime
         && self.session.selectedConvoId == nil
         && !self.hasPushedDetailRoute
       self.fabHostView?.isHidden = !shouldShow

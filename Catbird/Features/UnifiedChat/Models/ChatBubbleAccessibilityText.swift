@@ -11,9 +11,12 @@ struct ChatBubbleAccessibilityText: Equatable {
   /// Separate time element for bubbles that keep their children.
   let separateTimeLabel: String?
 
-  init(sender: String, text: String, time: String, hasEmbed: Bool) {
-    combinesChildren = !hasEmbed
-    combinedLabel = [sender, text, time].filter { !$0.isEmpty }.joined(separator: ", ")
-    separateTimeLabel = hasEmbed && !time.isEmpty ? time : nil
+  /// - Parameter isHidden: The bubble shows the blocked-account placeholder, so its text must not be
+  ///   read, and its button to show the message has to stay reachable.
+  init(sender: String, text: String, time: String, hasEmbed: Bool, isHidden: Bool = false) {
+    let keepsChildren = hasEmbed || isHidden
+    combinesChildren = !keepsChildren
+    combinedLabel = [sender, isHidden ? "" : text, time].filter { !$0.isEmpty }.joined(separator: ", ")
+    separateTimeLabel = keepsChildren && !time.isEmpty ? time : nil
   }
 }

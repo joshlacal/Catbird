@@ -964,7 +964,7 @@ final class BackupHubViewModel {
     }
   }
 
-  func refreshStatus(appState: AppState?) async {
+  func refreshStatus(appState: AppState?, scope: RefreshScope = .hub) async {
     guard !isPreviewFixture else { return }
     guard let coordinator else {
       hasLoadedInitialStatus = true
@@ -978,12 +978,10 @@ final class BackupHubViewModel {
     }
 
     async let statusResult: Result<LabyrinthBackupStatus, Error> = {
-      do { return .success(try await coordinator.labyrinthStatus()) }
-      catch { return .failure(error) }
+      do { return .success(try await coordinator.labyrinthStatus()) } catch { return .failure(error) }
     }()
     async let pendingResult: Result<Bool, Error> = {
-      do { return .success(try await coordinator.isDevicePendingApproval()) }
-      catch { return .failure(error) }
+      do { return .success(try await coordinator.isDevicePendingApproval()) } catch { return .failure(error) }
     }()
     async let unavailableResult: String? = try? await coordinator.labyrinthBackupUnavailableReason()
 
@@ -995,7 +993,40 @@ final class BackupHubViewModel {
     guard !Task.isCancelled, refreshRevision == statusRefreshRevision else { return }
     backupUnavailableReason = unavailableReason
 
-    switch pendingOutcome {
+    await refreshApprovalState(pending: pendingOutcome, appState: appState, refreshRevision: refreshRevision)
+    guard !Task.isCancelled, refreshRevision == statusRefreshRevision else { return }
+
+    switch statusOutcome {
+    case .success(let latest):
+      applyRecoveryStatus(
+        latest,
+        accountDid: coordinator.accountDid,
+        appState: appState,
+        expectedRefreshRevision: refreshRevision
+      )
+      hasLoadedInitialStatus = true
+
+      await refreshMetadata(using: coordinator, scope: scope, expectedRefreshRevision: refreshRevision)
+    case .failure(let error):
+      hasLoadedInitialStatus = true
+      if !handlePotentialMismatchError(error, appState: appState) {
+        logger.error("Failed to fetch backup status: \(error.localizedDescription, privacy: .public)")
+        errorMessage =
+          BackupDiagnosticErrorFormatter.format(
+            error: error,
+            approvalState: approvalState,
+            isPendingDeviceApproval: isPendingDeviceApproval
+          ).summary
+      }
+    }
+  }
+
+  private func refreshApprovalState(
+    pending: Result<Bool, Error>,
+    appState: AppState?,
+    refreshRevision: UInt64
+  ) async {
+    switch pending {
     case .success(let pending):
       isPendingDeviceApproval = pending
     case .failure(let error):
@@ -1011,105 +1042,18 @@ final class BackupHubViewModel {
     guard !Task.isCancelled, refreshRevision == statusRefreshRevision else { return }
 
     if let deviceId = resolvedCurrentDeviceId(appState: appState),
-       !registeredDevices.isEmpty
+      !registeredDevices.isEmpty
     {
       let rows = registeredDevices.compactMap(OwnDeviceApprovalRow.init(registered:))
-      approvalState = rows.isEmpty
+      approvalState =
+        rows.isEmpty
         ? nil
         : DeviceApprovalState.evaluate(currentDeviceId: deviceId, rows: rows)
     } else if !isDeviceIdentityMismatch {
-      approvalState = await appState?.loadDeviceApprovalState()
+      let latest = await appState?.loadDeviceApprovalState()
       guard !Task.isCancelled, refreshRevision == statusRefreshRevision else { return }
+      approvalState = latest
     }
-
-    switch statusOutcome {
-    case .success(let latest):
-      applyRecoveryStatus(
-        latest,
-        accountDid: coordinator.accountDid,
-        appState: appState,
-        expectedRefreshRevision: refreshRevision
-      )
-      hasLoadedInitialStatus = true
-
-      if !isDeviceIdentityMismatch {
-        await refreshCompatiblePasskeyBundles(
-          coordinator: coordinator,
-          expectedRefreshRevision: refreshRevision
-        )
-        guard !Task.isCancelled, refreshRevision == statusRefreshRevision else { return }
-        if latest.archiveEstablished {
-          await refreshEstablishedMetadata(
-            coordinator: coordinator,
-            expectedRefreshRevision: refreshRevision
-          )
-        }
-      }
-    case .failure(let error):
-      hasLoadedInitialStatus = true
-      if !handlePotentialMismatchError(error, appState: appState) {
-        logger.error("Failed to fetch backup status: \(error.localizedDescription, privacy: .public)")
-        errorMessage = BackupDiagnosticErrorFormatter.format(
-          error: error,
-          approvalState: approvalState,
-          isPendingDeviceApproval: isPendingDeviceApproval
-        ).summary
-      }
-    }
-  }
-
-  private func refreshEstablishedMetadata(
-    coordinator: MLSClientCoordinator,
-    expectedRefreshRevision: UInt64
-  ) async {
-    if let queue = try? await coordinator.listPendingLabyrinthQueue(limit: 100) {
-      guard !Task.isCancelled, expectedRefreshRevision == statusRefreshRevision else { return }
-      pendingQueueCount = queue.count
-    }
-
-    // Avoid remote reads during unacknowledged recovery attention to keep ack flows strictly local.
-    guard !hasUnacknowledgedRecoveryAttention else { return }
-
-    await refreshRecoveryMethods(expectedRefreshRevision: expectedRefreshRevision)
-    guard !Task.isCancelled, expectedRefreshRevision == statusRefreshRevision else { return }
-
-    if !isPendingDeviceApproval,
-       let sessions = try? await coordinator.listPendingOtcSessions()
-    {
-      guard !Task.isCancelled, expectedRefreshRevision == statusRefreshRevision else { return }
-      pendingOtcSessions = sessions
-    }
-  }
-
-  func refreshCompatiblePasskeyBundles(
-    coordinator: MLSClientCoordinator,
-    expectedRefreshRevision: UInt64? = nil
-  ) async {
-    let revision = expectedRefreshRevision ?? statusRefreshRevision
-    guard !Task.isCancelled, revision == statusRefreshRevision,
-      let bundles = try? await coordinator.listPasskeyBundles(
-        forRpId: LabyrinthPasskeyPolicy.relyingParty
-      ),
-      !Task.isCancelled, revision == statusRefreshRevision
-    else { return }
-    compatiblePasskeyBundles = bundles
-  }
-
-  func refreshRecoveryMethods(expectedRefreshRevision: UInt64? = nil) async {
-    guard let coordinator else { return }
-    let revision = expectedRefreshRevision ?? statusRefreshRevision
-    guard !Task.isCancelled, revision == statusRefreshRevision,
-          let methods = try? await coordinator.listRecoveryMethods(),
-          !Task.isCancelled, revision == statusRefreshRevision
-    else { return }
-    recoveryMethods = methods
-    serverHasPasskey = LabyrinthPasskeyPolicy.hasUsablePasskey(
-      methods.map { ($0.mechanism, $0.revoked) }
-    )
-    await refreshCompatiblePasskeyBundles(
-      coordinator: coordinator,
-      expectedRefreshRevision: revision
-    )
   }
 
   /// Fetches `coordinator.listDevices()` without masking auth 401 or unenrolled-signer mismatches.

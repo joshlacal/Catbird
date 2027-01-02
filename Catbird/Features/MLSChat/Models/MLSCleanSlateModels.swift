@@ -801,11 +801,22 @@ struct BlockChatSenderSheet: View {
   let senderDisplayName: String?
   var requestId: String = ""
   var conversationId: String? = nil
+  var isWorkspaceChannel: Bool = false
   let onBlocked: () -> Void
+  var onCompleted: ((_ didLeaveConversation: Bool) -> Void)?
 
   @State private var isSubmitting = false
   @State private var leaveConversationToo = true
   @State private var errorMessage: String?
+
+  static func shouldLeaveConversationAfterBlock(
+    conversationId: String?,
+    isWorkspaceChannel: Bool,
+    leaveToggleOn: Bool
+  ) -> Bool {
+    guard conversationId != nil, !isWorkspaceChannel else { return false }
+    return leaveToggleOn
+  }
 
   private var displayTarget: String {
     senderDisplayName ?? senderHandle.map { "@\($0)" } ?? String(localized: "this account", comment: "Fallback noun phrase when blocking an account with no display name or handle")
@@ -817,6 +828,10 @@ struct BlockChatSenderSheet: View {
         Section {
           if !requestId.isEmpty {
             Text("Block \(displayTarget) and close this encrypted request?")
+          } else if isWorkspaceChannel {
+            Text(
+              "Block \(displayTarget) on Bluesky? Their messages in this workspace channel will be hidden locally, and you will remain in the channel."
+            )
           } else {
             Text("Block \(displayTarget) on Bluesky? Blocked accounts cannot start new encrypted chats with you.")
             if conversationId != nil {
@@ -853,24 +868,42 @@ struct BlockChatSenderSheet: View {
     isSubmitting = true
     defer { isSubmitting = false }
     do {
-      if let coordinator = appState.mlsCoordinator {
+      let effectiveState = appState.effectiveMLSAppState
+      let coordinator = effectiveState.mlsCoordinator
+      if let coordinator {
         let blockCoordinator = MLSBlockCoordinator(
           coordinator: coordinator,
-          graphManager: appState.graphManager
+          graphManager: effectiveState.graphManager
         )
         try await blockCoordinator.block(did: senderDid)
-      } else if !(await appState.graphManager.isBlocking(did: senderDid)) {
-        _ = try await appState.graphManager.block(did: senderDid)
+      } else if !(await effectiveState.graphManager.isBlocking(did: senderDid)) {
+        _ = try await effectiveState.graphManager.block(did: senderDid)
+      }
+      if let coordinator {
+        var blocked = await effectiveState.graphManager.blockCache
+        blocked.insert(senderDid)
+        try? await coordinator.setLocalBlockedDids(Array(blocked))
       }
       if !requestId.isEmpty {
-        try? await appState.mlsCoordinator?.declineDirectRequest(requestId: requestId)
+        try? await coordinator?.declineDirectRequest(requestId: requestId)
       }
-      if let conversationId, leaveConversationToo, let coordinator = appState.mlsCoordinator {
+      let shouldLeave = Self.shouldLeaveConversationAfterBlock(
+        conversationId: conversationId,
+        isWorkspaceChannel: isWorkspaceChannel,
+        leaveToggleOn: leaveConversationToo
+      )
+      var didLeave = false
+      if shouldLeave, let conversationId, let coordinator {
         _ = try await coordinator.leaveConversation(conversationId: conversationId)
         await MLSImageCache.shared.purge(for: coordinator.accountDid)
-        await appState.loadMLSConversations()
+        await effectiveState.loadMLSConversations()
+        didLeave = true
       }
-      onBlocked()
+      if let onCompleted {
+        onCompleted(didLeave)
+      } else {
+        onBlocked()
+      }
       dismiss()
     } catch {
       Logger(subsystem: "blue.catbird", category: "BlockChatSender")
@@ -900,6 +933,9 @@ final class MLSBlockCoordinator {
     if !(await graphManager.isBlocking(did: did)) {
       _ = try await graphManager.block(did: did)
     }
+    var blocked = await graphManager.blockCache
+    blocked.insert(did)
+    try? await coordinator.setLocalBlockedDids(Array(blocked))
     if let requests = try? await coordinator.listRequests(consentFilter: "incomingPending") {
       for request in requests where request.senderDid == did {
         try? await coordinator.declineDirectRequest(requestId: request.requestId)

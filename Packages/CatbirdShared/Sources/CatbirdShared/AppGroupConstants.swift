@@ -30,6 +30,7 @@ public enum AppGroupConstants: Sendable {
     public static let savedFeedsPrefix = "savedFeeds"
     public static let feedGeneratorsPrefix = "feedGenerators"
     public static let widgetHandoffTokens = "widgetHandoffTokens"
+    public static let pendingChannelSendHandoff = "pending_channel_send_handoff"
   }
 
   /// Directory and file names inside the shared App Group container.

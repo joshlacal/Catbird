@@ -627,14 +627,6 @@
     "Catbird/Core/State/NetworkMonitor.swift": {
       "var.instance:isConnected:unused": 1
     },
-    "Catbird/Core/State/OnboardingManager.swift": {
-      "function.method.instance:forceShowSettingsTip():unused": 1,
-      "function.method.instance:hasPendingWelcomeReplay(for:):unused": 1,
-      "function.method.instance:isEditorialCalmLandingActive(for:):unused": 1,
-      "function.method.instance:markSettingsTipAsSeen():unused": 1,
-      "function.method.instance:presentWelcomeOnboardingNow(for:startingAtStep:):unused": 1,
-      "var.instance:hasCompletedAllOnboarding:unused": 1
-    },
     "Catbird/Core/State/PreferencesManager.swift": {
       "function.method.instance:addInterest(_:):unused": 1,
       "function.method.instance:backupPreferences(to:):unused": 1,
@@ -2699,5 +2691,5 @@
   },
   "initialized": true,
   "schemaVersion": 1,
-  "totalUnused": 1772
+  "totalUnused": 1766
 }
