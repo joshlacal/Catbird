@@ -185,7 +185,12 @@ extension MLSAddGroupMembersSheet {
     guard let workspace = appState.workspaceStore.workspace(owningConversation: conversationId) else { return nil }
     guard
       let members = try? await WorkspaceOperations.liveListWorkspaceMembers(appState: appState, workspace: workspace)
-    else { return nil }
+    else {
+      return String(
+        localized: "Couldn't check who is in \(workspace.displayName). Try again.",
+        comment: "Error when the workspace member list can't be loaded before adding to a channel."
+      )
+    }
     let outsiders = Self.outsiders(candidateDIDs, workspaceMemberDIDs: members.map(\.did))
     guard !outsiders.isEmpty else { return nil }
     let names = outsiders.map { did in

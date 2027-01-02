@@ -154,9 +154,11 @@ extension WorkspaceOperations {
         ejectedPriorRoles: member.roles
       )
     } catch {
-      // The person is out of the workspace. Channels drop them the next time an admin opens one.
+      // The person is out of the workspace but can still read its channels until an admin's app
+      // takes them out. Say so, so the admin finishes the job.
       adminLogger.error(
-        "Removed from workspace, channel removal deferred: \(error.localizedDescription, privacy: .public)")
+        "Removed from workspace, channel removal failed: \(error.localizedDescription, privacy: .public)")
+      throw WorkspaceGroupWriteError.removedButStillInChannels
     }
   }
 
@@ -165,15 +167,27 @@ extension WorkspaceOperations {
   @MainActor
   static func liveLeaveWorkspace(appState: AppState, workspace: WorkspaceSummary) async throws {
     let client = personalATProtoClient(for: appState)
-    if let coordinator = await appState.resolvedMLSCoordinatorForCurrentSession() {
-      for channel in workspace.channels
+    // Only leave conversations this workspace is proven to own. A channel record whose link to
+    // its conversation isn't verified could name some other chat.
+    let ownedChannels = workspace.channels.filter { channel in
+      if case .verified = channel.bindingStatus { return true }
+      return false
+    }
+    if !ownedChannels.isEmpty {
+      guard let coordinator = await appState.resolvedMLSCoordinatorForCurrentSession() else {
+        throw WorkspaceGroupWriteError.couldNotLeaveChannels
+      }
+      var failed = false
+      for channel in ownedChannels
       where (try? await coordinator.getGroupMetadata(conversationId: channel.conversationId)) != nil {
         do {
           _ = try await coordinator.leaveConversation(conversationId: channel.conversationId)
         } catch {
+          failed = true
           adminLogger.error("Could not leave channel: \(error.localizedDescription, privacy: .public)")
         }
       }
+      if failed { throw WorkspaceGroupWriteError.couldNotLeaveChannels }
     }
     _ = try await client.procedure(
       OrgAtgrpLeaveGroup.typeIdentifier,

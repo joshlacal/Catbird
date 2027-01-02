@@ -72,6 +72,10 @@ enum WorkspaceGroupWriteError: UserFacingLocalizedError, Equatable {
   case notAllowed
   case hostRefused(status: Int, name: String?, message: String?)
   case badHost
+  /// The person is out of the workspace, but this device could not take them out of its channels.
+  case removedButStillInChannels
+  /// One or more of the workspace's channels could not be left, so the workspace was kept.
+  case couldNotLeaveChannels
 
   var errorDescription: String? {
     switch self {
@@ -86,6 +90,17 @@ enum WorkspaceGroupWriteError: UserFacingLocalizedError, Equatable {
           localized: "The workspace host refused the request.",
           comment: "Generic error when a workspace host rejects an admin action."
         )
+    case .removedButStillInChannels:
+      String(
+        localized:
+          "Removed from the workspace, but not yet from its channels. Open Workspace Settings and use Fix under Channel Membership.",
+        comment: "Shown when a removed member could not be taken out of the channels right away."
+      )
+    case .couldNotLeaveChannels:
+      String(
+        localized: "Couldn't leave every channel, so you're still in this workspace. Try again.",
+        comment: "Shown when leaving a workspace stopped because a channel could not be left."
+      )
     case .badHost:
       String(
         localized: "This workspace's host address isn't valid.",

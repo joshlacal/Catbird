@@ -103,7 +103,13 @@ final class WorkspaceMembersModel {
 
   func remove(_ member: WorkspaceMemberItem, appState: AppState, workspace: WorkspaceSummary) async {
     await act(on: member.did, action: String(localized: "remove this member", comment: "Error action.")) {
-      try await self.operations.remove(appState, workspace, member)
+      do {
+        try await self.operations.remove(appState, workspace, member)
+      } catch WorkspaceGroupWriteError.removedButStillInChannels {
+        // They are out of the workspace; only the channels are left to tidy.
+        self.members.removeAll { $0.did == member.did }
+        throw WorkspaceGroupWriteError.removedButStillInChannels
+      }
       self.members.removeAll { $0.did == member.did }
     }
   }
